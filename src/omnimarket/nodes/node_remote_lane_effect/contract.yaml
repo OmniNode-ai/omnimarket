@@ -58,6 +58,18 @@ handler_routing:
         module: "omnimarket.nodes.node_remote_lane_effect.handlers.handler_remote_lane_retention"
       input_model: "omnimarket.nodes.node_remote_lane_effect.models.model_remote_lane_retention.ModelRemoteLaneRetentionRequest"
       output_model: "omnimarket.nodes.node_remote_lane_effect.models.model_remote_lane_retention.ModelRemoteLaneRetentionResult"
+    - operation: "decide_ended_run_folder"
+      handler:
+        name: "HandlerRetentionDecision"
+        module: "omnimarket.nodes.node_remote_lane_effect.handlers.handler_retention_decision"
+      input_model: "omnimarket.nodes.node_remote_lane_effect.models.model_retention_readings.RunFindings"
+      output_model: "omnimarket.nodes.node_remote_lane_effect.models.model_retention_readings.RunVerdict"
+    - operation: "remove_ended_run_folder"
+      handler:
+        name: "HandlerRetentionEffects"
+        module: "omnimarket.nodes.node_remote_lane_effect.handlers.handler_retention_effects"
+      input_model: "omnimarket.nodes.node_remote_lane_effect.models.model_retention_readings.EndedRun"
+      output_model: "omnimarket.nodes.node_remote_lane_effect.models.model_retention_readings.RetentionAnswer"
     - operation: "publish_remote_lane_commit"
       handler:
         name: "HandlerRemoteLanePublish"
@@ -76,6 +88,22 @@ handler_routing:
         module: "omnimarket.nodes.node_remote_lane_effect.handlers.handler_remote_lane_shared_venv"
       input_model: "omnimarket.nodes.node_remote_lane_effect.models.model_remote_lane_shared_venv.ModelRemoteLaneSharedVenvPruneRequest"
       output_model: "omnimarket.nodes.node_remote_lane_effect.models.model_remote_lane_shared_venv.ModelRemoteLaneSharedVenvPruneResult"
+# What the removal of an ended run folder may drop, and whose history it may trust (OMN-28741).
+retention_declared:
+  disposable_folder_names: [__pycache__, .mypy_cache, .ruff_cache, .pytest_cache, node_modules]
+  protected_branches: [dev, main]
+  # Own programs whose refused reading does not keep a folder, by name AND cgroup form.
+  unreadable_own_programs:
+    - {program: "sshd", cgroup_form: login-session}
+    - {program: "sshd-session", cgroup_form: login-session}
+    - {program: "systemd", cgroup_form: user-manager}
+    - {program: "(sd-pam)", cgroup_form: user-manager}
+    - {program: "gpg-agent", cgroup_form: gpg-agent-service}
+    - {program: "pause", cgroup_form: cluster-container}
+    - {program: "metrics-server", cgroup_form: cluster-container}
+    - {program: "java", cgroup_form: login-server-container}
+  login_server_image: quay.io/keycloak/keycloak
+  command_timeout_seconds: 30
 descriptor:
   node_archetype: effect
   purity: effectful

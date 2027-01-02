@@ -77,6 +77,8 @@ def test_contract_declares_dispatch_and_bound_operations() -> None:
     assert set(entries) == {
         "resolve_remote_lane_ref",
         "retain_finished_remote_run",
+        "decide_ended_run_folder",
+        "remove_ended_run_folder",
         "publish_remote_lane_commit",
         "ensure_shared_plugin_venv",
         "prune_shared_plugin_venvs",

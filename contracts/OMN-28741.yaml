@@ -1,0 +1,138 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28741
+title: "The run folder of an ended job goes whole, with its environment, or stays untouched"
+summary: >-
+  The removal of an ended run folder: the run folder goes whole with its environment only when every decision passes,
+  and stays untouched otherwise. The checks run the complete generated host program over real folders and a scratch
+  clone. A second worker accepted AC1 to AC3. AC4, the reading of one real job on a lab
+  host, stays open and is not listed below because no check binds it.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28741-run-folder-ends:
+      - label: AC1
+        criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
+        proposed_by: lane=q-rsd-endfolderchecks-1340
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
+    dod-omn28741-run-folder-kept:
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfolderchecks-1340
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
+    dod-omn28741-run-folder-only:
+      - label: AC3
+        criterion_hash: "sha256:db249b2665149601a33c1f49ae5b6de861eaaafa1ae37f960b6c06e4f93423a9"
+        proposed_by: lane=q-rsd-endfolderchecks-1340
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
+    dod-omn28741-container-read:
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfolderdocker-1925
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
+    dod-omn28741-end-lines:
+      - label: AC1
+        criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
+        proposed_by: lane=q-rsd-endfoldertests-0410
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfoldertests-0410
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
+    dod-omn28741-archive-after-proof:
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfoldersix-0630
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
+requirements:
+  - id: req-omn28741-ended-run-folder
+    statement: The run folder of an ended job is removed whole after a verified archive, or left untouched.
+    acceptance:
+      - id: AC1
+        statement: "AC1: at the end of a job its run folder, checkout and Python environment together, is removed after every result, patch, bundle, referenced report and unknown ignored file in it lies in an archive that was compared by digest twice and synced"
+      - id: AC2
+        statement: "AC2: the folder stays, untouched, when the job's exact CLAIM is not closed, when a process, a mount, unsaved work or a kept word lies in it, when a removal began before, or when any reading fails"
+      - id: AC3
+        statement: "AC3: the job's context folder, other jobs' folders and archives, and the owner repository's refs and registrations read the same before and after"
+evidence_requirements:
+  - kind: tests
+    description: Run the run folder checks.
+    command: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k run_folder --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28741-run-folder-ends
+    description: "The good end removes the run folder after its archive; every file not equal to HEAD and every unvouched commit comes back."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k run_folder_ends --no-cov
+        cwd: .
+  - id: dod-omn28741-run-folder-kept
+    description: "Every case that must keep the folder keeps it unchanged, and each decision answers as its requirement says."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k run_folder_kept --no-cov
+        cwd: .
+  - id: dod-omn28741-run-folder-only
+    description: "Nothing but the run folder changes: context folder, other folders and archives, refs and registrations."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k run_folder_only --no-cov
+        cwd: .
+  - id: dod-omn28741-container-read
+    description: "Every answer of the installed docker node that is no clean answer keeps the folder."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k "run_folder_kept_on_every_answer or run_folder_kept_when_no_copy" --no-cov
+        cwd: .
+  - id: dod-omn28741-end-lines
+    description: "A failed reading, another lane's or run's closing row, an unsynced archive folder and a change during the archive proof each keep the folder or turn the check red."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect/test_run_folder_end_lines.py -q --no-cov
+        cwd: .
+  - id: dod-omn28741-archive-after-proof
+    description: "An archived file deleted, cut, resized, retimed or replaced by another kind after its proof keeps the folder, and so does a second walk that fails."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k "after_the_proof or second_walk" --no-cov
+        cwd: .
+  - id: dod-omn28741-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28741 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_remote_lane_effect tests/nodes/node_docker_engine_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

@@ -17,8 +17,8 @@ runtime_profiles: []
 description: >
   Makes one Docker engine call per request: reads whether Docker answers, whether docker compose is installed and
   whether Docker Desktop has its own command, and starts or quits Docker Desktop. It also builds and pushes an
-  image, and runs one removed-after-exit container for the install canary. It returns the exit code and the
-  program's own text, which onex writes to its log and never shows.
+  image, and runs one removed-after-exit container for the install canary, and it reads one container by its id. It
+  returns the exit code and the program's own text, which onex writes to its log and never shows.
 
 handler:
   module: omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine
@@ -41,7 +41,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "onex stack start, stop and restart, and the /docker page's keys, which build the handler in process"
+  external_trigger: "onex stack start, stop and restart, and the /docker page's keys, which build the handler in process; the retention of an ended run, which runs python -m omnimarket.nodes.node_docker_engine_effect inspect-container <id> on the lab host"
   on_demand:
     command: onex stack start
     owner: OmniNode Platform Team

@@ -3,24 +3,26 @@
 """Host closeout retention. Standalone stdlib payload for a remote Python interpreter.
 
 The launcher supplies its final receipt and current ledger after closing ownership.
-Unknown ownership, missing evidence and unsaved git work preserve both run directories.
-Only this module's manifest-bearing archives participate in report expiration.
+The run folder goes whole, and only when every question of
+``HandlerRetentionDecision`` passes; the context folder stays. Unknown ownership,
+missing evidence, unsaved work and any failed reading keep the folder. No archive of
+another run is touched.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
+import os
 import re
-import shutil
-import tempfile
-import time
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .handlers.retention_artifacts import _closeout_files
-from .handlers.retention_tree_safety import _inside, _trees_keep_reason
+from .handlers.handler_retention_decision import HandlerRetentionDecision
+from .handlers.handler_retention_effects import HandlerRetentionEffects, _kept_paths
+from .handlers.retention_tree_safety import _inside
+from .models.model_retention_readings import EndedRun
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,160}\Z")
 # Beyond the ordinary ends, the guard stops, usage limits and setup refusals of a lane
@@ -58,10 +60,6 @@ def _owners(ledger: str) -> tuple[set[str], set[str], set[tuple[str, str]]]:
     return set(active), known, runs
 
 
-def _digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _references(value: Any) -> list[str]:
     paths: list[str] = []
     if isinstance(value, dict):
@@ -83,13 +81,15 @@ def retain_run(
     *,
     keep_days: int = 7,
     delete: bool = False,
-    now: float | None = None,
+    declared: dict[str, object] | None = None,
+    owner: str | None = None,
+    kept_words: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """Archive one final run, optionally delete scratch trees, expire managed reports.
+    """Archive one final run and remove its run folder when every question passes.
 
-    A successful archive is required even when the working directories are absent.
-    Git-bearing trees must be clean with every local commit on a remote ref.
-    ``now`` exists for deterministic expiration tests; timestamps are UTC epochs.
+    ``declared``, ``owner`` and ``kept_words`` are read on the launching side. Without
+    them nothing is let through, no history is vouched for by ancestry and only the
+    record given here speaks of kept trees.
     """
     # A host may reach its lab-run directory through a link ($HOME/lab-run to a RAM
     # filesystem). Work on the resolved directory; the tree checks below still
@@ -131,95 +131,40 @@ def retain_run(
             str(receipt.get("result", "")),
         )
     )
+    words = list(kept_words)
     for line in ledger.splitlines():
+        words.extend(_kept_paths(line))
         if f" | lane={lane} |" in line:
             references.extend(
                 re.findall(r"(?:report|result_file|result_path)=(/[^\s|`]+)", line)
             )
-    paths = {
-        Path(str(root) + p[len(str(given)) :] if p.startswith(f"{given}/") else p)
-        for p in references
-    }
-    paths |= _closeout_files(trees[1], trees)
-    sources: dict[str, Path] = {}
-    for path in sorted(paths):
-        relative_path = _inside(root, path)
-        if not path.is_file():
-            raise ValueError(f"missing artifact: {relative_path}")
-        sources[str(relative_path)] = path
-    archive.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".retention-", dir=archive.parent))
-    try:
-        hashes: dict[str, str] = {}
-        for relative, source in sources.items():
-            dest = staging / "files" / relative
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, dest)
-            hashes[relative] = _digest(dest)
-            if hashes[relative] != _digest(source):
-                raise OSError("artifact changed during copy")
-        (staging / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        (staging / "result.txt").write_text(str(receipt.get("result", "")))
-        manifest = {
-            "retention_version": 1,
-            "lane": lane,
-            "run_id": run,
-            "ended_at": receipt["ended_at"],
-            "files": hashes,
-        }
-        (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        if archive.exists():
-            # A retry must never overwrite the only copy of an earlier artifact.
-            for relative, digest in hashes.items():
-                saved = archive / "files" / relative
-                _inside(root, saved)
-                if not saved.is_file() or _digest(saved) != digest:
-                    raise ValueError("archive collision or changed artifact")
-        else:
-            staging.rename(archive)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging)
-    removed: list[str] = []
-    kept: dict[str, str] = {}
-    reason = _trees_keep_reason(root, trees) if delete else "delete-disabled"
-    if reason:
-        kept = {tree.name: reason for tree in trees if tree.exists()}
-    else:
-        for tree in trees:
-            _inside(root, tree)
-            if tree.exists():
-                shutil.rmtree(tree)
-                removed.append(tree.name)
-    cutoff = (time.time() if now is None else now) - keep_days * 86400
-    pruned: list[str] = []
-    for saved in sorted((root / "reports").glob("*/*/manifest.json")):
-        _inside(root, saved)
-        if saved.parent == archive:
-            continue
-        try:
-            data = json.loads(saved.read_text())
-            saved_receipt = saved.parent / "receipt.json"
-            _inside(root, saved_receipt)
-            archived_receipt = json.loads(saved_receipt.read_text())
-            stamp = datetime.fromisoformat(
-                data["ended_at"].replace("Z", "+00:00")
-            ).timestamp()
-            managed = (
-                data.get("retention_version") == 1
-                and data.get("lane") == saved.parent.parent.name
-                and data.get("run_id") == saved.parent.name
-                and archived_receipt.get("final") is True
-                and archived_receipt.get("status") in _FINAL
-                and archived_receipt.get("lane") == data.get("lane")
-                and archived_receipt.get("run_id") == data.get("run_id")
-            )
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if managed and stamp < cutoff and data["lane"] not in active:
-            shutil.rmtree(saved.parent)
-            pruned.append(str(saved.parent.relative_to(root / "reports")))
-    return {"archive": str(archive), "removed": removed, "pruned": pruned, "kept": kept}
+    request = EndedRun(
+        root=str(root),
+        given_root=str(given),
+        lane=lane,
+        run=run,
+        receipt=receipt,
+        ledger=ledger,
+        references=tuple(
+            str(root) + p[len(str(given)) :] if p.startswith(f"{given}{os.sep}") else p
+            for p in references
+        ),
+        declared=declared or {},
+        owner=owner,
+        kept_words=tuple(words),
+        delete=delete,
+    )
+    return HandlerRetentionEffects.handle(request, HandlerRetentionDecision)._asdict()
+
+
+def _kept_words(receipt: dict[str, Any], ledger: str) -> list[str]:
+    """Every kept word of the record and of the rows the relay refused."""
+    words = [path for line in ledger.splitlines() for path in _kept_paths(line)]
+    relayed = receipt.get("ledger")
+    if isinstance(relayed, dict):
+        for row in (relayed.get("lane_rows_relayed") or {}).get("refused") or []:
+            words.extend(_kept_paths(json.dumps(row, ensure_ascii=False)))
+    return words
 
 
 def retention_script(
@@ -232,6 +177,9 @@ def retention_script(
 ) -> str:
     """Ship this exact tested stdlib implementation; no host package upgrade needed."""
     import base64
+
+    # A kept word is taken from every row, before the rows are filtered.
+    kept_words = _kept_words(receipt, ledger)
 
     ledger = "\n".join(
         line
@@ -246,16 +194,21 @@ def retention_script(
                 "ledger": ledger,
                 "keep_days": keep_days,
                 "delete": delete,
+                "declared": _declared_for_launch(),
+                "owner": _owner_for_launch(receipt),
+                "kept_words": kept_words,
             }
         ).encode()
     ).decode()
-    source = Path(__file__).read_text().split("\ndef retention_script(", 1)[0]
-    # Inline the same safety module used by the typed handler: the host runs
-    # stdlib Python and does not import a separately installed Market package.
-    source = re.sub(
-        r"from \.handlers\.(\w+) import [^\n]*\n",
-        lambda m: Path(__file__).parent.joinpath("handlers", f"{m[1]}.py").read_text(),
-        source,
+    # The host runs stdlib Python and does not import a separately installed Market
+    # package: the models and handlers travel in the program, without their imports
+    # of one another.
+    here = Path(__file__).parent
+    parts = [Path(__file__).read_text().split("\ndef retention_script(", 1)[0]]
+    parts.extend((here / name).read_text() for name in _SHIPPED)
+    source = "\n".join(
+        _without_package_imports(part, keep_future=index == 0)
+        for index, part in enumerate(parts)
     )
     return (
         "python3 - <<'LANE_RETENTION_PY'\n"
@@ -270,6 +223,64 @@ except (OSError, ValueError) as exc:
     raise SystemExit(1)
 LANE_RETENTION_PY
 """
+    )
+
+
+_SHIPPED = (
+    "models/model_retention_readings.py",
+    "handlers/retention_tree_safety.py",
+    "handlers/retention_artifacts.py",
+    "handlers/handler_retention_decision.py",
+    "handlers/handler_retention_effects.py",
+)
+
+
+def _without_package_imports(source: str, *, keep_future: bool) -> str:
+    """Drop the relative imports, and every future import but the program's first."""
+    import ast
+
+    lines = source.split("\n")
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ImportFrom) and (
+            node.level or (node.module == "__future__" and not keep_future)
+        ):
+            for number in range(node.lineno - 1, node.end_lineno or node.lineno):
+                lines[number] = ""
+    return "\n".join(lines)
+
+
+def _declared_for_launch() -> dict[str, object]:
+    """What the contract declares for the removal, and where repositories live."""
+    from importlib import resources
+
+    import yaml
+
+    from omnimarket.config.service_endpoints import service_endpoint_url
+
+    packaged = resources.files(__package__).joinpath("contract.yaml")
+    contract = yaml.safe_load(packaged.read_text("utf-8"))
+    declared: dict[str, object] = dict(contract["retention_declared"])
+    home = service_endpoint_url("github.web_url")
+    declared["repository_address"] = home + "/{owner}/{repo}.git"
+    return declared
+
+
+def _owner_for_launch(receipt: dict[str, Any]) -> str | None:
+    """The owner named by the job's own record beside the receipt, or ``None``."""
+    job, repo = receipt.get("job"), receipt.get("repo")
+    if not isinstance(job, dict) or not isinstance(repo, dict):
+        return None
+    try:
+        record = json.loads(Path(str(job.get("file"))).read_text())
+    except (OSError, ValueError):
+        return None
+    return HandlerRetentionDecision.accept_owner(
+        record,
+        str(job.get("job_id") or ""),
+        str(receipt.get("lane") or ""),
+        str(receipt.get("run_id") or ""),
+        str(repo.get("repo") or ""),
+        str(repo.get("sha") or ""),
     )
 
 
