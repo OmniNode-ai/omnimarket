@@ -19,6 +19,9 @@ import pytest
 from pydantic import ValidationError
 
 from omnimarket.handlers.emission_sink import InMemoryEmissionSink
+from omnimarket.models.model_host_capacity_advertisement import (
+    ModelHostCapacityAdvertisement,
+)
 from omnimarket.nodes.node_host_drain_effect import runtime_host_drain as cli
 from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
     BusAdvertisementSource,
@@ -256,6 +259,41 @@ def test_drain_and_status_count_what_the_serve_of_every_lane_runs(
             line = result["status_line"]
             assert line.endswith(": SAFE to power down") is (count == 0)
             assert ("[drain-fix]" in line) is (other_lanes == ["drain-fix"])
+
+
+def test_status_listens_once_per_lane_with_a_cache_shorter_than_a_window(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lanes are read one after another, so one lane's reading outlives the windows of the others."""
+    declared = _two_lane_overlay()
+    assert declared.bus is not None
+    overlay = declared.model_copy(
+        update={"bus": declared.bus.model_copy(update={"cache_seconds": WINDOW / 2})}
+    )
+    listens: list[BusAdvertisementSource] = []
+    listen = BusAdvertisementSource._listen
+
+    async def counted(
+        source: BusAdvertisementSource,
+    ) -> list[ModelHostCapacityAdvertisement]:
+        listens.append(source)
+        return await listen(source)
+
+    monkeypatch.setattr(BusAdvertisementSource, "_listen", counted)
+    with _fleet([]) as (first, _), _fleet([]) as (second, _):
+        monkeypatch.setattr(cli, "open_sync_bus", lambda *_: second)
+        code = cli.run(
+            lane_stores=HandlerDrainLaneStores(),
+            argv=["status", "--host", HOST],
+            overlay=overlay,
+            environ={overlay.emission.home_env: str(tmp_path)},
+            sync_bus=first,
+        )
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["lanes_running"] == 0
+    assert len(listens) == 2
 
 
 def test_a_hold_by_the_guard_of_a_further_lane_serve_is_read() -> None:

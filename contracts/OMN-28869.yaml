@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28869
+title: "A closing row that names a change must name its head"
+summary: >-
+  The admission compute node of the onex-ledger wrapper refuses a TERMINAL closing row that names a change
+  (pr= or prs= cell) without a readable head in its own cell, prints why and the two ways to write it right,
+  and names a head that hides inside the change cell. Rows written by programs, rows with model=none, rows
+  with outcome=skipped-owned or not-attempted, rows naming pr=none or na:, and rows naming no change keep
+  passing. The delegation-cells refusal keeps its place, text and order before it. AC3 stays open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28869-closing-row-head
+    statement: A closing row that names a change names the version it speaks of.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: a closing row that names a change without a readable head in its own cell is refused with the reason and the way to write it, in all three forms a caller can send, and the refusal of the delegation cells keeps its place, text and order -- falsifier: `uv run pytest tests/nodes/node_onex_ledger_admission_compute -q -k terminal_head` turns red when such a row is admitted"
+      - id: AC2
+        statement: "AC2: isolated: replayed over one day of recorded closing rows, every row that names a readable head in its own cell, names no change, comes from a program or belongs to a job that never started is still admitted -- falsifier: `uv run pytest tests/nodes/node_onex_ledger_admission_compute -q -k terminal_head_recorded` turns red when one such row is refused"
+evidence_requirements:
+  - kind: tests
+    description: Run the admission node's focused head tests and the recorded-row replay.
+    command: uv run --frozen pytest tests/nodes/node_onex_ledger_admission_compute -q --no-cov -n 0 -p no:randomly -k terminal_head
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28869-head-refusal
+    description: >-
+      A TERMINAL row naming a change without a readable head in its own cell is refused with the reason and
+      the way to write it, in the row, kv and append-rows forms, and the delegation-cells refusal keeps its
+      place, text and order.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_ledger_admission_compute -q --no-cov -n 0 -p no:randomly -k terminal_head
+        cwd: .
+  - id: dod-omn28869-recorded-rows
+    description: >-
+      Replayed over one day of recorded closing-row shapes (63 shapes of 2329 rows), every row that names a
+      readable head in its own cell, names no change, comes from a program or belongs to a job that never
+      started is still admitted, and the 12 recorded refused shapes are refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_ledger_admission_compute -q --no-cov -n 0 -p no:randomly -k terminal_head_recorded
+        cwd: .
+  - id: dod-omn28869-integration-proof
+    description: Run the admission node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28869 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_onex_ledger_admission_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

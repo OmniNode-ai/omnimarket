@@ -38,6 +38,10 @@ context:
         criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
         accepted_by: 'lane=q-rd9514-2032'
         accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-drain-lane-reading-kept:
+      - label: AC120
+        criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
+        proposed_by: 'lane=q-cibusdrain-0210'
     dod-omn28167-write-fence:
       - label: AC122
         criterion_hash: 'sha256:ca26f140a43909c01ae716829df1d7072937d371d5c58435ea561ae208b22c35'
@@ -483,12 +487,17 @@ dod_evidence:
       The real guard program runs a command under a real kernel fence: every write outside the declared paths is refused
       and named in the end record, and the declared paths stay writable. A real lab work unit is fenced the same way,
       whatever HOME or host name it sets, and a declared path on the system drive starts nothing. The file fails at the
-      merge base.
+      merge base. A listed local
+      service socket the command could reach starts nothing, as does a socket path with a dollar sign, and the text of
+      the AppArmor profile denies each local service socket; those named tests are absent at the merge base.
     source: "manual"
     binds_ac: ["AC122"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_a_socket_the_command_could_reach_starts_nothing tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_a_socket_path_with_a_dollar_sign_starts_nothing tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_the_profile_denies_every_local_service_socket -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-trim-consent"
     description: "A trim class on a consented root is not refused as a plain delete."
@@ -654,4 +663,14 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_hygiene_effect/models/model_registry_images.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'enabled: bool = False' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28167-drain-lane-reading-kept"
+    description: >-
+      A status over two lanes, with a cache time shorter than one window, listens twice. At the merge base it listens
+      again for each later read.
+    source: "manual"
+    binds_ac: ["AC120"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly -k listens_once"
         cwd: "."

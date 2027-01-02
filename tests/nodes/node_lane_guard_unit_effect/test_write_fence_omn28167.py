@@ -12,6 +12,7 @@ import json
 import os
 import pwd
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -85,13 +86,23 @@ class Lab:
             written_at=now,
         )
 
-    def fenced_host(self, *also: str, system_drive: str = NO_DRIVE) -> None:
+    def fenced_host(
+        self,
+        *also: str,
+        system_drive: str = NO_DRIVE,
+        closed_sockets: tuple[str, ...] = (),
+        socket_profile: str | None = None,
+    ) -> None:
+        named = list(closed_sockets) or ["/run/onex-test-absent.sock"]
+        profile = {"socket_profile": socket_profile} if socket_profile else {}
         self.settings(
             {
                 HOST: {
                     "writable": [str(self.shared), *also],
                     "temp_root": str(self.root / "temp"),
                     "system_drive": system_drive,
+                    "closed_sockets": named,
+                    **profile,
                 }
             }
         )
@@ -441,6 +452,7 @@ async def test_the_settings_command_stores_the_row_the_guard_fences_with(
                     "writable": [str(lab.shared)],
                     "temp_root": str(lab.root / "temp"),
                     "system_drive": NO_DRIVE,
+                    "closed_sockets": ["/run/onex-test-absent.sock"],
                 },
                 "actor": ACTOR,
             }
@@ -667,3 +679,94 @@ def test_expansion_is_turned_off_where_systemd_run_knows_the_option(
     )
 
     assert ("--expand-environment=no" in argv[: argv.index("--")]) is turned_off
+
+
+@pytest.fixture
+def served() -> Iterator[tuple[str, socket.socket]]:
+    """A real listening local socket, at a path short enough for the kernel."""
+    folder = tempfile.mkdtemp(prefix="s-", dir="/tmp")
+    path = os.path.join(folder, "engine.sock")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    server.listen()
+    yield path, server
+    server.close()
+    shutil.rmtree(folder)
+
+
+def _refused_start(lab: Lab, named: str) -> None:
+    done, _record = lab.guard('echo ran > "$SHARED/ran"')
+
+    assert done.returncode == os.EX_CONFIG, done.stderr
+    assert "LANE-GUARD-FENCE-REFUSED" in done.stderr
+    assert named in done.stderr
+    assert not (lab.shared / "ran").exists()
+
+
+def test_a_socket_the_command_could_reach_starts_nothing(
+    lab: Lab, served: tuple[str, socket.socket]
+) -> None:
+    lab.fenced_host(closed_sockets=(served[0],))
+
+    _refused_start(lab, served[0])
+
+
+def test_a_socket_with_nobody_answering_is_not_taken_as_closed(
+    lab: Lab, served: tuple[str, socket.socket]
+) -> None:
+    served[1].close()
+    lab.fenced_host(closed_sockets=(served[0],))
+
+    _refused_start(lab, served[0])
+
+
+def test_a_socket_the_kernel_refuses_lets_the_command_start(
+    lab: Lab, served: tuple[str, socket.socket]
+) -> None:
+    os.chmod(served[0], 0)
+    lab.fenced_host(closed_sockets=(served[0],))
+
+    done, _record = lab.guard('echo ran > "$SHARED/ran"')
+
+    assert done.returncode == 0, done.stderr
+    assert (lab.shared / "ran").exists()
+
+
+def test_a_profile_the_kernel_does_not_hold_starts_nothing(lab: Lab) -> None:
+    lab.fenced_host(socket_profile="onex-no-such-profile")
+
+    _refused_start(lab, "onex-no-such-profile")
+
+
+def test_a_row_that_names_no_socket_starts_nothing(lab: Lab) -> None:
+    lab.settings(
+        {
+            HOST: {
+                "writable": [str(lab.shared)],
+                "temp_root": str(lab.root / "temp"),
+                "system_drive": NO_DRIVE,
+            }
+        }
+    )
+
+    _refused_start(lab, "lane_write_fence")
+
+
+def test_a_socket_path_with_a_dollar_sign_starts_nothing(lab: Lab) -> None:
+    lab.fenced_host(closed_sockets=("/run/$ONEX_TEST_NOPE.sock",))
+
+    _refused_start(lab, "lane_write_fence")
+
+
+def test_the_profile_denies_every_local_service_socket() -> None:
+    """The AppArmor profile is not loaded in the tests, so only its text is read."""
+    profile = Path(host.__file__).parent / "apparmor" / "onex-lane-sockets"
+    denies = {
+        line.strip()
+        for line in profile.read_text().splitlines()
+        if line.strip().startswith("deny ")
+    }
+    assert "deny /run/docker.sock rw," in denies
+    assert "deny /run/containerd/containerd.sock rw," in denies
+    assert "deny /run/user/*/systemd/private rw," in denies
+    assert "deny /run/user/*/bus rw," in denies

@@ -49,7 +49,7 @@ dod_evidence:
         cwd: "."
     binds_ac: ["AC15"]
   - id: dod-omn26992-key-slot-revision-selector
-    description: "AC16: a key whose slot has a newer committed revision is never chosen, also when the newer key has expired; slots still pool, and rows without a revision are chosen as before, except that an expired newer key with a revision holds back the older ones. At the merge base the old key is chosen after the newer one has expired, so this fails there."
+    description: "AC16: a key whose slot has a newer committed revision is never chosen, also when the newer key has expired or is bound to one computer; slots still pool, and rows without a revision are chosen as before, except that a newer key with a revision, expired or bound too, holds back the older ones. At the merge base the old key is chosen when the newer one is bound to one computer, so this fails there."
     source: manual
     checks:
       - check_type: test_passes

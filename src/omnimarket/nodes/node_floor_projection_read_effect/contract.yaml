@@ -44,7 +44,7 @@ descriptor:
   idempotent: true
   timeout_ms: 60000
   side_effects:
-    - listens on each snapshot topic the overlay names for one window and folds the newest publication of each projection
+    - reads each snapshot topic the overlay names by position, back to the projection's own bound, and folds its newest publication
     - appends a start and a success or a typed failure to the emission journal under the registry home
     - writes the projection bundle under the registry home
 
@@ -67,7 +67,7 @@ runtime_dispatch:
 
 event_bus:
   # The snapshot topics carry no message category in their name, so the runtime cannot dispatch them (OMN-18013); the pass
-  # reads them by a bus client within the overlay's window. The integration pass also publishes the same envelope as an
+  # reads them by position with a bus client, each within the overlay's read limit. The integration pass also publishes the same envelope as an
   # event (OMN-25103), and the runtime delivers that one.
   subscribe_topics:
     - onex.evt.omnimarket.floor-integration-pass.v1
@@ -87,7 +87,7 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-projection-read.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-projection-read.v1, operation: DESCRIBE}
 
-# The pass reads these by a bus client within the overlay's window. Each topic is the snapshot topic of one projection; its
+# The pass reads these by position with a bus client, within the overlay's read limit. Each topic is the snapshot topic of one projection; its
 # producer declares it as a publish topic.
 snapshot_reads:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
@@ -111,7 +111,6 @@ runtime:
   journal_relpath: .onex_state/floor-simple/emissions.jsonl
   piece: 17
   chain: node_floor_projection_read_effect:read_floor_projections
-  group_prefix: node_floor_projection_read_effect
 
 metadata:
   transport_type: kafka

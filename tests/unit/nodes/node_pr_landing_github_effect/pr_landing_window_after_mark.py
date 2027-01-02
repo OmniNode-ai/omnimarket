@@ -43,9 +43,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config
     load_contract_config,
 )
 
+from . import test_pr_landing_window_road_omn_28609 as road
 from .test_pr_landing_window_road_omn_28609 import (
     HEAD,
-    JUDGED_AT,
     REPO,
     ROW_KEY,
     TIP,
@@ -72,7 +72,7 @@ class Lab(World):
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, **over: Any) -> None:
         store = over.pop("store", None) or MemoryStore()
-        self.base = JUDGED_AT.timestamp() + 1
+        self.base = road.JUDGED_AT.timestamp() + 1
         self.offset = 0.0
         self.pinned: float | None = None
         self.built: Any = None
@@ -105,7 +105,7 @@ class Lab(World):
         return datetime.fromtimestamp(self.now(), UTC)
 
     def grant_for(self, lifetime: timedelta, **over: Any) -> Any:
-        whole = int(JUDGED_AT.timestamp()) + 1
+        whole = int(road.JUDGED_AT.timestamp()) + 1
         expires = datetime.fromtimestamp(whole, UTC) + lifetime
         return document(expires_at=expires, **over)
 
