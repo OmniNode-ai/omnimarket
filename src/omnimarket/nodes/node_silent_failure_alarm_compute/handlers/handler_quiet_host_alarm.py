@@ -20,8 +20,11 @@ must not pass because the capture's own store was unreachable.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+
+from omnimarket.handlers.ledger_row_grammar import parse_row
 
 from ..models import (
     ModelHostActivity,
@@ -43,6 +46,12 @@ FIX = (
 # this slack of the last event belong to the work the event already recorded.
 EVENT_SLACK = timedelta(minutes=5)
 FUTURE_SLACK = timedelta(minutes=5)
+_HOST_CELL = re.compile(r"^h\d+$")
+# A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
+# sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
+# reading node (``node:``) writes the same kind of row: its ``host=`` cell names the host it probed,
+# and it ran on the host that runs the readings (OMN-23019).
+_NON_LANE_ACTOR_PREFIXES = ("timer:", "node:")
 
 __all__ = ["HandlerQuietHostAlarm", "ModelQuietHostResult", "host_id"]
 
@@ -77,6 +86,53 @@ def _stamp(value: datetime) -> str:
 
 class HandlerQuietHostAlarm:
     """Which pool hosts ran lanes with no hook event to show for it."""
+
+    @staticmethod
+    def lane_stamps(
+        text: str, floor: str, ceiling: str, kinds: tuple[str, ...]
+    ) -> dict[str, tuple[datetime, ...]]:
+        """The stamps of the ledger rows of ``kinds`` naming a pool host, by host id.
+
+        Only rows stamped from ``floor`` to ``ceiling`` are read. A row written by a host timer
+        (``actor=timer:``) or a reading node (``actor=node:``) names its host without a lane
+        having run there, so it is not read as one (OMN-22778, OMN-23019). Neither is a lane's
+        own row naming a host its CLAIM never put the lane on: the ``host=`` cell of a STATUS
+        that reports an install on another host describes that host and sends no hook event for
+        it (OMN-23023). A lane with no CLAIM host in the window is counted as before.
+        """
+        rows = []
+        ran_on: dict[str, set[str]] = {}
+        for line in text.splitlines():
+            head = line[:20]
+            if head < floor or head > ceiling or " | host=h" not in line:
+                continue
+            row = parse_row(line)
+            try:
+                stamp = datetime.strptime(head, "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=UTC
+                )
+            except ValueError:
+                continue
+            host = row.token("host") if row is not None else None
+            if (
+                row is None
+                or host is None
+                or not _HOST_CELL.match(host)
+                or (row.token("actor") or "").startswith(_NON_LANE_ACTOR_PREFIXES)
+            ):
+                continue
+            lane = row.token("lane")
+            if row.row_type == "CLAIM" and lane is not None:
+                ran_on.setdefault(lane, set()).add(host)
+            if row.row_type in kinds:
+                rows.append((stamp, host, lane))
+        found: dict[str, list[datetime]] = {}
+        for stamp, host, lane in rows:
+            claimed = ran_on.get(lane or "")
+            if claimed and host not in claimed:
+                continue
+            found.setdefault(host, []).append(stamp)
+        return {host: tuple(sorted(stamps)) for host, stamps in found.items()}
 
     def handle(self, request: ModelQuietHostRequest) -> ModelQuietHostResult:
         """Return LIVE, QUIET or UNKNOWN, with the alarm cells when QUIET."""
