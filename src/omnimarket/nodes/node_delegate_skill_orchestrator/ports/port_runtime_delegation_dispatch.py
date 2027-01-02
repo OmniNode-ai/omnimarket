@@ -105,6 +105,9 @@ class DispatchOptionRefusedError(ValueError):
 class RuntimeDelegationDispatchPort:
     """Dispatch consumer-facing delegation requests into the runtime bus."""
 
+    # OMN-21365: it names its own stages, so the handler names none for it.
+    records_dispatch_stages = True
+
     def __init__(
         self,
         *,

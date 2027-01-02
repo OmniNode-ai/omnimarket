@@ -295,7 +295,7 @@ async def test_a_cancel_cleanup_that_never_returns_ends_before_the_deadline() ->
     terminal, delivery_id = await _deliver(port, claims, _request())
 
     assert isinstance(terminal, ModelDelegateSkillFailed)
-    assert "stage=dispatch" in _assert_one_failed_ending(claims, delivery_id)
+    assert "stage=terminal_wait" in _assert_one_failed_ending(claims, delivery_id)
     port.release.set()
     await asyncio.wait_for(port.finished.wait(), timeout=5)
 
