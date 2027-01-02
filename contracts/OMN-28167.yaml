@@ -479,12 +479,17 @@ dod_evidence:
       The real guard program runs a command under a real kernel fence: every write outside the declared paths is refused
       and named in the end record, and the declared paths stay writable. A real lab work unit is fenced the same way,
       whatever HOME or host name it sets, and a declared path on the system drive starts nothing. The file fails at the
-      merge base.
+      merge base. A listed local
+      service socket the command could reach starts nothing, as does a socket path with a dollar sign, and the text of
+      the AppArmor profile denies each local service socket; those named tests are absent at the merge base.
     source: "manual"
     binds_ac: ["AC122"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_a_socket_the_command_could_reach_starts_nothing tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_a_socket_path_with_a_dollar_sign_starts_nothing tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_the_profile_denies_every_local_service_socket -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-trim-consent"
     description: "A trim class on a consented root is not refused as a plain delete."

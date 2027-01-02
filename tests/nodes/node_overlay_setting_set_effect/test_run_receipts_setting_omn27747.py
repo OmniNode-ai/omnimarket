@@ -70,8 +70,10 @@ def test_run_receipts_declared_row_resolves_to_the_overlay_route() -> None:
         row for row in contract()["settable_settings"] if row["overlay_id"] == NODE_NAME
     ]
     assert [(r["key"], r["path"], r["document_model"]) for r in rows] == [
-        (KEY, "run_receipts/directory_env", MODEL)
+        (KEY, "run_receipts/directory_env", MODEL),
+        ("document", "document", MODEL),
     ]
+    assert rows[1]["whole_document"] is True
 
 
 async def test_run_receipts_value_a_variable_name_is_accepted_and_loads() -> None:

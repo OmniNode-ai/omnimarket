@@ -92,13 +92,16 @@ class ModelFloorProjectionSpec(_Frozen):
 
 
 class ModelFloorProjectionReadOverlay(_Frozen):
-    """Overlay of the reader: the bus it listens on, how long, and the projections the floor takes."""
+    """Overlay of the reader: the bus it reads, the limit on one read, and the projections the floor takes."""
 
     bus: Literal["kafka", "inmemory"]
     bus_lane: str | None = None
     # A broker named directly, when this deployment's bus is not on a declared lane; it wins over bus_lane.
     kafka_bootstrap: str | None = None
-    read_window_s: float = Field(gt=0)
+    read_window_s: float = Field(
+        gt=0,
+        description="The limit on one topic's read. A read ends when it reaches the end the topic had when it began.",
+    )
     projections: dict[str, ModelFloorProjectionSpec] = Field(min_length=1)
 
     @model_validator(mode="after")

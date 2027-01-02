@@ -6,16 +6,6 @@ summary: "The floor publish read the overlay store's fleet from a file that one 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements:
-  - id: "req-omn23391-floor-inputs"
-    statement: "The factory floor reads its inputs from the declared feeds and says how current it is."
-    acceptance:
-      - id: "AC1"
-        statement: 'AC1: an inventory names every input the floor reads, whether it comes from a bus projection or a local file, and the node and topic that would replace each file -- falsifier: the inventory omits an input the publisher''s step list reads'
-      - id: "AC2"
-        statement: 'AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac''s local copy deleted, the floor''s owner and lane columns still fill from the projections'
-      - id: "AC5"
-        statement: 'AC5: the front page in the browser shows the time of the newest run the publisher''s timer started, and marks it old past the page''s limit; a run started by hand does not move it -- falsifier: with the publisher''s timer stopped, the page in the browser shows a time newer than the last timer run, or shows no old mark once that time is past the limit'
 evidence_requirements:
   - kind: "tests"
     description: "The projection reader, the producer's publication, the floor's overlay store row and the inventory test pass, with the named breaks."
@@ -26,6 +16,22 @@ evidence_requirements:
   - kind: "tests"
     description: "The work-state publication, the lane list read from the projection with the work-state file absent, and a lane list older than its bound read as a cause."
     command: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
+requirements:
+  - id: "req-omn23391-ac1"
+    statement: "the floor's inputs are inventoried"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: an inventory names every input the floor reads, whether it comes from a bus projection or a local file, and the node and topic that would replace each file -- falsifier: the inventory omits an input the publisher's step list reads"
+  - id: "req-omn23391-ac2"
+    statement: "three inputs come from projections with their own freshness"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
+  - id: "req-omn23391-ac5"
+    statement: "the front page shows the newest timer-started publish"
+    acceptance:
+      - id: "AC5"
+        statement: 'AC5: the front page in the browser shows the time of the newest run the publisher''s timer started, and marks it old past the page''s limit; a run started by hand does not move it -- falsifier: with the publisher''s timer stopped, the page in the browser shows a time newer than the last timer run, or shows no old mark once that time is past the limit'
 emergency_bypass:
   enabled: false
   justification: ""
@@ -80,3 +86,11 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_automatic_run_time.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
+  - id: "dod-omn23391-read-by-position"
+    description: "AC2, the read the projection inputs go through: each snapshot topic is read by position back to the projection's own bound, so a publication older than the bound is not taken and a recent one is read without a listen window; the whole topic is read only when a change in that tail has no full copy there."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_floor_projection_read_effect/test_read_by_position.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
