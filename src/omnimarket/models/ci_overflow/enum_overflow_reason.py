@@ -18,6 +18,7 @@ class EnumOverflowReason(StrEnum):
     RUNNERS_FREE = "runners_free"
     READING_UNKNOWN = "reading_unknown"
     DAY_LIMIT = "day_limit"
+    DAY_COST = "day_cost"
     SHADOW_ONLY = "shadow_only"
     NO_DECISION = "no_decision"
     MACHINES_OVERLOADED = "machines_overloaded"
