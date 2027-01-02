@@ -174,7 +174,7 @@ def _alarm_row(
 ) -> str:
     stamp = _stamp(now)
     return (
-        f"{stamp} | MSG | from={DISPATCHER_LANE} | id={stamp}-{DISPATCHER_LANE}-{lane} | to={recipient} "
+        f"{stamp} | MSG | from={DISPATCHER_LANE} | id={stamp}-{DISPATCHER_LANE} | to={recipient} "
         f"| ticket={ticket} | alarm=no-host | lane-without-host={lane} | since={_stamp(since)} | "
         f"Lane {lane} has had no host since {_stamp(since)}."
     )
@@ -267,7 +267,8 @@ class HandlerLaneDispatchIntake:
         still_pending = [(m, it) for m, it in pending if m.key(it) not in terminal_keys]
         pending_keys = {m.key(it) for m, it in still_pending}
         refused = {k: v for k, v in refused.items() if k in pending_keys}
-        # Alarms for still-pending requests.
+        # (waiting since, key, lane, recipient, ticket) of each lane that is due an alarm row.
+        due: list[tuple[datetime, str, str, str, str]] = []
         if now is not None:
             for message, item in still_pending:
                 key = message.key(item)
@@ -277,16 +278,15 @@ class HandlerLaneDispatchIntake:
                     and now - since >= timedelta(seconds=bounds.alarm_after_seconds)
                     and key not in alarmed
                 ):
-                    row = _alarm_row(now, item.lane, message.sender, item.ticket, since)
-                    self._raise_alarm(alarmed, key, row)
-        # Watched lanes from other senders.
+                    due.append((since, key, item.lane, message.sender, item.ticket))
         if now is not None:
             watched = request.watched_rows
             if watched is None:
                 watched = self._read_watched(now, bounds)
             if watched is not None:
                 owned = {item.lane for message in messages for item in message.requests}
-                self._watched_alarms(watched, now, bounds, owned, alarmed)
+                due += self._watched_alarms(watched, now, bounds, owned, alarmed)
+            self._raise_one_alarm(now, due, alarmed)
         fresh_rejected = tuple(
             r for r in rejected if rejected_key(r) not in request.done
         )
@@ -347,7 +347,8 @@ class HandlerLaneDispatchIntake:
         bounds: ModelLaneDispatchBounds,
         owned: set[str],
         alarmed: set[str],
-    ) -> None:
+    ) -> list[tuple[datetime, str, str, str, str]]:
+        """Drop the names whose lane has a host since, and return the other senders' lanes due an alarm row."""
         no_host: dict[str, list[tuple[datetime, dict[str, str]]]] = {}
         claims: dict[str, list[datetime]] = {}
         present: set[str] = set()
@@ -386,38 +387,42 @@ class HandlerLaneDispatchIntake:
             ]
             if not counting:
                 alarmed.discard(key)
-        # New alarms.
+        due: list[tuple[datetime, str, str, str, str]] = []
         for lane, rows in no_host.items():
             newest_claim = max(claims.get(lane, []), default=None)
             counting = [
                 (s, c) for s, c in rows if newest_claim is None or s > newest_claim
             ]
-            if not counting:
-                continue
             key = f"detached:{lane}"
-            if key in alarmed or lane in owned:
+            if not counting or key in alarmed or lane in owned:
                 continue
             oldest = min(s for s, _ in counting)
             if now - oldest < timedelta(seconds=bounds.alarm_after_seconds):
                 continue
             cells = max(counting, key=lambda sc: sc[0])[1]
-            row = _alarm_row(
-                now,
-                lane,
-                cells.get("to", "orchestrator"),
-                cells.get("ticket", "none"),
-                oldest,
-            )
-            self._raise_alarm(alarmed, key, row)
+            recipient = cells.get("to", "orchestrator")
+            due.append((oldest, key, lane, recipient, cells.get("ticket", "none")))
+        return due
 
-    def _raise_alarm(self, alarmed: set[str], key: str, row: str) -> None:
-        """A refused alarm row is raised again on the next tick; it never costs this tick its placements."""
-        try:
-            self._writer.append(row)
-        except RowWriteError as exc:
-            _log.warning("alarm row for %s refused: %s", key, exc)
+    def _raise_one_alarm(
+        self,
+        now: datetime,
+        due: list[tuple[datetime, str, str, str, str]],
+        alarmed: set[str],
+    ) -> None:
+        """Write at most one alarm row a pass, longest wait first.
+
+        The ledger takes a MSG id of the row's stamp and sender only, so a second row of the same pass would share
+        the first one's id. A refused row is tried again on the next pass and never costs this one its placements.
+        """
+        for since, key, lane, recipient, ticket in sorted(due):
+            try:
+                self._writer.append(_alarm_row(now, lane, recipient, ticket, since))
+            except RowWriteError as exc:
+                _log.warning("alarm row for %s refused: %s", key, exc)
+                continue
+            alarmed.add(key)
             return
-        alarmed.add(key)
 
     def _place_one(
         self, item: ModelPlacementRequest, key: str, parent: str

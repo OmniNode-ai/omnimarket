@@ -45,10 +45,10 @@ second row. Past its deadline the request is not sent and one row says `status=d
 
 A request without a host for the time the node's contract declares (20 minutes) is named by one `MSG` row to its
 sender. So is another sender's detached lane whose `status=no-host` rows have no later `CLAIM`, addressed to the `to=`
-of that row. The dispatcher cannot send such a lane again: the record does not hold its brief.
+of that row. One pass writes at most one alarm row, longest wait first. The dispatcher cannot send such a lane again: the record does not hold its brief.
 
 ```text
-<ts> | MSG | from=labdispatch | id=<ts>-labdispatch-<lane> | to=<recipient> | ticket=<ticket> | alarm=no-host | lane-without-host=<lane> | since=<ts> | <sentence>
+<ts> | MSG | from=labdispatch | id=<ts>-labdispatch | to=<recipient> | ticket=<ticket> | alarm=no-host | lane-without-host=<lane> | since=<ts> | <sentence>
 ```
 
 ## Worked example

@@ -569,7 +569,7 @@ def test_one_alarm_row_names_a_lane_after_twenty_minutes_without_a_host() -> Non
     (alarm,) = _alarms(ports)
     assert alarm.startswith(
         "2026-11-21T23:20:00Z | MSG | from=labdispatch | "
-        "id=2026-11-21T23:20:00Z-labdispatch-lane-a | to=orch | ticket=OMN-10001 "
+        "id=2026-11-21T23:20:00Z-labdispatch | to=orch | ticket=OMN-10001 "
         "| alarm=no-host | lane-without-host=lane-a | since=2026-11-21T23:00:00Z | "
     )
 
@@ -585,7 +585,16 @@ def test_a_request_held_behind_a_refused_one_is_without_a_host_too() -> None:
         now=NOW + timedelta(minutes=20),
         refused_since=first.refused_since,
     )
-    assert later.alarmed == frozenset({"m1#lane-a", "m1#lane-b"})
+    assert later.alarmed == frozenset({"m1#lane-a"})
+    next_pass = _tick(
+        ports,
+        rows=rows,
+        now=NOW + timedelta(minutes=21),
+        refused_since=later.refused_since,
+        alarmed=later.alarmed,
+    )
+    assert next_pass.alarmed == frozenset({"m1#lane-a", "m1#lane-b"})
+    assert len({row.split(" | ")[3] for row in _alarms(ports)}) == 2
 
 
 @pytest.mark.parametrize(
