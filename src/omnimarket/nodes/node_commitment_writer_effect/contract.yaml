@@ -49,6 +49,10 @@ output_model:
 
 runtime_dispatch:
   external_trigger: "python -m omnimarket.nodes.node_commitment_writer_effect, called by the ledger skills."
+  # The append handler has no composing caller yet: until one exists its focused test exercises it, run on demand.
+  on_demand:
+    command: uv run pytest tests/nodes/node_commitment_writer_effect -q
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
