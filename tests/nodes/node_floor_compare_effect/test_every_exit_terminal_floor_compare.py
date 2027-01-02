@@ -34,7 +34,6 @@ from omnimarket.nodes.node_floor_compare_effect.handlers import (
 from omnimarket.nodes.node_floor_compare_effect.models.model_floor_compare import (
     ModelFloorCompareRequest,
 )
-from tests.nodes.node_factory_floor_publish_effect.limits_support import TEST_LIMITS
 from tests.nodes.node_floor_compare_effect.support import NOW, RT, build_home
 from tests.nodes.node_floor_simple_effect.support import NOW as SIMPLE_NOW
 from tests.nodes.node_floor_simple_effect.support import build_home as simple_home
@@ -182,10 +181,10 @@ class _NoCloseSink:
 
 
 def test_the_cycle_deadline_is_below_the_publish_step_limit() -> None:
-    """The deadline, not the publish node's kill, ends a hung cycle; no bound of the publish node is changed."""
-    steps = dict(TEST_LIMITS.step_timeout_seconds)
-    assert 0 < RT.cycle_deadline_seconds < steps["floor_compare"]
-    assert steps["floor_compare"] == 15
+    """The cycle must end before the publish overlay's 30 second step limit."""
+    publish_step_seconds = 30
+    assert RT.cycle_deadline_seconds == 25
+    assert RT.cycle_deadline_seconds < publish_step_seconds
 
 
 def test_the_guard_is_the_shared_one() -> None:

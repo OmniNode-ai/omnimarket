@@ -10,7 +10,7 @@ contract_version:
   patch: 0
 node_version: 1.0.0
 description: >-
-  Refresh the factory floor's inputs and record (lab host reading, friction report, process-health series, node_factory_floor_effect), then publish the page and the data
+  Refresh the factory floor's inputs and record (lab host reading, friction report, node_factory_floor_effect), then publish the page and the data
   to the directory a static server on the lab serves, over ssh, each file written to a temporary name and
   renamed into place. The serving host, the directory and the URL come from the deployment overlay; this
   contract declares only where the record is, what the files are called and the time limits.
@@ -96,8 +96,8 @@ descriptor:
   idempotent: true
   timeout_ms: 900000
   side_effects:
-  - runs the lab host reading, the pool read of the machines (which writes its own receipt), the friction report copy, node_process_health_effect and node_factory_floor_effect, which write their JSON under the registry home
-  - reads the factory floor JSON and the packaged pages (the tab page, the compare page, the delegation tracker page and the factory floor page)
+  - runs the lab host reading, the pool read of the machines (which writes its own receipt), the friction report copy and node_factory_floor_effect, which write their JSON under the registry home
+  - reads the factory floor JSON, the series written by the process-health unit and the packaged pages (the tab page, the compare page, the delegation tracker page and the factory floor page)
   - reads the factory floor effect's overlay for the declared lines and the delegation counts file when there is one
   - reads the runner projection's saved observation inside the deployed runtime and mirrors it to the floor input, or writes an unread cause when the producer cannot be read
   - writes the tab page, the factory floor page, the status, the process-health series, the delegation counts and the record to the serving host's directory over ssh
@@ -112,7 +112,7 @@ descriptor:
 # relative to the registry home (the environment variable named by home_env); {home} and {bus_lane} in a step are
 # the registry home and the overlay's bus lane. The record path must equal runtime.output.relpath of
 # node_factory_floor_effect (OMN-21682), and the process-health path the output of node_process_health_effect
-# (OMN-21686, its ${ONEX_STATE_DIR}/process-health/process-health.json, the tick sets ONEX_STATE_DIR). The
+# (OMN-21686, its ${ONEX_STATE_DIR}/process-health/process-health.json, the process-health unit sets ONEX_STATE_DIR). The
 # serving host, its directory, the URL and the bus lane are the deployment overlay's: a file named by
 # overlay_file_env, else <ONEX_SKILL_OVERLAY_ROOTS root>/node_factory_floor_publish_effect/overlay.yaml.
 # The friction step keeps the 24-hour window of the rollup's report (the part with the classes the record reads).
@@ -198,11 +198,7 @@ runtime:
   # stopped, with the declared text as its plan_path), and its detail
   # names the missing lines, so a line the board cannot draw is never silent.
   record_step: factory_floor
-  # OMN-21733: the four input steps before the record are independent of each other, so they run together
-  # (`concurrent`), and the process-health series, which moves in days and cost 3 m 50 s of git log reads per run,
-  # is rebuilt only when its file is older than 900 s. Measured 2026-11-02 on the launching Mac under the Background
-  # clamp: one run took 10 m 0 s in sequence against a 300 s tick, so the heartbeat the throughput tick judges
-  # (older than twice the interval is MISSING) was stale for half of every cycle.
+  # Independent input steps run together before the record is built. The process-health unit builds its series separately.
   steps:
   # The hosts step listens for a fixed window (two advertisement cadences plus two seconds, 22 s) after the command starts.
   # Measured 2026-11-01 on the launching Mac at load 56 on 24 cores: 27 s in the foreground, 103 s as the registry module tick
@@ -231,13 +227,6 @@ runtime:
     source_relpath: .onex_state/friction-rollup/latest.json
     select: [windows, 24h]
     output_relpath: .claude_scratch/friction/friction-report.json
-  - name: process_health
-    concurrent: true
-    kind: module
-    required: false
-    module: omnimarket.nodes.node_process_health_effect.runtime_process_health
-    fresh_relpath: *health_path
-    fresh_seconds: 900
   - name: runner_fleet
     concurrent: true
     kind: runner_fleet
@@ -463,7 +452,7 @@ runtime:
   # each across the live ledger and every archive roll) are this step's, not the floor step's. Measured on the launching Mac
   # 2026-11-10 (cProfile, three runs each): the floor step took 231 s, 207 s of it five ledger reads in series, four of them these.
   # The evidence moves in days (a row is older than the window and a later row resolves it), so the step is rebuilt only when its
-  # record is older than fresh_seconds, the way process_health is, and is not required: when it fails the previous record stays and
+  # record is older than fresh_seconds, and is not required: when it fails the previous record stays and
   # the floor reads it until its own bound (unresolved_max_age_hours), then draws the ledger unread with the cause. The reads run
   # together and name their row source (the step's overlay: read_workers, ledger_source, read_timeout_seconds). Measured on the
   # publishing Mac 2026-11-10 (OMN-23606, 4 workers, the file source, 26,977 rows from a 2.6 MB live ledger and 225 MB of archive
@@ -509,13 +498,8 @@ runtime:
     required: false
     module: omnimarket.nodes.node_floor_compare_effect
     args: ["--home", "{home}"]
-  # After the page and the record are served: the hosted canary's status, from the page as served now (OMN-19998, 17a).
-  after_publish_steps:
-  - name: floor_canary
-    kind: module
-    required: true
-    module: omnimarket.nodes.node_floor_simple_effect
-    args: ["--home", "{home}", "--publish-canary"]
+  # Steps that run after the page and the record are served. None today: the hosted status push is its own unit.
+  after_publish_steps: []
   names:
     page: detail.html
     simple_page: index.html
@@ -546,9 +530,8 @@ runtime:
   # bound, so a timeout raised past the bound refuses the publish instead of showing as a slow page. The handler clamps
   # every delegation read, copy, prune and status write to what its phase has left, so these numbers are real limits.
   # Measured 2026-11-07 on the launching Mac (served publish-status.json): hosts 24 s, pool 18 to 22 s, the factory
-  # floor record 24 s, the simple floor 11 to 12 s, delegation 7 to 8 s, the whole input phase 59 to 60 s; the
-  # process-health rebuild (only when its file is older than 900 s) took 82 s on a lab host. A step that reaches its
-  # timeout is recorded failed with the seconds it took.
+  # floor record 24 s, the simple floor 11 to 12 s, delegation 7 to 8 s, the whole input phase 59 to 60 s.
+  # A step that reaches its timeout is recorded failed with the seconds it took.
   cycle:
     delegation_timeout_seconds: 15
     copy_budget_seconds: 40

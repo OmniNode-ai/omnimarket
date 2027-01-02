@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Inputs to the floor publisher's projection-backed delegation read."""
 
-from typing import Any
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelDelegationReportGroup(BaseModel):
@@ -53,6 +53,38 @@ class ModelDelegationReadOverlay(BaseModel):
     db_user: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
     contract_path: str = Field(pattern=r"^/[A-Za-z0-9_./-]+$")
     probe_endpoints: tuple[ModelLocalProbeEndpoint, ...] = ()
+    delegation_runtime: Literal["compose", "kubernetes"] = "compose"
+    hook_events_kubectl: str | None = Field(
+        default=None, pattern=r"^[\w./=-]+( [\w./=-]+)*$"
+    )
+    hook_events_namespace: str | None = Field(default=None, pattern=r"^[a-z0-9-]+$")
+    runtime_namespace: str | None = Field(default=None, pattern=r"^[a-z0-9-]+$")
+    hook_events_database: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+$")
+    hook_events_postgres_selector: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_./=-]+$"
+    )
+    runtime_selector: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_./=-]+$")
+
+    @model_validator(mode="after")
+    def _kubernetes_fields(self) -> Self:
+        if self.delegation_runtime == "kubernetes":
+            missing = [
+                name
+                for name in (
+                    "hook_events_kubectl",
+                    "hook_events_namespace",
+                    "runtime_namespace",
+                    "hook_events_database",
+                    "hook_events_postgres_selector",
+                    "runtime_selector",
+                )
+                if getattr(self, name) is None
+            ]
+            if missing:
+                raise ValueError(
+                    f"delegation_runtime 'kubernetes' requires: {', '.join(missing)}"
+                )
+        return self
 
 
 class ModelDelegationReportRequest(BaseModel):

@@ -59,9 +59,20 @@ output_model:
 
 terminal_event: onex.evt.omnimarket.floor-compare-written.v1
 
+# The cycle subscribes to no topic: the factory floor publish runs it as a step.
+lab_proof_surface:
+  runs_by: command
+  reason: "The factory floor publish tick on a lab host runs one cycle as a step; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests at the change's exact head on a lab host, and the branch installed on a lab host whose timer writes the comparison"
+    host_classes: [lab]
+
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.floor-compare-cycle-requested.v1
   external_trigger: python -m omnimarket.nodes.node_floor_compare_effect, and as a step of python -m omnimarket.nodes.node_factory_floor_publish_effect, from the registry module tick that the host installer contract declares.
+  on_demand:
+    command: python -m omnimarket.nodes.node_floor_compare_effect
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
@@ -198,8 +209,8 @@ runtime:
         row_types: [FRICTION, STATUS, TERMINAL]
         pattern: '(?i)parity[^|]{0,40}(?:fail|mismatch|not working|under 100)'
   # The cycle ends itself with a typed failure when it has not finished in this time (OMN-22864). It stays below the publish
-  # node's own 15 s limit for the floor_compare step, whose kill cannot be answered and leaves a start with no terminal.
-  cycle_deadline_seconds: 12
+  # node's own 30 s limit for the step, whose kill cannot be answered and leaves a start with no terminal.
+  cycle_deadline_seconds: 25
   emission_journal_relpath: .onex_state/floor-simple/emissions.jsonl
   emission_node: "node_floor_compare_effect:run_floor_compare_cycle"
   emission_piece: 17

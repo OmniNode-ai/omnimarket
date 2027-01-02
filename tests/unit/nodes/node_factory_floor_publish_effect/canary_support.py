@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Shared builders for the canary status push tests (OMN-22924): a real bare git remote, the overlay that names it, and a run of the publish node's canary step against it."""
+"""Shared builders for the canary status push tests (OMN-22924): a real bare git remote, the overlay that names it, and a run of the page-status-canary unit against it."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def run_canary_step(
     publisher: Callable[[ModelCanaryStatus], None] | None = None,
     sink: InMemoryEmissionSink | None = None,
 ) -> tuple[ModelFloorSimpleTickResult, InMemoryEmissionSink]:
-    """The publish node's after-publish step: the floor-simple node run with canary_only, git unmocked unless a publisher is injected."""
+    """The page-status-canary unit: the floor-simple node run with canary_only, git unmocked unless a publisher is injected."""
     home = build_home(tmp_path)
     env = environ(home) | overlay_roots(tmp_path, canary)
     emissions = sink or InMemoryEmissionSink()

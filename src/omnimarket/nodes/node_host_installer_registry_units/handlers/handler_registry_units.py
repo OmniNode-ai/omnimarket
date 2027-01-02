@@ -921,6 +921,18 @@ class HandlerRegistryUnits:
             and unit.get("launchd_root")
         ):
             tick_root = str(Path(request.home) / str(unit["launchd_root"]))
+        if "tick_argv" in unit:
+            words = unit["tick_argv"]
+            if not isinstance(words, list) or not all(
+                isinstance(word, str) and word for word in words
+            ):
+                raise ValueError(
+                    f"{unit['module']} requires tick_argv to be a list of non-empty words"
+                )
+            return [
+                fill_placeholders(word, {"home": tick_root}, request.unit)
+                for word in words
+            ]
         return ["--omni-home", tick_root, "--state-dir", evidence_dir]
 
     def start_check(
@@ -1238,7 +1250,6 @@ class HandlerRegistryUnits:
         job_root = (
             home / str(unit["launchd_root"]) if unit.get("launchd_root") else root
         )
-        evidence = home / str(unit["evidence_file"])
         state = root / str(unit["state_directory"])
         environment = "".join(
             f"\n    <key>{escape(name)}</key><string>{escape(value)}</string>"
@@ -1257,12 +1268,6 @@ class HandlerRegistryUnits:
             # in for the registry root in the job (working directory, OMNI_HOME, the tick's --omni-home); undeclared, the
             # job keeps the registry root.
             "OMNI_HOME": str(job_root),
-            # A unit whose tick reads the registry root itself (the lane closeout sweep reads its worktrees) declares
-            # tick_omni_home: registry_root; the job still stands in job_root, only the tick's --omni-home is the real root.
-            "TICK_OMNI_HOME": str(root)
-            if unit.get("tick_omni_home") == "registry_root"
-            else str(job_root),
-            "EVIDENCE_DIR": str(evidence.parent),
             "HOME": str(home),
             "USER": user,
             "STATE_DIR": str(state),
@@ -1280,6 +1285,13 @@ class HandlerRegistryUnits:
         text = text.replace(
             "__RUN_AT_LOAD__",
             "<true/>" if unit["schedule"]["run_at_load"] else "<false/>",
+        )
+        text = text.replace(
+            "__TICK_ARGS__",
+            "\n    ".join(
+                f"<string>{escape(word)}</string>"
+                for word in self.tick_arguments(request, unit)
+            ),
         )
         text = text.replace("__ENVIRONMENT__", environment)
         text = text.replace("__TIMEOUT_ARGS__", timeout_args)
@@ -1730,7 +1742,6 @@ class HandlerRegistryUnits:
     ) -> tuple[str, str]:
         """The service and the timer text of a systemd registry_module_tick unit."""
         home, root = Path(request.home), Path(request.registry_root)
-        evidence = home / str(unit["evidence_file"])
         state = root / str(unit["state_directory"])
         interval = int(unit["schedule"]["start_interval"])
         environment = " ".join(
@@ -1746,7 +1757,6 @@ class HandlerRegistryUnits:
             "PROJECT": str(project),
             "MODULE": str(unit["module"]),
             "OMNI_HOME": str(root),
-            "EVIDENCE_DIR": str(evidence.parent),
             "HOME": str(home),
             "USER": user,
             "STATE_DIR": str(state),
@@ -1759,6 +1769,13 @@ class HandlerRegistryUnits:
         for key, value in values.items():
             service = service.replace(f"__{key}__", self.systemd_value(value))
             timer = timer.replace(f"__{key}__", self.systemd_value(value))
+        service = service.replace(
+            "__TICK_ARGS__",
+            " ".join(
+                f'"{self.systemd_value(word)}"'
+                for word in self.tick_arguments(request, unit)
+            ),
+        )
         service = service.replace(
             "__ENVIRONMENT__", f"Environment={environment}" if environment else ""
         )

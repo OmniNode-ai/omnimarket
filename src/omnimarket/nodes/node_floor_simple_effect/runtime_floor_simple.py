@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--defer-canary",
         action="store_true",
-        help="do not publish the canary status in this cycle; the publish node runs --publish-canary after the page is served",
+        help="leave status publication to the separate page-status-canary unit",
     )
     ap.add_argument(
         "--publish-canary",

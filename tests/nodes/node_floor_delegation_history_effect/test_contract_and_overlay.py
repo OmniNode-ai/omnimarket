@@ -35,7 +35,7 @@ def _document() -> dict:
 
 def test_golden_the_contract_and_the_overlay_make_one_runtime() -> None:
     assert RT.output_relpath == ".claude_scratch/factory-floor/delegation-history.json"
-    assert RT.database.compose_project == OVERLAY.database.compose_project
+    assert RT.database.psql_command == OVERLAY.database.psql_command
     assert RT.policy.window_days == 14
     contract = yaml.safe_load(OWN_CONTRACT.read_text(encoding="utf-8"))
     assert contract["node_type"] == "effect"
@@ -49,14 +49,12 @@ def test_error_no_overlay_refuses_by_name_with_no_packaged_fallback(
         load_runtime(environ={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)})
 
 
-@pytest.mark.parametrize(
-    "bad", ["omnidash analytics", "db'; DROP TABLE x; --", "$(id)"]
-)
+@pytest.mark.parametrize("bad", ["psql; rm -rf x", "psql '$(id)'", "$(id)"])
 def test_error_a_database_name_that_could_break_the_command_is_refused(
     bad: str,
 ) -> None:
     doc = _document()
-    doc["database"]["database"] = bad
+    doc["database"]["psql_command"] = bad
     with pytest.raises(ValidationError):
         ModelHistoryOverlay.model_validate(doc)
 

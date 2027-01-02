@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,6 +17,8 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 )
 
 from omnimarket.handlers.emission_sink import InMemoryEmissionSink
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
+from omnimarket.nodes.node_floor_compare_effect.handlers import adapter_floor_sources
 from omnimarket.nodes.node_floor_compare_effect.handlers.adapter_floor_history import (
     read_history,
     reading_at,
@@ -35,9 +37,6 @@ from omnimarket.nodes.node_floor_compare_effect.handlers.handler_floor_compare i
 from omnimarket.nodes.node_floor_compare_effect.models.model_floor_compare import (
     ModelFloorCompareRequest,
     ModelFloorComparison,
-)
-from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
-    InMemoryLedger,
 )
 from tests.nodes.node_floor_compare_effect.support import (
     NOW,
@@ -66,41 +65,38 @@ def row(at: datetime, kind: str, *cells: str) -> str:
     return " | ".join([stamp(at), kind, *cells]) + "\n"
 
 
-def ledger_source(rows: list[str]) -> InMemoryLedger:
-    """The in-memory bus read port over the planted rows."""
-    return InMemoryLedger(rows)
+def ledger_source(rows: list[str]) -> Callable[..., tuple[str, ...]]:
+    """Answer the rows loader's inclusive range from the planted rows."""
+
+    def read(
+        reader: str,
+        since: datetime,
+        until: datetime,
+        *,
+        kinds: tuple[str, ...],
+        timeout_s: float,
+    ) -> tuple[str, ...]:
+        assert reader == "factory-floor"
+        assert len(kinds) == 1
+        assert timeout_s == HS.ledger_read_timeout_seconds
+        return tuple(
+            line.rstrip()
+            for line in rows
+            if line.split(" | ")[1] in kinds
+            and since <= datetime.fromisoformat(line.split(" | ")[0]) <= until
+        )
+
+    return read
 
 
-# A stand-in for the bus read command: one typed rows query on stdin, one JSON answer on stdout, from the rows in argv[1].
-FAKE_READ = """
-import json, sys
-from datetime import datetime
-request = json.loads(sys.stdin.read())
-def when(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
-since, until = when(request["since"]), when(request["until"])
-shown = []
-for line in open(sys.argv[1], encoding="utf-8"):
-    cells = line.split(" | ")
-    if len(cells) < 2 or cells[1] not in request["kinds"]:
-        continue
-    if since <= when(cells[0]) < until:
-        shown.append({"raw_row": line.rstrip("\\n"), "projected_at": cells[0]})
-matched = len(shown)
-print(json.dumps({"status": "ok", "matched": matched, "rows": shown[: request["limit"]]}))
-"""
-
-
-def bus_environment(tmp: Path, rows: list[str], **extra: str) -> dict[str, str]:
-    """The environment that routes the ledger reads through a real read command over ``rows``."""
-    rows_path = tmp / "planted_rows.txt"
-    rows_path.write_text("".join(rows), encoding="utf-8")
-    script = tmp / "fake_read.py"
-    script.write_text(FAKE_READ, encoding="utf-8")
-    return {
-        HS.ledger_read_command_env: f"{sys.executable} {script} {rows_path}",
-        **extra,
-    }
+def loader_environment(
+    monkeypatch: pytest.MonkeyPatch, rows: list[str]
+) -> dict[str, str]:
+    """Answer the rows loader from the planted ledger."""
+    monkeypatch.setattr(
+        adapter_floor_sources, "read_ledger_rows_range_via_node", ledger_source(rows)
+    )
+    return {HS.ledger_read_command_env: "configured"}
 
 
 def heartbeat(start: datetime, hours: int) -> list[str]:
@@ -180,13 +176,14 @@ def test_failing_control_a_day_the_ledger_did_not_record_stays_unread_never_zero
 
 def test_the_cycle_backfills_the_ledger_and_the_one_day_view_shows_better_and_worse(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     yesterday = NOW - DAY - timedelta(hours=12)
     today = NOW - timedelta(hours=12)
     rows = heartbeat(NOW - 3 * DAY, 72)
     rows += planted_day(yesterday, done=2, partial=1, claims=3)
     rows += planted_day(today, done=5, partial=4, claims=3)
-    environment = bus_environment(tmp_path, rows)
+    environment = loader_environment(monkeypatch, rows)
     home = build_home(tmp_path)
     sink = InMemoryEmissionSink()
     request = ModelFloorCompareRequest(
@@ -449,33 +446,20 @@ def test_git_merges_are_counted_per_repository_from_the_clone_history(
     assert any("stray" in note for note in book.notes)
 
 
-def test_failing_control_a_failed_bus_read_leaves_every_ledger_key_unread(
-    tmp_path: Path,
+@pytest.mark.parametrize("reason", ["read-command-exit-1", "read-answer-truncated"])
+def test_failing_control_a_failed_or_short_read_leaves_every_ledger_key_unread(
+    tmp_path: Path, reason: str
 ) -> None:
-    source = ledger_source(heartbeat(NOW - 3 * DAY, 72))
-    source.read_error = "read-command-exit-1"
+    def refused(*_args: object, **_kwargs: object) -> tuple[str, ...]:
+        raise LedgerRowsUnreadableError(reason)
+
     book = load_book(
-        HS, {}, tmp_path, NOW - 3 * DAY, ("ledger",), until=NOW, ledger_source=source
+        HS, {}, tmp_path, NOW - 3 * DAY, ("ledger",), until=NOW, ledger_source=refused
     )
-    assert any("read-command-exit-1" in note for note in book.notes)
+    assert any(reason in note for note in book.notes)
     assert "ledger" not in book.alive
     assert not book.keys_of
     assert points(book, NOW) == []
-
-
-def test_failing_control_a_truncated_bus_answer_is_unread_never_a_short_count(
-    tmp_path: Path,
-) -> None:
-    rows = heartbeat(NOW - 3 * DAY, 72) + planted_day(
-        NOW - DAY, done=2, partial=0, claims=3
-    )
-    environment = bus_environment(tmp_path, rows)
-    narrow = HS.model_copy(update={"ledger_row_limit": 2})
-    book = load_book(
-        narrow, environment, tmp_path, NOW - 3 * DAY, ("ledger",), until=NOW
-    )
-    assert any("read-answer-truncated" in note for note in book.notes)
-    assert "ledger" not in book.alive
 
 
 def test_a_route_with_no_command_is_a_note_naming_the_variable(tmp_path: Path) -> None:
@@ -485,8 +469,9 @@ def test_a_route_with_no_command_is_a_note_naming_the_variable(tmp_path: Path) -
     ]
 
 
-def test_the_bus_command_route_counts_the_same_planted_day_as_the_port(
+def test_the_rows_loader_counts_the_same_planted_day_as_the_port(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     day = datetime(2026, 11, 5, 6, 0, tzinfo=UTC)
     rows = heartbeat(day - timedelta(hours=12), 36) + planted_day(
@@ -494,7 +479,7 @@ def test_the_bus_command_route_counts_the_same_planted_day_as_the_port(
     )
     book = load_book(
         HS,
-        bus_environment(tmp_path, rows),
+        loader_environment(monkeypatch, rows),
         tmp_path,
         NOW - 6 * DAY,
         ("ledger",),

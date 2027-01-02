@@ -1526,6 +1526,32 @@ settable_settings:
     key: limits.step_timeout_seconds.cost_throughput
     path: limits/step_timeout_seconds/cost_throughput
     document_model: "omnimarket.nodes.node_factory_floor_publish_effect.runtime_cost_setting:ModelFactoryFloorCostSetting"
+  # OMN-26662: the cycle bound and the comparison step's limit, which keep the published files current.
+  - overlay_id: node_factory_floor_publish_effect
+    loader_asserted: false
+    key: limits.cycle_bound_seconds
+    path: limits/cycle_bound_seconds
+    document_model: "omnimarket.nodes.node_factory_floor_publish_effect.models.model_factory_floor_publish:ModelFactoryFloorPublishOverlay"
+  - overlay_id: node_factory_floor_publish_effect
+    loader_asserted: false
+    key: limits.step_timeout_seconds.floor_compare
+    path: limits/step_timeout_seconds/floor_compare
+    document_model: "omnimarket.nodes.node_factory_floor_publish_effect.models.model_factory_floor_publish:ModelFactoryFloorPublishOverlay"
+  # OMN-26662: how the delegation tracker reaches the lab database, which runs in the cluster.
+  - overlay_id: node_floor_delegation_effect
+    loader_asserted: false
+    key: routes.psql_command
+    path: routes/psql_command
+    document_model: "omnimarket.nodes.node_floor_delegation_effect.models.model_floor_delegation:ModelDelegationOverlay"
+  # OMN-26662: the delegation history's database, report sources and policy. The publisher runs the history each cycle and it
+  # refuses without this record.
+  - overlay_id: node_floor_delegation_history_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_floor_delegation_history_effect.models.model_floor_delegation_history:ModelHistoryOverlay"
+    first_document: {}
+    whole_document: true
   - overlay_id: node_factory_floor_publish_effect
     loader_asserted: false
     key: document

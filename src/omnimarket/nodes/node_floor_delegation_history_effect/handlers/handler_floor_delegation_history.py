@@ -21,6 +21,9 @@ from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_or_lane_store,
+)
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
@@ -78,6 +81,9 @@ def load_runtime(
     """The contract's runtime block with the deployment overlay; a node whose settings store holds no record refuses by name."""
     raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     contract = ModelHistoryContractRuntime.model_validate(raw["runtime"])
+    # The publisher's unit declares no store of its own; without the lane's, every read answers "no record" (OMN-26662).
+    if overlay is None and store is None:
+        store, _ = resolve_declared_or_lane_store(contract.overlay_id, environ)
     declared = load_store_setting(
         contract.overlay_id,
         ModelHistoryOverlay,

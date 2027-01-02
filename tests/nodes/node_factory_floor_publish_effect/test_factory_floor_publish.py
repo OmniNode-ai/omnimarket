@@ -35,6 +35,9 @@ from omnimarket.nodes.node_factory_floor_publish_effect.models.model_factory_flo
 from omnimarket.nodes.node_factory_floor_publish_effect.runtime_factory_floor_publish import (
     main,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
+    load_units,
+)
 from tests.nodes.node_factory_floor_publish_effect.limits_support import TEST_LIMITS
 
 pytestmark = pytest.mark.unit
@@ -401,9 +404,6 @@ def test_refresh_steps_run_the_independent_inputs_together_with_the_factory_floo
     request = _refresh_request(tmp_path)
     HandlerFactoryFloorPublish(runner).handle(request, environ=PLUGIN)
     calls = _program_calls(runner)
-    # The canary status is published after the page is served: the last call is the floor node's canary step.
-    assert calls[-1] == FLOOR_SIMPLE
-    calls = calls[:-1]
     # OMN-23018: the comparison reads the simple floor just written, so it is the last refresh step.
     assert calls[-1] == FLOOR_COMPARE
     calls = calls[:-1]
@@ -411,7 +411,6 @@ def test_refresh_steps_run_the_independent_inputs_together_with_the_factory_floo
         [
             "hosts",
             "pool",
-            HEALTH_MODULE,
             JOIN_REFUSAL,
             JOIN_J2,
             JOIN_J5,
@@ -460,7 +459,6 @@ def test_refresh_the_input_steps_are_declared_concurrent_and_the_record_step_is_
         "hosts",
         "pool",
         "friction",
-        "process_health",
         "runner_fleet",
         "join_j2",
         "join_j5",
@@ -487,9 +485,7 @@ def test_refresh_the_input_steps_are_declared_concurrent_and_the_record_step_is_
 def test_refresh_concurrent_steps_overlap_and_report_in_contract_order(
     tmp_path: Path,
 ) -> None:
-    barrier = threading.Barrier(
-        3, timeout=10
-    )  # hosts, pool and process_health in flight at once
+    barrier = threading.Barrier(2, timeout=10)  # hosts and pool in flight at once
 
     class Overlapping(Scripted):
         def __call__(
@@ -540,23 +536,26 @@ def test_refresh_a_step_with_a_fresh_output_is_skipped_and_a_stale_one_runs(
     tmp_path: Path,
 ) -> None:
     request = _refresh_request(tmp_path)
-    health = Path(request.home or "") / load_runtime().process_health_relpath
-    health.parent.mkdir(parents=True)
-    health.write_text(json.dumps(HEALTH), encoding="utf-8")
+    step = next(s for s in load_runtime().steps if s.name == "factory_floor_unresolved")
+    assert step.fresh_relpath
+    assert step.fresh_seconds
+    output = Path(request.home or "") / step.fresh_relpath
+    output.parent.mkdir(parents=True)
+    output.write_text("{}", encoding="utf-8")
     now = datetime(2026, 10, 31, 12, 1, tzinfo=UTC)
-    os.utime(health, (now.timestamp(), now.timestamp()))
+    os.utime(output, (now.timestamp(), now.timestamp()))
     fresh = Scripted({"--json": (0, b"[]", b"")})
     HandlerFactoryFloorPublish(fresh, wall_clock=lambda: now).handle(
         request, environ=PLUGIN
     )
-    assert HEALTH_MODULE not in _program_calls(fresh)
-    old = now.timestamp() - 3600
-    os.utime(health, (old, old))
+    assert UNRESOLVED not in _program_calls(fresh)
+    old = now.timestamp() - step.fresh_seconds
+    os.utime(output, (old, old))
     stale = Scripted({"--json": (0, b"[]", b"")})
     HandlerFactoryFloorPublish(stale, wall_clock=lambda: now).handle(
         request, environ=PLUGIN
     )
-    assert HEALTH_MODULE in _program_calls(stale)
+    assert UNRESOLVED in _program_calls(stale)
 
 
 def test_refresh_a_freshness_gate_names_its_file_and_its_age_together() -> None:
@@ -1932,37 +1931,41 @@ def _canary_calls(ssh: LocalSsh) -> list[int]:
     ]
 
 
-def test_canary_is_published_after_the_last_file_of_the_page_is_served(
+def test_the_publish_serves_the_page_without_pushing_a_canary(
     tmp_path: Path,
 ) -> None:
     ssh = LocalSsh()
-    result = HandlerFactoryFloorPublish(ssh).handle(_request(tmp_path), environ={})
-    assert [(s.name, s.status) for s in result.after_publish] == [
-        ("floor_canary", "ok")
-    ]
-    canary = _canary_calls(ssh)
-    assert len(canary) == 1
-    served = [
-        index
-        for index, (argv, _stdin) in enumerate(ssh.calls)
-        if argv[0] == "ssh" and index != len(ssh.calls) - 1
-    ]
-    assert served
-    assert max(served) < canary[0]
-    # Only the final status write follows it (OMN-22699): it names the canary step's seconds.
-    assert canary[0] == len(ssh.calls) - 2
+    state = tmp_path / "state"
+    state.mkdir()
+    result = HandlerFactoryFloorPublish(ssh).handle(
+        _request(tmp_path, state_dir=str(state)), environ={}
+    )
+    assert result.after_publish == ()
+    assert _canary_calls(ssh) == []
+    assert (tmp_path / "site" / "factory-floor.json").is_file()
+    assert (state / load_runtime().evidence_file).is_file()
     assert "publish-status.json" in ssh.calls[-1][0][-1]
 
 
-def test_the_floor_step_defers_the_canary_to_the_publish() -> None:
-    steps = {step.name: step for step in load_runtime().with_limits(TEST_LIMITS).steps}
+def test_separate_units_publish_the_canary_and_build_process_health() -> None:
+    runtime = load_runtime()
+    steps = {step.name: step for step in runtime.steps}
     assert "--defer-canary" in steps["floor_simple"].args
-    after = {
-        step.name: step
-        for step in load_runtime().with_limits(TEST_LIMITS).after_publish_steps
-    }
-    assert after["floor_canary"].required
-    assert "--publish-canary" in after["floor_canary"].args
+    for step in (*runtime.steps, *runtime.after_publish_steps):
+        assert step.name not in {"floor_canary", "process_health"}
+        assert step.module != HEALTH_MODULE
+        assert "--publish-canary" not in step.args
+    units = load_units()
+    unit = units["page-status-canary"]
+    assert unit["kind"] == "registry_module_tick"
+    assert unit["module"] == FLOOR_SIMPLE
+    assert unit["tick_argv"] == ["--home", "{home}", "--publish-canary"]
+    assert "hosts" not in unit
+    health = units["process-health"]
+    assert health["kind"] == "registry_module_tick"
+    assert health["module"] == HEALTH_MODULE
+    assert health["tick_argv"] == []
+    assert "hosts" not in health
 
 
 def test_a_failed_page_upload_publishes_no_canary_so_the_failure_stays_visible(
@@ -1972,25 +1975,3 @@ def test_a_failed_page_upload_publishes_no_canary_so_the_failure_stays_visible(
     with pytest.raises(PublishRefusedError):
         HandlerFactoryFloorPublish(ssh).handle(_request(tmp_path), environ={})
     assert _canary_calls(ssh) == []
-
-
-def test_a_canary_that_cannot_be_published_fails_the_run_after_the_page_is_served(
-    tmp_path: Path,
-) -> None:
-    class CanaryFails(LocalSsh):
-        def __call__(
-            self, argv: Sequence[str], stdin: bytes | None, timeout: int
-        ) -> subprocess.CompletedProcess[bytes]:
-            if argv[0] != "ssh" and "--publish-canary" in argv:
-                self.calls.append((list(argv), stdin))
-                return subprocess.CompletedProcess(list(argv), 2, b"", b"push refused")
-            return super().__call__(argv, stdin, timeout)
-
-    state = tmp_path / "state"
-    state.mkdir()
-    with pytest.raises(PublishRefusedError, match="floor_canary"):
-        HandlerFactoryFloorPublish(CanaryFails()).handle(
-            _request(tmp_path, state_dir=str(state)), environ={}
-        )
-    assert (tmp_path / "site" / "factory-floor.json").is_file()  # the page is served
-    assert (state / load_runtime().evidence_file).is_file()  # and the run says so

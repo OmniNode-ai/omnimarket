@@ -139,17 +139,17 @@ def read_ledger(
     rows_reader: ProtocolRowsReader = read_ledger_rows_range_via_node,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> None:
-    """The ledger rows from the bus rows reader: every row since keep_from, plus HOLD and RELEASE rows of any age the store holds.
+    """The ledger rows from the bus rows reader: the series kinds since keep_from, plus HOLD and RELEASE rows of any age the store holds.
 
     The store's floor is the loader's own clock minus its history, not generated_at minus it, so
     the HOLD history starts at the later of the two: a report generated earlier than the clock
     reads from just inside the store (the margin covers the loader's start-up), and a report
     generated later keeps its full declared history.
     """
-    reader = str(io["reader"])
+    reader: str = io["reader"]
     locator = f"bus rows reader {reader}"
-    history = timedelta(days=int(io["hold_history_days"]))
-    timeout = float(io["read_timeout_seconds"])
+    history = timedelta(days=io["hold_history_days"])
+    timeout: float = io["read_timeout_seconds"]
     hold_from = max(
         generated_at - history,
         clock().astimezone(UTC)
@@ -157,7 +157,9 @@ def read_ledger(
         + timedelta(seconds=int(io["hold_floor_margin_seconds"])),
     )
     try:
-        window = rows_reader(reader, keep_from, timeout_s=timeout)
+        window = rows_reader(
+            reader, keep_from, kinds=tuple(io["series_kinds"]), timeout_s=timeout
+        )
         holds = rows_reader(
             reader,
             hold_from,

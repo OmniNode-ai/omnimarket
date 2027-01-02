@@ -31,6 +31,8 @@ ROOTS = "ONEX_SKILL_OVERLAY_ROOTS"
 # Every unit that declares the overlay root as a path override declares the refusal (OMN-23323).
 OVERLAY_ROOT_UNITS = (
     "factory-floor-publish",
+    "page-status-canary",
+    "process-health",
     "overlay-store-refresh",
     "overlay-store-refresh-systemd",
     "lab-test-harness",

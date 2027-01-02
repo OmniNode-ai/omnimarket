@@ -360,6 +360,45 @@ def tick_line(report: dict[str, Any], *, lanes_running: int) -> str:
     return f"{line} FIX: {FIX}" if status == "MISSING" else line
 
 
+def report_script(overlay: ModelDelegationReadOverlay, probe: bool) -> str:
+    """The read of the projection and the runtime's contract, for a Compose lane or a cluster one."""
+    endpoints = shlex.quote(
+        json.dumps([endpoint.model_dump() for endpoint in overlay.probe_endpoints])
+    )
+    verb = "probe" if probe else "read"
+    if overlay.delegation_runtime == "kubernetes":
+        return "\n".join(
+            [
+                "set -eu",
+                f"DB=$({overlay.hook_events_kubectl} -n {overlay.hook_events_namespace} get pod -l {overlay.hook_events_postgres_selector} --field-selector=status.phase=Running -o name | head -1)",
+                f"RT=$({overlay.hook_events_kubectl} -n {overlay.runtime_namespace} get pod -l {overlay.runtime_selector} --field-selector=status.phase=Running -o name | head -1)",
+                '[ -n "$DB" ] && [ -n "$RT" ]',
+                f"{overlay.hook_events_kubectl} -n {overlay.hook_events_namespace} exec -i \"$DB\" -- env -u PGPASSWORD psql -X -q -w -v ON_ERROR_STOP=1 -U {overlay.db_user} -d {overlay.hook_events_database} -tA <<'SQL'",
+                READ_SQL,
+                "SQL",
+                "echo @@CONFIG",
+                f"{overlay.hook_events_kubectl} -n {overlay.runtime_namespace} exec -i \"$RT\" -- python3 - {verb} {endpoints} <<'PY'",
+                CONFIG_PY,
+                "PY",
+            ]
+        )
+    return "\n".join(
+        [
+            "set -eu",
+            f"DB=$(docker ps --filter label=com.docker.compose.project={overlay.compose_project} --filter label=com.docker.compose.service={overlay.postgres_service} --filter status=running --format '{{{{.Names}}}}' | head -1)",
+            f"RT=$(docker ps --filter label=com.docker.compose.project={overlay.compose_project} --filter label=com.docker.compose.service={overlay.runtime_service} --filter status=running --format '{{{{.Names}}}}' | head -1)",
+            '[ -n "$DB" ] && [ -n "$RT" ]',
+            f"docker exec -i \"$DB\" psql -X -q -w -v ON_ERROR_STOP=1 -U {overlay.db_user} -d {overlay.database} -tA <<'SQL'",
+            READ_SQL,
+            "SQL",
+            "echo @@CONFIG",
+            f"docker exec -i \"$RT\" python3 - {verb} {endpoints} <<'PY'",
+            CONFIG_PY,
+            "PY",
+        ]
+    )
+
+
 class HandlerDelegationReport:
     """The existing publisher's read seam, also callable by the session tick."""
 
@@ -383,27 +422,7 @@ class HandlerDelegationReport:
             host = env.get(overlay.ssh_host_env, "").strip()
             if not host:
                 raise ValueError(f"{overlay.ssh_host_env} is unset")
-            unit = 'unit() { docker ps --filter "label=com.docker.compose.project=$1" --filter "label=com.docker.compose.service=$2" --filter status=running --format \'{{.Names}}\' | head -1; }'
-            script = "\n".join(
-                [
-                    "set -eu",
-                    unit,
-                    f"DB=$(unit {overlay.compose_project} {overlay.postgres_service})",
-                    f"RT=$(unit {overlay.compose_project} {overlay.runtime_service})",
-                    '[ -n "$DB" ] && [ -n "$RT" ]',
-                    f"docker exec -i \"$DB\" psql -X -q -v ON_ERROR_STOP=1 -U {overlay.db_user} -d {overlay.database} -tA <<'SQL'",
-                    READ_SQL,
-                    "SQL",
-                    "echo @@CONFIG",
-                    f'docker exec -i "$RT" python3 - {"probe" if request.probe else "read"} '
-                    + shlex.quote(
-                        json.dumps([e.model_dump() for e in overlay.probe_endpoints])
-                    )
-                    + " <<'PY'",
-                    CONFIG_PY,
-                    "PY",
-                ]
-            )
+            script = report_script(overlay, request.probe)
             result = self._run(
                 [
                     "ssh",
@@ -419,7 +438,18 @@ class HandlerDelegationReport:
                 request.timeout_seconds,
             )
             if result.returncode:
-                raise ValueError(f"lab projection read exited {result.returncode}")
+                detail = ""
+                if result.stderr:
+                    lines = [
+                        line.strip()
+                        for line in result.stderr.decode(errors="replace").splitlines()
+                        if line.strip()
+                    ]
+                    if lines:
+                        detail = f": {lines[-1][:200]}"
+                raise ValueError(
+                    f"lab projection read exited {result.returncode}{detail}"
+                )
             data, config = result.stdout.decode().split("@@CONFIG", 1)
             inventory = json.loads(config)
             report = delegation_report(json.loads(data), inventory["endpoints"])

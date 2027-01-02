@@ -110,7 +110,7 @@ def test_golden_the_three_numbers_come_from_reads_a_checker_can_repeat(
     home = build_home(tmp_path)
     run(home)
     doc = written(home)
-    merges, prs, slots = doc.numbers
+    merges, prs, slots = doc.numbers[:3]
     # r#9 (in scope) and r#7 (a landing prerequisite) merged inside the hour; r#10 merged inside it too but is outside
     # the goal, and r#8 merged 90 minutes before the cycle.
     assert (merges.key, merges.value, merges.read) == ("merges", "2", True)

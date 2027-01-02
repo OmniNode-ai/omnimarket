@@ -76,7 +76,10 @@ def test_j0_golden_one_publish_run_calls_the_node_before_the_factory_floor_step(
     # The concurrent group runs before the record step, and the simple floor is the one step after it, so the join's call
     # is in the run and the last module call is the floor.
     assert modules.count(JOIN_J0) == 1
-    assert modules[-1] == FLOOR_SIMPLE
+    assert modules[-2:] == [
+        FLOOR_SIMPLE,
+        "omnimarket.nodes.node_floor_compare_effect",
+    ]
     assert dict(_module_calls(runner))[JOIN_J0] == ["run"]
     assert dict(steps)["join_j0"] == "ok"
     assert dict(steps)["floor_simple"] == "ok"

@@ -28,6 +28,10 @@ from omnimarket.models.floor_17a.model_floor_integration import (
     ModelFloorIntegrationOverlay,
     ModelFloorIntegrationSection,
 )
+from omnimarket.models.floor_17a.model_floor_jobs import (
+    ModelFloorJobs,
+    ModelFloorMergedToday,
+)
 from omnimarket.models.floor_17a.model_mvp_launch import ModelMvpLaunchBlock
 from omnimarket.models.floor_17a.model_worklist import (
     ModelWorklistClass,
@@ -441,7 +445,9 @@ class ModelOutsideGoal(_Frozen):
 
 
 class ModelFloorNumber(_Frozen):
-    key: Literal["merges", "open_prs", "slots"]
+    key: Literal[
+        "merges", "open_prs", "slots", "jobs_ended", "rsd_share", "merged_today"
+    ]
     value: str
     label: str
     basis: str
@@ -1106,6 +1112,9 @@ class ModelFloorSimpleInput(_Frozen):
     integration: ModelFloorIntegrationIn | None = None
     # The controller's refusals of handed-off pull requests as this cycle read them (OMN-23242); ``None`` is a cycle that did not.
     handoff_refusals: ModelHandoffRefusalsIn | None = None
+    # The last day's jobs from the ledger and today's merges from the floor record (OMN-26662); ``None`` is unread.
+    jobs: ModelFloorJobs | None = None
+    merged_today: ModelFloorMergedToday | None = None
 
 
 # --- the alarm ---------------------------------------------------------------------------------------------------------

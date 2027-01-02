@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The process writer, refresh gate, published series and reports manifest agree."""
+"""The process writer, published series and reports manifest agree."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ import pytest
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_factory_floor_publish import (
     HandlerFactoryFloorPublish,
     load_runtime,
+)
+from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_process_health_payload import (
+    load_payload_policy,
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_reports_publish import (
     HandlerReportsPublish,
@@ -97,11 +100,11 @@ def test_missing_or_bad_configured_source_does_not_reuse_valid_registry_copy(
         current.parent.mkdir(parents=True)
         current.write_text(content)
         os.utime(current, (NOW.timestamp(), NOW.timestamp()))
-    runner = Scripted({HEALTH_MODULE: (1, b"", b"unread")})
+    runner = Scripted({"--json": (0, b"[]", b"")})
     result = HandlerFactoryFloorPublish(runner, wall_clock=lambda: NOW).handle(
         request, environ=env
     )
-    assert HEALTH_MODULE in _program_calls(runner)
+    assert HEALTH_MODULE not in _program_calls(runner)
     assert not result.process_health_published
     report = HandlerReportsPublish(LocalSsh()).handle(
         ModelReportsPublishRequest(home=request.home, overlay=request.overlay),
@@ -131,7 +134,14 @@ def test_fresh_mtime_cannot_disguise_a_bad_series_clock(
     current.parent.mkdir(parents=True)
     current.write_text(json.dumps({**HEALTH, "generated_at": stamp}))
     os.utime(current, (NOW.timestamp(), NOW.timestamp()))
-    step = next(s for s in load_runtime().steps if s.name == "process_health")
-    assert step.fresh_seconds == 900
+    # The writer runs in its own unit; the gate itself stays for any step that declares one.
+    step = next(
+        s for s in load_runtime().steps if s.name == "factory_floor"
+    ).model_copy(
+        update={
+            "fresh_seconds": 900,
+            "fresh_relpath": load_payload_policy().registry_relpath,
+        }
+    )
     publisher = HandlerFactoryFloorPublish(wall_clock=lambda: NOW)
     assert publisher._fresh_output(step, tmp_path, env) is fresh
