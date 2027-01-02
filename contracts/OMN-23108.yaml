@@ -3,7 +3,7 @@ ticket_id: OMN-23108
 title: The delegation completion rate over delegation_events is a floor reading with an owner-set bound
 summary: A pure compute node (and an effect node that reads delegation_events over ssh and appends its row) reads R_all, R_dep and failed_rate over the rows of delegation_events for a window against bounds read from an overlay, and reads WORKING, NOT WORKING or UNKNOWN. It carries the reading as one STATUS ledger row that the floor's ledger_shadows rule shows under piece 15 with its read time. It carries its own golden and error chain tests, each with named mutations that turn it red.
 delivers:
-- AC7
+- AC4
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -35,8 +35,11 @@ requirements:
     statement: 'AC5: isolated: the completion reading leaves runs of traffic class synthetic out of its share, shows how many it left out, and takes a run the runtime ended as refused by the quality gate as unfinished although its work record row reads completed -- falsifier: `uv run pytest tests/nodes/node_delegation_completion_rate_effect -q -k synthetic_left_out_and_runtime_state` fails at the merge base'
   - id: AC6
     statement: 'AC6: isolated: a delegation request whose declared output bounds no answer can meet, a minimum above its maximum, is refused at the door with that reason before any model call -- falsifier: `uv run pytest tests/unit/delegation/test_bounds_no_answer_can_meet_omn23108.py -q` fails at the merge base'
-  # AC4 (a caller for the compute node's command topic) is not delivered here, so it is not listed; the node's
-  # caller_owed block names it, and this contract must bind every criterion it lists.
+- id: req-omn23108-hourly-start
+  statement: The compute node subscribes to no unpublished command topic, the effect node that calls it is started once an hour by a host unit, and the row shows the unfinished share with and without synthetic runs.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: the command topic onex.cmd.omnimarket.delegation-completion-rate-requested.v1 of node_delegation_completion_rate_compute has a caller that publishes it, or the subscription is removed -- falsifier: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface passes for the node with no caller_owed block'
 - id: req-omn23108-why-no-further-model
   statement: A delegation run handed back to its caller says why no further model was asked and which rungs were passed over, in the dispatch port's own words. No routing decision changes.
   acceptance:
@@ -110,6 +113,18 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/delegation/test_bounds_no_answer_can_meet_omn23108.py -q --no-cov
+    cwd: .
+- id: dod-omn23108-hourly-start-and-both-shares
+  description: The compute node declares no command subscription and no owed caller, the hourly unit runs the effect node, whose command line reads and writes by default, and planted rows give both shares on the row. Fails at the merge base, which refuses the unit's command line and keeps the subscription.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_completion_rate_compute/test_hourly_start_and_both_shares.py -q --no-cov
+    cwd: .
+  - check_type: command
+    check_value: uv run --frozen python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface src/omnimarket/nodes/node_delegation_completion_rate_compute/contract.yaml
     cwd: .
 - id: dod-omn23108-why-no-further-model
   description: A handed-back run's message carries the ladder's stop reason and each passed-over rung with its rule, and invents neither when the port states none. Fails at the merge base.

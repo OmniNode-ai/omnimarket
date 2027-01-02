@@ -69,6 +69,7 @@ rows_reading:
 
 runtime_dispatch:
   external_trigger: true
+  # The hourly start is the host installer's unit delegation-completion-rate-hourly-systemd (OMN-23108).
   on_demand:
     command: uv run python -m omnimarket.nodes.node_delegation_completion_rate_effect
     owner: OmniNode Platform Team

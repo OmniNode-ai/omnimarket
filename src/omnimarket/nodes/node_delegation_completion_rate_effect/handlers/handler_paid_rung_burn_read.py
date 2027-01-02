@@ -9,6 +9,7 @@ balance and the spend are the reading); calls that cannot be read leave the read
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import datetime
 
@@ -82,4 +83,49 @@ class HandlerPaidRungBurnRead:
         )
 
 
-__all__ = ["HandlerPaidRungBurnRead"]
+def format_burn(result: ModelPaidRungBurnRunResult, as_json: bool) -> str:
+    """The burn reading as the command prints it; ``result.reading`` is present."""
+    r = result.reading
+    assert r is not None
+    if as_json:
+        return (
+            json.dumps(
+                {
+                    **json.loads(r.model_dump_json()),
+                    "per_model": "unread"
+                    if result.per_model_unread_reason
+                    else json.loads(r.model_dump_json())["per_model"],
+                    "per_model_unread_reason": result.per_model_unread_reason,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+
+    def _n(value: object) -> str:
+        return (
+            "n/a"
+            if value is None
+            else f"{value:.2f}"
+            if hasattr(value, "quantize")
+            else str(value)
+        )
+
+    models = (
+        f"unread({result.per_model_unread_reason})"
+        if result.per_model_unread_reason
+        else ";".join(
+            f"{m.model_id}:calls={m.calls},in={m.tokens_in},out={m.tokens_out},booked={m.booked_cost_usd}"
+            for m in r.per_model
+        )
+        or "none"
+    )
+    return (
+        f"BURN read_at={r.read_at.strftime('%Y-%m-%dT%H:%M:%SZ')} enabled={str(r.enabled).lower()} "
+        f"balance_usd={_n(r.balance_usd)} spent_since_switch_on_usd={_n(r.spent_since_switch_on_usd)} "
+        f"usd_per_hour={_n(r.usd_per_hour)} hours_until_balance_gone={_n(r.hours_until_balance_gone)} "
+        f"hours_until_cap_reached={_n(r.hours_until_cap_reached)} cap_usd={_n(r.spend_cap_usd)} per_model={models}\n"
+    )
+
+
+__all__ = ["HandlerPaidRungBurnRead", "format_burn"]

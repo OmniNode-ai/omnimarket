@@ -100,12 +100,21 @@ def judge(
 
 def count_day(
     overlay: ModelDelegationRateOverlay, rows: list[ModelDelegationEventFact]
-) -> tuple[float | None, tuple[str, ...], int]:
-    """``unfinished_share``, ids of unfinished rows with no typed cause or no words, and synthetic rows left out, oldest first."""
+) -> tuple[float | None, float | None, tuple[str, ...], int]:
+    """The share without and with synthetic runs, ids of unfinished real rows with no typed cause or no words, oldest first,
+    and the synthetic rows left out of the first share. Only the first share is judged."""
     real = real_rows(overlay, rows)
-    unfinished = [
-        r for r in real if r.terminal_ok is not True or r.quality_gate_passed is False
+    synthetic = [
+        r for r in rows if not r.is_shadow and r.data_source == DATA_SOURCE_EXPERIMENT
     ]
+
+    def _unfinished(r: ModelDelegationEventFact) -> bool:
+        return r.terminal_ok is not True or r.quality_gate_passed is False
+
+    def _share(of: list[ModelDelegationEventFact]) -> float | None:
+        return sum(1 for r in of if _unfinished(r)) / len(of) if of else None
+
+    unfinished = [r for r in real if _unfinished(r)]
 
     def _silent(r: ModelDelegationEventFact) -> bool:
         if r.quality_gate_passed is False and r.terminal_ok is True:
@@ -113,14 +122,11 @@ def count_day(
         return not (r.failure_cause or "").strip() or r.says_why is False
 
     silent = sorted((r for r in unfinished if _silent(r)), key=lambda r: r.event_time)
-    share = len(unfinished) / len(real) if real else None
-    synthetic = sum(
-        1 for r in rows if not r.is_shadow and r.data_source == DATA_SOURCE_EXPERIMENT
-    )
     return (
-        share,
+        _share(real),
+        _share(real + synthetic),
         tuple(r.correlation_id or "no-correlation-id" for r in silent),
-        synthetic,
+        len(synthetic),
     )
 
 
@@ -145,7 +151,7 @@ def ledger_row(
     reasons: tuple[str, ...],
     numbers: tuple[int, int, float | None] | None,
     rows_in_window: int,
-    day_numbers: tuple[float | None, int, int | None] | None = None,
+    day_numbers: tuple[float | None, float | None, int, int | None] | None = None,
 ) -> str:
     """The STATUS row the floor's declared source reads: numbers and verdict, or the reason the rows were not read."""
     overlay = request.overlay
@@ -183,13 +189,16 @@ def ledger_row(
 
 def _day_cells(
     overlay: ModelDelegationRateOverlay,
-    numbers: tuple[float | None, int, int | None] | None,
+    numbers: tuple[float | None, float | None, int, int | None] | None,
 ) -> list[str]:
     if overlay.day is None:
         return []
-    share, count, synthetic = (None, None, None) if numbers is None else numbers
+    share, with_synthetic, count, synthetic = (
+        (None, None, None, None) if numbers is None else numbers
+    )
     return [
         f"unfinished_share={_NO_NUMBER if share is None else f'{share:.4f}'}",
+        f"unfinished_share_with_synthetic={_NO_NUMBER if with_synthetic is None else f'{with_synthetic:.4f}'}",
         f"failures_without_reason={_NO_NUMBER if count is None else count}",
         f"synthetic_left_out={_NO_NUMBER if synthetic is None else synthetic}",
         f"day_window_s={overlay.day.window_seconds}",
@@ -225,12 +234,15 @@ class HandlerDelegationCompletionRate:
         r_all, r_dep, failed_rate = count_rates(overlay, rows)
         broken = judge(overlay, r_all, r_dep, failed_rate)
         share: float | None = None
+        with_synthetic: float | None = None
         silent: tuple[str, ...] = ()
         without_reason: int | None = None
         synthetic_left_out: int | None = None
         if overlay.day is not None:
             day_rows, _ = in_window(request, overlay.day.window_seconds)
-            share, silent, synthetic_left_out = count_day(overlay, day_rows)
+            share, with_synthetic, silent, synthetic_left_out = count_day(
+                overlay, day_rows
+            )
             without_reason = len(silent)
             broken += judge_day(overlay.day, share, without_reason)
         reasons = tuple(broken)
@@ -255,9 +267,10 @@ class HandlerDelegationCompletionRate:
                 len(rows),
                 None
                 if without_reason is None
-                else (share, without_reason, synthetic_left_out),
+                else (share, with_synthetic, without_reason, synthetic_left_out),
             ),
             unfinished_share=share,
+            unfinished_share_with_synthetic=with_synthetic,
             failures_without_reason=without_reason,
             failures_without_reason_ids=silent,
             synthetic_left_out=synthetic_left_out,

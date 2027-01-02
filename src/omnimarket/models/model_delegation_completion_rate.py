@@ -13,7 +13,8 @@ The overlay's optional ``day`` section adds a second, longer window (24 hours wh
 non-shadow rows ``unfinished_share`` is the share that did not end ``terminal_ok`` or failed the quality gate, and
 ``failures_without_reason`` counts and names the ones among those that carry no typed ``terminal_failure_cause``, or a cause and
 no words beside it where the source reads the words (OMN-18925). ``synthetic_left_out`` counts the non-shadow day-window rows
-whose data source is the experiment source, which are left out of the real-row numbers. With no ``day`` section none of these
+whose data source is the experiment source, which are left out of the real-row numbers.
+``unfinished_share_with_synthetic`` is the same share with those rows counted, shown beside it. With no ``day`` section none of these
 is reported.
 """
 
@@ -127,6 +128,8 @@ class ModelDelegationCompletionRate(BaseModel):
     read_at: AwareDatetime
     ledger_row: str
     unfinished_share: float | None = None
+    #: The same share with the synthetic runs counted; reported beside it and judged against no bound.
+    unfinished_share_with_synthetic: float | None = None
     failures_without_reason: int | None = None
     failures_without_reason_ids: tuple[str, ...] = ()
     synthetic_left_out: int | None = None

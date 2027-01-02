@@ -2475,6 +2475,48 @@ units:
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/pilot-measurement/last-run.json
     state_directory: .onex_state/pilot-measurement
+  # The hourly delegation completion-rate reading (node_delegation_completion_rate_effect, OMN-23108): once an hour one pass
+  # reads the delegation rows and appends the piece 15 row with the unfinished share with and without synthetic runs. The
+  # node's two settings records are read from the settings store (the host's snapshot when the process declares none); this
+  # unit holds none of them, only where the appender and the host name are on this host.
+  delegation-completion-rate-hourly-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-delegation-completion-rate-hourly
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 600
+      run_at_load: false
+      description: every 3600 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_delegation_completion_rate_effect
+    entry_file: src/omnimarket/nodes/node_delegation_completion_rate_effect/__main__.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      # The store snapshot read and the ledger append open the lane's bus, declared under this root.
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
+    evidence_file: .local/state/omni/delegation-completion-rate/last-run.json
+    state_directory: .onex_state/delegation-completion-rate
   # The piece 5 hourly secret reading (OMN-23497): the node's own contract declares the cadence (schedule.unit_name); this unit
   # installs it through the host installer so a pinned tree is written and the running-vs-merged alarm's FIX line
   # (`onex-host-install-units secret-reading --install`) names a unit that exists. The reading names its keys and surfaces in

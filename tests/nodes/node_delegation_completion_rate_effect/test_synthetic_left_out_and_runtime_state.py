@@ -63,14 +63,21 @@ def test_synthetic_left_out_and_runtime_state() -> None:
 def test_synthetic_left_out_and_runtime_state_probe_prints_the_count(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(runtime_delegation_rate, "load_overlay", effect_overlay)
     monkeypatch.setattr(
-        runtime_delegation_rate, "load_rate_overlay", lambda: overlay(day=DAY)
+        runtime_delegation_rate, "load_overlay", lambda **_: effect_overlay()
+    )
+    monkeypatch.setattr(
+        runtime_delegation_rate, "load_rate_overlay", lambda **_: overlay(day=DAY)
     )
     monkeypatch.setattr(
         runtime_delegation_rate,
         "build_source",
-        lambda _overlay, _environ: InMemoryEventSource(now=NOW, events=_planted()),
+        lambda *_: InMemoryEventSource(now=NOW, events=_planted()),
+    )
+    monkeypatch.setattr(
+        runtime_delegation_rate,
+        "resolve_declared_or_lane_store",
+        lambda *_: (None, False),
     )
     assert runtime_delegation_rate.main(["probe"]) == 0
     assert " synthetic_left_out=2 " in capsys.readouterr().out
