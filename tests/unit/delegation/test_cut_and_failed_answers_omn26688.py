@@ -203,7 +203,7 @@ def test_a_refused_answer_keeps_its_tokens(stand_in: StandIn) -> None:
 
     said = from_the_cloud("glm", GLM)
 
-    assert (said.prompt_tokens, said.completion_tokens) == (9, 9)
+    assert (said.prompt_tokens, said.completion_tokens) == (9, 5)
 
 
 @both_places

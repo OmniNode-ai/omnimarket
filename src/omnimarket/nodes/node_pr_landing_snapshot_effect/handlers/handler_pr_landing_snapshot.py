@@ -7,7 +7,8 @@ the head's failed run ids from the declared write-facts source in one batched re
 the PR facts the act-mode writer reads (pr_node_id, failed_run_ids), and record the filled facts of
 the tick, appended to the recorder and published on the overlay's record topic. A write fact read
 at another head than the facts' fills nothing. A tick that is unread, mismatched or already
-recorded ends in the typed failed event and replaces no earlier record.
+recorded ends in the typed failed event and replaces no earlier record. With a controller source,
+a controller tick is recorded once, however many passes read it (OMN-23757).
 
 The record is published first and journaled only once the broker accepted it: a publish that
 fails ends in the typed failed event publish_failed and leaves no journal row, so the next pass
@@ -21,6 +22,7 @@ pull-request records of the pull requests in the tick's facts.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -139,20 +141,16 @@ CARRIED_PR_FIELDS: tuple[str, ...] = (
     "red_annotations",
     "lab_check",
     "liveness",
-    "blocker_refs",
     "ref_updates",
     "rerun_runs",
     "auto_merge_head",
     "gate_since",
     "gate_reasons",
     "suspensions",
-    "collaborator",
     "runtime",
     "process_fix",
     "shared_red_cause",
     "priority_class",
-    "parents",
-    "open_parents",
     "lacks_base_head",
 )
 
@@ -202,6 +200,17 @@ def carry_controller_state(
                     **{name: getattr(controller, name) for name in CARRIED_PR_FIELDS},
                     # The node's own reading, which the controller's suspensions never lift.
                     "suspensions": (*controller.suspensions, *unread_base),
+                    # Neither source can grant ownership the other excluded.
+                    "collaborator": pr.collaborator or controller.collaborator,
+                    # The watcher sees stacked bases even before the controller
+                    # knows about them. Keep the refs in the blocker fingerprint.
+                    "parents": tuple(dict.fromkeys(controller.parents + pr.parents)),
+                    "open_parents": tuple(
+                        dict.fromkeys(controller.open_parents + pr.open_parents)
+                    ),
+                    "blocker_refs": tuple(
+                        dict.fromkeys(controller.blocker_refs + pr.blocker_refs)
+                    ),
                     "external_judged": tuple(
                         j
                         for j in judged.get(pr.pr.rpartition("/")[2], ())
@@ -226,6 +235,24 @@ def carry_controller_state(
             }
         )
     return ModelLandingFacts.model_validate(values)
+
+
+def controller_tick_recorded(
+    records: tuple[ModelLandingTickRecord, ...],
+    controller_tick: int,
+    observed_at: datetime,
+) -> bool:
+    """Whether a record already carries this controller tick (OMN-23757).
+
+    The key is the controller's tick number with the moment its facts describe: the number alone
+    starts again when the controller's state is reset, and a new tick must not read as recorded.
+    """
+    return any(
+        r.controller is not None
+        and r.controller.controller_tick == controller_tick
+        and r.controller.observed_at == observed_at
+        for r in records
+    )
 
 
 class HandlerPrLandingSnapshot:
@@ -360,6 +387,14 @@ class HandlerPrLandingSnapshot:
                 return self._fail(
                     request, EnumSnapshotFailureReason.CONTROLLER_STATE_UNREAD, str(exc)
                 )
+            if controller_tick_recorded(
+                self._recorder.recorded(), carry.controller_tick, carry.observed_at
+            ):
+                return ModelLandingSnapshotResult(
+                    correlation_id=request.correlation_id,
+                    tick=request.tick,
+                    status=EnumSnapshotStatus.ALREADY_RECORDED,
+                )
             filled = carry_controller_state(filled, carry, self._overlay)
         try:
             filled = self._fill_liveness(filled, request.correlation_id)
@@ -444,6 +479,7 @@ __all__: list[str] = [
     "CARRIED_PR_FIELDS",
     "HandlerPrLandingSnapshot",
     "carry_controller_state",
+    "controller_tick_recorded",
     "default_overlay",
     "fill_write_facts",
 ]

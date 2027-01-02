@@ -1,0 +1,208 @@
+{
+  "provider": "glm",
+  "requests": [
+    {
+      "case": "plain",
+      "computer": {
+        "address": "https://api.z.ai/api/paas/v4/chat/completions",
+        "headers": {
+          "host": "api.z.ai",
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "temperature": 1.0,
+          "thinking": {
+            "type": "enabled"
+          },
+          "top_p": 0.95,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://api.z.ai/api/paas/v4/chat/completions",
+        "headers": {
+          "host": "api.z.ai",
+          "user-agent": "<library>",
+          "authorization": "Bearer <key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 1.0,
+          "thinking": {
+            "type": "enabled"
+          },
+          "top_p": 0.95,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      }
+    },
+    {
+      "case": "thinking-off",
+      "computer": {
+        "address": "https://api.z.ai/api/paas/v4/chat/completions",
+        "headers": {
+          "host": "api.z.ai",
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "temperature": 0.3,
+          "thinking": {
+            "type": "disabled"
+          },
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://api.z.ai/api/paas/v4/chat/completions",
+        "headers": {
+          "host": "api.z.ai",
+          "user-agent": "<library>",
+          "authorization": "Bearer <key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 0.5,
+          "thinking": {
+            "type": "disabled"
+          },
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      }
+    },
+    {
+      "case": "only-thinking",
+      "computer": {
+        "address": "https://api.z.ai/api/paas/v4/chat/completions",
+        "headers": {
+          "host": "api.z.ai",
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "temperature": 0.3,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://api.z.ai/api/paas/v4/chat/completions",
+        "headers": {
+          "host": "api.z.ai",
+          "user-agent": "<library>",
+          "authorization": "Bearer <key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 0.5,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      }
+    }
+  ]
+}

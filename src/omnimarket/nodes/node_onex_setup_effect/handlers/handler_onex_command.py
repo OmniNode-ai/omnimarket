@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import traceback
+from asyncio.subprocess import DEVNULL, PIPE, STDOUT
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextvars import ContextVar
 from typing import Any, TextIO, cast
@@ -39,6 +40,7 @@ from omnimarket.handlers.delegate_in_this_process import in_this_process
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.run_progress import LISTENER, RunProgress, from_line
 from omnimarket.handlers.task_context import ON_STDIN, TaskContext
+from omnimarket.models.cloud_provider_sync.model_cloud_part import AS_DATA_FOR
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 
 _DRAIN_SECONDS = float(
@@ -406,10 +408,9 @@ class HandlerOnexCommand:
             process = await asyncio.create_subprocess_exec(
                 *self._onex,
                 *argv,
-                stdin=asyncio.subprocess.DEVNULL
-                if stdin is None
-                else asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
+                *AS_DATA_FOR.get(argv[:2], ()),
+                stdin=DEVNULL if stdin is None else PIPE,
+                stdout=PIPE,
                 stderr=stderr,
                 start_new_session=True,
                 env=_env()
@@ -439,7 +440,7 @@ class HandlerOnexCommand:
             for line in merged.getvalue().splitlines():
                 emit(line)
             return code
-        process = await self._launch(argv, stdin, asyncio.subprocess.STDOUT)
+        process = await self._launch(argv, stdin, STDOUT)
         assert process.stdout is not None
         try:
             try:
@@ -464,7 +465,7 @@ class HandlerOnexCommand:
             said, complained = io.StringIO(), io.StringIO()
             code = await on_daemon_thread(lambda: self._invoke(argv, said, complained))
             return code, said.getvalue(), complained.getvalue()
-        process = await self._launch(argv, stdin, asyncio.subprocess.PIPE)
+        process = await self._launch(argv, stdin, PIPE)
         try:
             out, err = await process.communicate(_input(stdin))
         except asyncio.CancelledError:
@@ -497,7 +498,7 @@ class HandlerOnexCommand:
         stdin: str | TaskContext | None,
         tells: io.FileIO | None,
     ) -> tuple[int, str, str]:
-        process = await self._launch(argv, stdin, asyncio.subprocess.PIPE, tells)
+        process = await self._launch(argv, stdin, PIPE, tells)
         assert process.stdout is not None
         assert process.stderr is not None
         err_lines: list[str] = []
