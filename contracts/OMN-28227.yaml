@@ -9,10 +9,18 @@ summary: >-
   handler entry that takes the input topic. A golden case may end on a command the contract publishes, the dropped
   terminal break also drops the last topic a case states, and a node's own correlation id is judged against the value
   the case states. The recorded goal and landing orchestrator cases run through their real handlers. AC5 stays open.
-delivers: [AC1]
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28227-strict-json-types:
+    - label: AC6
+      criterion_hash: "sha256:13f29ab60a762c8b0b38288b84e7016cda9419299b3f27004873381aba4a17ca"
+      proposed_by: lane=q-rsd-trialreplay-0155
+      accepted_by: lane=q-rsd-trialreader-0335
+      accepted_at: "2026-12-27T07:15:36Z"
 requirements:
   - id: req-omn28227-scenario-runner
     statement: Contract scenarios judge a small node that answers with several events.
@@ -25,6 +33,8 @@ requirements:
         statement: "AC3: the runner runs the handler entry that takes the input topic and refuses a topic no entry or two entries claim"
       - id: AC4
         statement: "AC4: each existing deliberate break still turns a passing case red for the three contracts that declare scenarios"
+      - id: AC6
+        statement: "AC6: a stated value matches only a found value of the same JSON type at every depth, so true never answers 1, a missing field never answers null, and the same holds inside lists and objects, while a whole number still answers the same whole number"
 evidence_requirements:
   - kind: tests
     description: Run the scenario runner tests.
@@ -97,4 +107,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest src/omnimarket/nodes/node_golden_chain_sweep/tests/test_chain_scenarios.py src/omnimarket/nodes/node_projection_work_ledger/tests/test_chain_scenarios.py src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28227-strict-json-types
+    description: >-
+      A stated value matches only a found value of the same JSON type at every depth.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k strict_json_types
         cwd: .

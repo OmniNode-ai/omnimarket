@@ -46,15 +46,37 @@ def _value_at(value: object, path: str) -> object:
     return _ABSENT if _ABSENT in items else items
 
 
+def _same_json(found: object, stated: object) -> bool:
+    """Whether two JSON values have the same type and value at every depth.
+
+    Keep booleans distinct from numbers and compare 1 and 1.0 equally.
+    """
+    if isinstance(found, bool) or isinstance(stated, bool):
+        return found is stated
+    if isinstance(stated, Mapping):
+        return (
+            isinstance(found, Mapping)
+            and found.keys() == stated.keys()
+            and all(_same_json(found[key], value) for key, value in stated.items())
+        )
+    if isinstance(stated, (list, tuple)):
+        return (
+            isinstance(found, type(stated))
+            and len(found) == len(stated)
+            and all(map(_same_json, found, stated))
+        )
+    return found == stated
+
+
 def fields_match(payload: Mapping[str, object], fields: Mapping[str, object]) -> bool:
-    """Every stated field is present in the payload with the stated value.
+    """Every stated field is present in the payload with the stated JSON value.
 
     A field names a top-level key, or a nested value by path (``state.state``,
     ``intents[].kind``). An absent path never matches, whatever value is stated.
     """
     for name, stated in fields.items():
         found = payload[name] if name in payload else _value_at(payload, name)
-        if found is _ABSENT or found != stated:
+        if found is _ABSENT or not _same_json(found, stated):
             return False
     return True
 
