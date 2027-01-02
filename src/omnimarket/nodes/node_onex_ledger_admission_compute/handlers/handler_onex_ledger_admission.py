@@ -70,13 +70,12 @@ REFUSAL_FIX = (
 
 
 def _missing_delegated_cell(cells: dict[str, str]) -> str | None:
-    """Why a TERMINAL naming pushed work needs a delegated= cell, or None (OMN-28857).
+    """Why a TERMINAL naming pushed work with delegation=na must not close, or None (OMN-28857).
 
-    A row that closes another lane's CLAIM and the fallback written for a refused row are
-    not the writer's own code work.
+    A delegation=na (or na:...) cell never stands in for a code lane's delegated= cell,
+    whatever delegated= says. A row that closes another lane's CLAIM and the fallback
+    written for a refused row are not the writer's own code work.
     """
-    if cells.get("delegated", "").strip(" ,;."):
-        return None
     if cells.get("closed-by") not in (None, "", cells.get("lane")):
         return None
     if cells.get("outcome") == "ended-unrecorded":
@@ -88,9 +87,9 @@ def _missing_delegated_cell(cells: dict[str, str]) -> str | None:
     if not pushed:
         return None
     return (
-        "TERMINAL names a pr=, pushed head= or worktree with commits but no delegated= cell, "
-        "and delegation=na: does not stand in (OMN-28857): close with delegated=<n> runs=<ids> "
-        "or delegated=0 delegation_reason=<why from the closed list>"
+        "TERMINAL names a pr=, pushed head= or worktree with commits and delegation=na, "
+        "which does not stand in (OMN-28857): remove delegation=na and close with "
+        "delegated=<n> runs=<ids> or delegated=0 delegation_reason=<why from the closed list>"
     )
 
 
@@ -115,8 +114,9 @@ def terminal_delegation_refusal(cells: dict[str, str]) -> str | None:
         return (
             None  # a machine writer delegates nothing and is exempt, as in the grammar
         )
-    if cells.get("delegation", "").startswith("na:"):
-        # The typed not-applicable form never stands in for a code lane's cell.
+    delegation = cells.get("delegation", "")
+    if delegation == "na" or delegation.startswith("na:"):
+        # The not-applicable form never stands in for a code lane's cell, whatever delegated= says.
         return _missing_delegated_cell(cells)
     raw = cells.get("delegated", "").rstrip(",;.")
     if not raw:

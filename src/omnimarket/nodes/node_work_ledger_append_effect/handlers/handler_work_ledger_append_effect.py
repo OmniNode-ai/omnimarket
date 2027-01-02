@@ -150,7 +150,9 @@ def _via_stamped(text: str, cell: str, via_cell: str) -> str:
 
 def _delegated_cell_refusal(line: str) -> str | None:
     """Refuse a TERMINAL naming pushed work that stands something in for delegated=
-    (OMN-28857): delegation=na: or a bare lab=/glm= count.
+    (OMN-28857): delegation=na (or na:...) whatever delegated= says, or a bare
+    lab=/glm= count with no delegated=. A pushed row with no delegation=, lab=/glm=
+    or delegated= is left to another check.
 
     A row that closes another lane's CLAIM and the fallback written for a refused row are
     not the writer's own code work. Only the words leading each pipe cell are read.
@@ -165,8 +167,7 @@ def _delegated_cell_refusal(line: str) -> str | None:
                 break
             cells.setdefault(key, value)
     if (
-        cells.get("delegated", "").strip(" ,;.")
-        or cells.get("closed-by") not in (None, "", cells.get("lane"))
+        cells.get("closed-by") not in (None, "", cells.get("lane"))
         or cells.get("outcome") == "ended-unrecorded"
     ):
         return None
@@ -176,12 +177,24 @@ def _delegated_cell_refusal(line: str) -> str | None:
     ) or cells.get("worktree", "").startswith(("kept:", "pinned-removed:"))
     if not pushed:
         return None
-    return (
-        "TERMINAL names a pr=, pushed head= or worktree with commits but no delegated= "
-        "cell, and delegation=na: or lab=/glm= counts do not stand in (OMN-28857): close "
-        "with delegated=<n> runs=<ids> or delegated=0 "
-        "delegation_reason=<why from the closed list>"
-    )
+    delegation = cells.get("delegation", "")
+    if delegation == "na" or delegation.startswith("na:"):
+        return (
+            "TERMINAL names a pr=, pushed head= or worktree with commits and delegation=na, "
+            "which does not stand in (OMN-28857): remove delegation=na and close with "
+            "delegated=<n> runs=<ids> or delegated=0 "
+            "delegation_reason=<why from the closed list>"
+        )
+    if cells.get("delegated", "").strip(" ,;."):
+        return None
+    if "lab" in cells or "glm" in cells:
+        return (
+            "TERMINAL names a pr=, pushed head= or worktree with commits but no delegated= "
+            "cell, and lab=/glm= counts do not stand in (OMN-28857): close with "
+            "delegated=<n> runs=<ids> or delegated=0 "
+            "delegation_reason=<why from the closed list>"
+        )
+    return None
 
 
 class HandlerWorkLedgerAppendEffect:

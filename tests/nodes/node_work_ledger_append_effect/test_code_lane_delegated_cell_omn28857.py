@@ -159,6 +159,43 @@ def test_other_rows_are_still_accepted(seam: _Seam, cells: str) -> None:
     _accepted(seam, _row(cells))
 
 
+@pytest.mark.parametrize("edited", EDITED)
+def test_na_is_refused_beside_a_zero_count_on_a_code_lane(
+    seam: _Seam, edited: str
+) -> None:
+    zero = "delegated=0 delegation=na:by-hand delegation_reason=na:by-hand"
+
+    _refused(seam, _row(f"{edited} | {zero}"))
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        "delegated=0 delegation_reason=not-attempted:done | delegation=na:by-hand",
+        "delegated=2 | runs=r1,r2 | delegation=na:by-hand",
+        "delegated=0 delegation_reason=not-attempted:done | delegation=na",
+    ],
+)
+def test_na_is_refused_beside_any_count_on_a_code_lane(seam: _Seam, cells: str) -> None:
+    _refused(seam, _row(f"pr=repo#12 | {cells}"))
+
+
+def test_row_verb_door_refuses_na_beside_a_zero_count() -> None:
+    argv = ["row", "TERMINAL", "--actor", "claude:sonnet", "--kv", "pr=repo#12"]
+    argv += ["--kv", "delegation=na:by-hand"]
+    argv += ["--kv", "delegated=0 delegation_reason=not-attempted:done"]
+
+    assert "OMN-28857" in terminal_refusals(argv, None)[0]
+
+
+def test_append_door_leaves_a_row_with_no_delegation_cell_to_the_grammar(
+    seam: _Seam,
+) -> None:
+    receipt = seam.send(_row("pr=repo#12 | outcome=handed-off"))
+
+    assert receipt.status is EnumWorkLedgerAppendStatus.ACCEPTED
+
+
 @pytest.mark.parametrize("identity", ["actor=script:runner", "model=none"])
 def test_machine_identities_stay_exempt(seam: _Seam, identity: str) -> None:
     _accepted(seam, _row("pr=repo#12 | delegation=na:machine", identity))
