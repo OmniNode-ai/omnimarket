@@ -154,8 +154,8 @@ runtime:
   delegation_tracker_data_relpath: .claude_scratch/factory-floor/delegation-tracker.json
   # The delegation history (models, success series, experiments) the Delegation tab draws, written by node_floor_delegation_history_effect.
   delegation_history_data_relpath: .claude_scratch/factory-floor/delegation-history.json
-  # The cost-and-throughput panel the simple page draws, written by node_floor_cost_throughput_effect (OMN-26211).
-  cost_throughput_data_relpath: .claude_scratch/factory-floor/cost-throughput.json
+  # The projection bundle the simple page's cost panel is served from.
+  projection_bundle_relpath: .onex_state/floor-projection/projection-reads.json
   # The age past which the Delegation tab says the history is too old and draws no number from it (seconds). The publisher writes it into
   # the page in place of the token __HISTORY_MAX_AGE_S__; a page published with the token left in is a script error, never a silent default.
   delegation_history_max_age_seconds: 10800

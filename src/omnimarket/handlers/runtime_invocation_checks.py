@@ -15,19 +15,14 @@ from pydantic import BaseModel
 
 
 def topic_values(raw_topics: object) -> list[str]:
-    if isinstance(raw_topics, list):
-        values: list[str] = []
-        for item in raw_topics:
-            if isinstance(item, str):
-                values.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("name"), str):
-                values.append(item["name"])
-        return values
-    return []
+    if not isinstance(raw_topics, list):
+        return []
+    names = [t.get("name") if isinstance(t, dict) else t for t in raw_topics]
+    return [name for name in names if isinstance(name, str)]
 
 
 def local_invocation_check(contract: dict[str, Any]) -> tuple[bool, str]:
-    """Validate the typed local invocation declared outside bus dispatch."""
+    """Validate the typed local invocation, allowing only projection snapshot publishes."""
     metadata = contract.get("metadata")
     if not isinstance(metadata, dict) or metadata.get("transport_type") != "local":
         return False, ""
@@ -36,8 +31,12 @@ def local_invocation_check(contract: dict[str, Any]) -> tuple[bool, str]:
         if not isinstance(trigger, str) or not trigger.strip():
             raise ValueError("local invocation lacks an external trigger")
         event_bus = contract["event_bus"]
-        if event_bus != {"subscribe_topics": [], "publish_topics": []}:
-            raise ValueError("local invocation must declare empty bus topics")
+        published = event_bus["publish_topics"]
+        snapshots = [
+            t for t in published if str(t).startswith("onex.snapshot.projection.")
+        ]
+        if event_bus != {"subscribe_topics": [], "publish_topics": snapshots}:
+            raise ValueError("local invocation may only publish projection snapshots")
         if contract["descriptor"]["runtime_profiles"] != []:
             raise ValueError("local invocation cannot claim a deployed runtime profile")
         handler = contract["handler"]
@@ -51,12 +50,8 @@ def local_invocation_check(contract: dict[str, Any]) -> tuple[bool, str]:
             if not isinstance(model, type) or not issubclass(model, BaseModel):
                 raise ValueError(f"local {key} is not a typed model")
             models.append(model)
-        method = handler_type.handle
-        hints = get_type_hints(method)
-        if (
-            hints.get("request") is not models[0]
-            or hints.get("return") is not models[1]
-        ):
+        hints = get_type_hints(handler_type.handle)
+        if [hints.get("request"), hints.get("return")] != models:
             raise ValueError(
                 "local handler does not implement its declared request/result"
             )

@@ -61,6 +61,7 @@ def test_the_optional_cost_panel_can_recover_and_still_show_unreadable_figures()
         "cost_per_change_seen_running": figure,
         "engines": [],
         "trend": {"status": "read", "days": []},
+        "projection": {"as_of": "2999-01-01T00:00:00+00:00", "max_age_s": 1800},
     }
     app = _run(
         {

@@ -311,12 +311,13 @@ inputs:
     order: 20
     class: own_state
     where: .claude_scratch/factory-floor/cost-throughput.json
-    read_by: [node_factory_floor_publish_effect]
+    read_by: [node_floor_cost_throughput_effect]
     steps: [cost_throughput, publish]
     producer: node_floor_cost_throughput_effect itself (kept between cycles; it also keeps dated readings of the integration record's seen-running count in cost-throughput-readings.json)
     replacement: {node: node_floor_cost_throughput_effect, topic: onex.snapshot.projection.cost-throughput.v1, status: new}
-    ticket: NEED-CHILD-TICKET:floor-cost-throughput-projection
-    notes: The panel's figures are folded from floor-simple.json, delegation-history.json and the day-over-day report; a figure with no source reads UNREADABLE.
+    ticket: OMN-23391
+    pr: omnimarket branch omn-23391-cost-throughput-projection
+    notes: The producer publishes the panel with the time of its oldest source; the publisher serves it only from the projection bundle and serves unread past the projection's bound. The panel's own sources are still files.
   - id: beta_board_reads
     order: 21
     class: file
@@ -424,8 +425,8 @@ inputs:
     order: 0
     class: output
     where: .onex_state/floor-projection/projection-reads.json
-    read_by: [node_floor_simple_effect]
-    steps: [floor_projections, floor_simple]
+    read_by: [node_floor_simple_effect, node_factory_floor_publish_effect]
+    steps: [floor_projections, floor_simple, publish]
     producer: node_floor_projection_read_effect (a step of the publish), from the bus
     replacement: {node: node_floor_projection_read_effect, topic: onex.snapshot.projection.floor-overlay-store-fleet.v1, status: new}
     ticket: OMN-23391

@@ -55,12 +55,34 @@ runtime_dispatch:
   callers:
     - path: src/omnimarket/nodes/node_factory_floor_publish_effect/contract.yaml
 
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "A step of the factory floor publish runs the node's own module; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one run of the installed unit read from its journal"
+    host_classes: [lab]
+
 event_bus:
   subscribe_topics: []
-  publish_topics: []
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  publish_topics: [onex.snapshot.projection.cost-throughput.v1]
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.cost-throughput.v1, operation: WRITE}
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.cost-throughput.v1, operation: DESCRIBE}
+
+externally_consumed_topics:
+  # The floor reads it through node_floor_projection_read_effect.
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - onex.snapshot.projection.cost-throughput.v1
 
 runtime:
   home_env: OMNI_HOME
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  topic: onex.snapshot.projection.cost-throughput.v1
   data_dir_relpath: .claude_scratch/factory-floor
   floor_simple_name: floor-simple.json
   delegation_history_name: delegation-history.json

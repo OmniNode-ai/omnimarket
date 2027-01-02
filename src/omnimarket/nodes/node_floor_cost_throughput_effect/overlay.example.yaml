@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The shape of the settings store's document for this node. With no record the panel is not published and the page reads it
+# unread.
+bus: inmemory
+bus_lane: null
+kafka_bootstrap: null
+projection_id: cost_throughput
