@@ -26,20 +26,27 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import yaml
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.enums.enum_prior_delivery_state import EnumPriorDeliveryState
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.overlay_store.declared_source import (
     resolve_declared_overlay_store,
 )
-from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
-    resolve_retirements,
+from omnimarket.models.model_prior_delivery_comparison import (
+    ModelAskedLabel,
+    ModelPriorDeliveryComparisonRequest,
 )
 from omnimarket.nodes.node_dod_verify.services.contract_subject import (
     github_repository_from_remote,
+)
+from omnimarket.nodes.node_prior_delivery_comparison_compute import (
+    HandlerPriorDeliveryComparison,
 )
 from omnimarket.nodes.node_rsd_read_first_effect.models import (
     EnumReadFirstVerdict,
@@ -48,8 +55,10 @@ from omnimarket.nodes.node_rsd_read_first_effect.models import (
     ModelReadFirstResult,
     ModelReadFirstSettings,
 )
-from omnimarket.occ_contract_pin import canonical_ac_label
 from omnimarket.occ_criterion_units import DEFAULT_CRITERION_POLICY, criterion_units
+from omnimarket.protocols.protocol_prior_delivery_comparison import (
+    ProtocolPriorDeliveryComparison,
+)
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
@@ -117,6 +126,21 @@ _LEAD_IN = re.compile(
     re.IGNORECASE,
 )
 _WOULD_NOT_PROVE = "its pass would not prove the criterion"
+
+
+# A Protocol is the container's service key; it is never instantiated here.
+_COMPARISON: type[Any] = ProtocolPriorDeliveryComparison
+
+
+def build_prior_delivery_container() -> ModelONEXContainer:
+    """The container the check asks when it starts on its own: it serves the shared comparison (OMN-28678)."""
+    container = ModelONEXContainer()
+    run_coro_sync(
+        container.service_registry.register_instance(
+            interface=_COMPARISON, instance=HandlerPriorDeliveryComparison()
+        )
+    )
+    return container
 
 
 class _ProceedError(Exception):
@@ -440,20 +464,12 @@ def _whole_paths(command: str, runners: tuple[tuple[str, ...], ...]) -> tuple[st
     return tuple(path.split("::", 1)[0] for path in paths)
 
 
-def _criterion_words(text: str, label: str) -> str:
-    """A criterion's words before its falsifier, without label, white space, link marks, backticks and bold marks."""
-    cut = max(
-        text.lower().rfind(marker)
-        for marker in DEFAULT_CRITERION_POLICY.falsifier_markers
-    )
-    words = text[:cut] if cut >= 0 else text
-    words = "".join(re.sub(r"`|\*\*|__", "", _LINK.sub(r"\1", words)).split())
-    words = re.sub(rf"^{re.escape(label)}(?!\d)", "", words, flags=re.IGNORECASE)
-    return words.strip(":-\u2013\u2014.;,(")
-
-
 def _refuse_unbound(
-    ticket: str, criterion: _Criterion, worktree: Path, deadline: float
+    ticket: str,
+    criterion: _Criterion,
+    worktree: Path,
+    deadline: float,
+    comparison: ProtocolPriorDeliveryComparison,
 ) -> None:
     """Raise unless the contract at this head binds the label, live, and holds the quoted criterion's words for it."""
     label = criterion.label
@@ -461,47 +477,21 @@ def _refuse_unbound(
     def doubt(cause: str) -> _ProceedError:
         return _ProceedError(f"{label}: {cause}, so {_WOULD_NOT_PROVE}")
 
-    unbound = "no contract binds the requirement"
     path = f"contracts/{ticket}.yaml"
     listed = _git(worktree, deadline, "ls-tree", "--full-tree", "HEAD", "--", path)
     if listed == "":
-        raise doubt(unbound)
+        raise doubt("no contract binds the requirement")
     document = _git(worktree, deadline, "show", f"HEAD:{path}") if listed else None
-    wanted = canonical_ac_label(label)
-    try:
-        contract = yaml.safe_load(document or "")
-        items = [i for i in contract["dod_evidence"] if isinstance(i, dict)]
-        retired = resolve_retirements(items).pairs
-        live = {
-            bound
-            for item in items
-            for raw in item.get("binds_ac") or ()
-            if (bound := canonical_ac_label(str(raw)))
-            and (item["id"], bound) not in retired
-        }
-        held = [
-            entry if isinstance(entry, str) else str(entry["statement"])
-            for requirement in contract.get("requirements") or ()
-            for entry in requirement["acceptance"]
-            if canonical_ac_label(entry if isinstance(entry, str) else str(entry["id"]))
-            == wanted
-        ]
-    except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError):
-        raise doubt("the contract could not be read") from None
-    if wanted not in live:
-        others = ", ".join(sorted(live))
-        raise doubt(
-            f"the contract binds only other requirements ({others})"
-            if others
-            else unbound
+    result = comparison.handle(
+        ModelPriorDeliveryComparisonRequest(
+            ticket=ticket,
+            contract_text=document,
+            asked=(ModelAskedLabel(label=label, statement=criterion.text),),
         )
-    words = _criterion_words(criterion.text, label)
-    if (
-        not words
-        or not held
-        or any(_criterion_words(one, label) != words for one in held)
-    ):
-        raise doubt("the contract holds other words for it")
+    )
+    for answer in result.labels:
+        if answer.state is not EnumPriorDeliveryState.BOUND:
+            raise doubt(answer.reason)
 
 
 def _argv(
@@ -655,7 +645,11 @@ def _judge_stand_ins(label: str, report: Path) -> None:
 
 
 class HandlerRsdReadFirst:
-    """NOTHING-CHANGED only when every named criterion's falsifier ran tests, all passed and none ran a stand-in."""
+    """NOTHING-CHANGED only when every named criterion's falsifier ran tests, all passed and none ran a stand-in.
+
+    The comparison of a quoted criterion with the contract is asked through its protocol from the container of the
+    shared comparison (OMN-28678).
+    """
 
     def handle(self, request: ModelReadFirstRequest) -> ModelReadFirstResult:
         readings: list[ModelReadFirstReading] = []
@@ -670,6 +664,10 @@ class HandlerRsdReadFirst:
             limit = settings.time_limit_seconds or 0.0
             deadline = time.monotonic() + limit
             worktree = Path(request.worktree).resolve()
+            container = build_prior_delivery_container()
+            comparison: ProtocolPriorDeliveryComparison = container.get_service(
+                _COMPARISON
+            )
             allowed = settings.allowed_runners or ()
             criteria = _quoted_criteria(request, allowed)
             head = _default_branch_head(worktree, deadline)
@@ -685,7 +683,9 @@ class HandlerRsdReadFirst:
                     )
                     for command in (_as_run(c, allowed) for c in criterion.commands)
                 ]
-                _refuse_unbound(request.ticket, criterion, worktree, deadline)
+                _refuse_unbound(
+                    request.ticket, criterion, worktree, deadline, comparison
+                )
             with tempfile.TemporaryDirectory(prefix="rsd-read-first-") as scratch:
                 plugin = resources.files(_PACKAGE).joinpath(f"{_WATCH_PLUGIN}.py")
                 Path(scratch, f"{_WATCH_PLUGIN}.py").write_bytes(plugin.read_bytes())

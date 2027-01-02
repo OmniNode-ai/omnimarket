@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - node_prior_delivery_next_line_compute (OMN-28678). Nothing schedules it and it subscribes to no topic.
+name: node_prior_delivery_next_line_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  Names the next waiting line a pass of the look reads, from the queue, the completed records and the stored place. Pure.
+
+input_model:
+  name: ModelPriorDeliveryNextLineComputeRequest
+  module: omnimarket.models.model_prior_delivery_look
+  description: The declared input of the node.
+output_model:
+  name: ModelPriorDeliveryNextLineComputeResult
+  module: omnimarket.models.model_prior_delivery_look
+  description: The declared output of the node.
+handler:
+  module: omnimarket.nodes.node_prior_delivery_next_line_compute.handlers.handler_prior_delivery_next_line_compute
+  class: HandlerPriorDeliveryNextLineCompute
+  input_model: omnimarket.models.model_prior_delivery_look.ModelPriorDeliveryNextLineComputeRequest
+  output_model: omnimarket.models.model_prior_delivery_look.ModelPriorDeliveryNextLineComputeResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The prior-delivery look asks the handler through its protocol from the container.
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_prior_delivery_next_line_compute.handlers.handler_prior_delivery_next_line_compute import HandlerPriorDeliveryNextLineCompute"
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 600000
+metadata:
+  ticket: OMN-28678
+  transport_type: local

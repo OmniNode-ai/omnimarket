@@ -1,0 +1,266 @@
+[
+ {
+  "name": "bound",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "bare-text-without-label",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - 'the step keeps its place'\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract holds other words for it, so its pass would not prove the criterion"
+ },
+ {
+  "name": "bound-label-spelled-ac-1",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [ac-1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "bound-binds-ac01-for-ac1",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC01]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "bound-two-items",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n  - id: dod-b\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "bound-line-with-marks",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step **keeps** `its` [place](u) -- falsifier: `x` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "bound-falsified-by",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place, falsified by `x`",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "another-criterion",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC2]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract binds only other requirements (AC2), so its pass would not prove the criterion"
+ },
+ {
+  "name": "two-others",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC3, AC2]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract binds only other requirements (AC2, AC3), so its pass would not prove the criterion"
+ },
+ {
+  "name": "nothing-bound",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: []\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: no contract binds the requirement, so its pass would not prove the criterion"
+ },
+ {
+  "name": "item-without-binds",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: no contract binds the requirement, so its pass would not prove the criterion"
+ },
+ {
+  "name": "other-words",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step forgets its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract holds other words for it, so its pass would not prove the criterion"
+ },
+ {
+  "name": "one-of-two-statements-differs",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\n      - {id: AC1, statement: something else}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract holds other words for it, so its pass would not prove the criterion"
+ },
+ {
+  "name": "no-statement-for-label",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC9, statement: x}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract holds other words for it, so its pass would not prove the criterion"
+ },
+ {
+  "name": "no-requirements",
+  "contract": "ticket_id: OMN-1\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract holds other words for it, so its pass would not prove the criterion"
+ },
+ {
+  "name": "empty-words-line",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1 -- falsifier: x",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract holds other words for it, so its pass would not prove the criterion"
+ },
+ {
+  "name": "retired-only-binding",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n  - id: dod-b\n    supersedes_ac_binding:\n      - item: \"dod-a\"\n        label: \"AC1\"\n        reason_kind: \"no_longer_applicable\"\n        reason: \"the criterion was replaced\"\n        retired_by: \"lane-b\"\n        retired_at: \"2026-12-01T00:00:00Z\"\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: no contract binds the requirement, so its pass would not prove the criterion"
+ },
+ {
+  "name": "retired-superseded-by-another",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n  - id: dod-b\n    supersedes_ac_binding:\n      - item: \"dod-a\"\n        label: \"AC1\"\n        reason_kind: \"superseded_by\"\n        reason: \"the criterion was replaced\"\n        retired_by: \"lane-b\"\n        retired_at: \"2026-12-01T00:00:00Z\"\n        superseded_by: \"dod-b\"\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "retirement-entry-invalid",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC1]\n  - id: dod-b\n    supersedes_ac_binding:\n      - item: \"dod-a\"\n        label: \"AC1\"\n        reason_kind: \"no_such_kind\"\n        reason: \"the criterion was replaced\"\n        retired_by: \"lane-b\"\n        retired_at: \"2026-12-01T00:00:00Z\"\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "retirement-ac01-for-ac1",
+  "contract": "ticket_id: OMN-1\nrequirements:\n  - id: r1\n    acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: dod-a\n    binds_ac: [AC01]\n  - id: dod-b\n    supersedes_ac_binding:\n      - item: \"dod-a\"\n        label: \"AC01\"\n        reason_kind: \"no_longer_applicable\"\n        reason: \"the criterion was replaced\"\n        retired_by: \"lane-b\"\n        retired_at: \"2026-12-01T00:00:00Z\"\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "bad-yaml",
+  "contract": "requirements: [\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "empty-text",
+  "contract": "",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "top-level-list",
+  "contract": "- a\n- b\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "no-dod-evidence",
+  "contract": "ticket_id: OMN-1\nrequirements: []\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "acceptance-not-iterable",
+  "contract": "requirements:\n  - acceptance: 3\ndod_evidence:\n  - id: a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "entry-without-id",
+  "contract": "requirements:\n  - acceptance:\n      - {statement: x}\ndod_evidence:\n  - id: a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "item-without-id",
+  "contract": "requirements:\n  - acceptance: []\ndod_evidence:\n  - binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "dod-evidence-not-list",
+  "contract": "dod_evidence: 3\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "requirements-null",
+  "contract": "requirements:\ndod_evidence:\n  - id: a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract holds other words for it, so its pass would not prove the criterion"
+ },
+ {
+  "name": "duplicate-keys-last-wins",
+  "contract": "ticket_id: OMN-1\nrequirements: []\nrequirements:\n  - acceptance:\n      - {id: AC1, statement: the step keeps its place}\ndod_evidence:\n  - id: a\n    binds_ac: [AC1]\n",
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": ""
+ },
+ {
+  "name": "absent-contract",
+  "contract": null,
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "",
+  "old_answer": "AC1: no contract binds the requirement, so its pass would not prove the criterion"
+ },
+ {
+  "name": "show-failed",
+  "contract": null,
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": "100644 blob x\tcontracts/OMN-1.yaml",
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ },
+ {
+  "name": "listing-failed",
+  "contract": null,
+  "label": "AC1",
+  "line": "AC1: the step keeps its place -- falsifier: `uv run pytest tests/x.py` fails",
+  "listed": null,
+  "old_answer": "AC1: the contract could not be read, so its pass would not prove the criterion"
+ }
+]

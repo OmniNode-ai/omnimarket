@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - node_prior_delivery_finding_compute (OMN-28678). Nothing schedules it and it subscribes to no topic.
+name: node_prior_delivery_finding_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  Says for one waiting line whether the base already proves the criteria it asks for, or why it cannot say. Pure.
+
+input_model:
+  name: ModelPriorDeliveryFindingComputeRequest
+  module: omnimarket.models.model_prior_delivery_look
+  description: The declared input of the node.
+output_model:
+  name: ModelPriorDeliveryFindingComputeResult
+  module: omnimarket.models.model_prior_delivery_look
+  description: The declared output of the node.
+handler:
+  module: omnimarket.nodes.node_prior_delivery_finding_compute.handlers.handler_prior_delivery_finding_compute
+  class: HandlerPriorDeliveryFindingCompute
+  input_model: omnimarket.models.model_prior_delivery_look.ModelPriorDeliveryFindingComputeRequest
+  output_model: omnimarket.models.model_prior_delivery_look.ModelPriorDeliveryFindingComputeResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The prior-delivery look asks the handler through its protocol from the container.
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_prior_delivery_finding_compute.handlers.handler_prior_delivery_finding_compute import HandlerPriorDeliveryFindingCompute"
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 600000
+metadata:
+  ticket: OMN-28678
+  transport_type: local

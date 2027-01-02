@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Prior Delivery Comparison Compute (OMN-28678)
+# Direct invocation only: no event bus. A caller asks the handler through
+# ProtocolPriorDeliveryComparison from its container.
+name: node_prior_delivery_comparison_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  Says per asked label whether the ticket contract binds it, live, with the quoted criterion's words: bound with
+  the binding ids, not bound with the reason, or unreadable with the reason. Pure; the read-first check asks it.
+
+input_model:
+  name: ModelPriorDeliveryComparisonRequest
+  module: omnimarket.models.model_prior_delivery_comparison
+  description: The ticket, its contract text and the labels asked with their quoted criterion lines.
+output_model:
+  name: ModelPriorDeliveryComparisonResult
+  module: omnimarket.models.model_prior_delivery_comparison
+  description: One answer per distinct label.
+handler:
+  module: omnimarket.nodes.node_prior_delivery_comparison_compute.handlers.handler_prior_delivery_comparison
+  class: HandlerPriorDeliveryComparison
+  input_model: omnimarket.models.model_prior_delivery_comparison.ModelPriorDeliveryComparisonRequest
+  output_model: omnimarket.models.model_prior_delivery_comparison.ModelPriorDeliveryComparisonResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The read-first check asks the handler through its protocol from the container.
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_prior_delivery_comparison_compute import HandlerPriorDeliveryComparison"
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 5000
+metadata:
+  ticket: OMN-28678
+  transport_type: local

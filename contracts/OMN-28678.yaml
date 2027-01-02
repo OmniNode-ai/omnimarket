@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28678
+title: "Waiting work that the main line already proves is noticed before a worker starts on it"
+summary: >-
+  The comparison of quoted criteria with a ticket contract moves out of the read-first handler into one shared compute
+  handler that the read-first check asks through its protocol, with the same answers. The change also carries the
+  frame of the step beside the queue and its two decisions; nothing schedules the step and it has no real port.
+  AC2, AC3 and AC4 stay open.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28678-shared-comparison:
+      - label: AC1
+        criterion_hash: "daf8eba90cecf455a36ae0216a7c0789078411fdc9454eda9ff6328a5469a960"
+        proposed_by: "lane=q-rsd-priorlookchecks-1050"
+        accepted_by: "lane=q-rsd-priorreader-1925"
+        accepted_at: "2026-12-29T03:54:00Z"
+requirements:
+  - id: req-omn28678-shared-comparison
+    statement: One comparison serves the read-first check and the look.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one shared comparison answers per label bound, not bound or unreadable, and the read-first check that uses it gives the same answers as before"
+evidence_requirements:
+  - kind: tests
+    description: Run the shared comparison tests.
+    command: uv run --frozen pytest tests/nodes/node_prior_delivery_comparison_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28678-shared-comparison
+    description: >-
+      The read-first handler asks the comparison of its container, the recorded contracts answer byte for byte as
+      before the move, and each label is answered bound, not bound or unreadable.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_prior_delivery_comparison_compute -q --no-cov -n 0 -p no:randomly -k shared_prior_delivery_comparison
+        cwd: .
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_read_first_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28678-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      shared comparison handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prior_delivery_comparison_compute/handlers/handler_prior_delivery_comparison.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerPriorDeliveryComparison' > /dev/null"
+        cwd: .
+  - id: dod-omn28678-integration-proof
+    description: >-
+      Run the shared comparison tests and the read-first tests at the pushed revision on a lab worker. It binds no
+      criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28678 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_prior_delivery_comparison_compute tests/nodes/node_rsd_read_first_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
