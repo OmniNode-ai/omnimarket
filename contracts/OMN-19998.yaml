@@ -239,6 +239,8 @@ requirements:
         statement: 'AC1: with ONEX_LEDGER_MIRROR_SEED_FROM naming a fresh mirror the tick writes exactly the window rows and runs no read command, and a stale, empty or absent mirror is read from the bus -- falsifier: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-fill-rows-limit-fence
     statement: A lab fill pass appends the rows of the lines it closes together after its placements, takes the placements it runs side by side from the settings store alone, and leases no line of a ticket that a running lane or a line in flight holds.
+  - id: req-omn19998-tests-independent-of-order-and-timing
+    statement: The setup rerun tests leave no stand-in behind for a later test of the same process, and the answer-in-parts tests hold the stand-in model until the earlier telling is heard.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2135,4 +2137,18 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_rows_limit_fence_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-tests-independent-of-order-and-timing
+    description: The setup rerun, configuration command and answer-in-parts files pass in that order in one process. With the merge base's test files the order run fails one test. The report timing was shown by a planted zero gap, not by this command. No product file changes.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_setup_rerun_new_provider_omn23825.py tests/e2e/test_setup_configuration_cli.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/test_answer_in_parts_omn26620_a30.py -k "told_while or project_folder_too or refused_answer or half_an_answer" -q --no-cov -n 0 -p no:randomly
+        cwd: .
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/test_answer_in_parts_omn26620_a30.py -k "not (told_while or project_folder_too or refused_answer or half_an_answer)" -q --no-cov -n 0 -p no:randomly
         cwd: .
