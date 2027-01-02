@@ -7,7 +7,7 @@ summary: >-
   The poller of omnimarket#8199 waited its whole 90-minute deadline because its own run counted as the replacement in flight
   for the cancelled rows of an earlier run. The gate now never counts its own run, and a cancelled row named by an unexpanded
   matrix template is replaced once the jobs it expands to passed.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,8 @@ requirements:
         statement: "AC2: a cancelled row whose name holds an unexpanded matrix template is counted as replaced once the expanded jobs of that workflow on the head all passed, and stays held while those jobs are still running -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k unexpanded_template"
       - id: "AC3"
         statement: "AC3: a test shows a cancelled required job with no replacement (a real name, no expanded passing jobs, or the expanded jobs failed) still fails, and the existing replacement tests still pass -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q"
+      - id: "AC4"
+        statement: "AC4: a skipped matrix job row is superseded by its declared leg on the same head, the leg is still judged, and a check that merely shares the name with a suffix (shadow) supersedes nothing -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k skipped_matrix_caller"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -51,4 +53,13 @@ dod_evidence:
           --kind test --timeout 600 --
           uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py
           -q --no-cov -n 0 -k "omn27895 or recorded_case or gates_own_run or own_run_is_excluded"
+        cwd: "."
+  - id: "dod-omn27895-skipped-matrix-caller"
+    description: >-
+      The draft-time skip of the CodeQL matrix job no longer fails CI Summary once its python leg ran; a failed leg still fails.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k skipped_matrix_caller --no-cov -p no:randomly'
         cwd: "."
