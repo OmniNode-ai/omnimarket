@@ -12,6 +12,11 @@ The registration is the four bus-mirror emitters declaring ``--actor codex``
 (OMN-18704). Existing user hooks keep their groups, order and settings; only
 missing commands from the shipped registration are appended.
 
+A Codex process may start with neither ``OMNI_HOME`` nor ``ONEX_STATE_DIR``. Its
+hooks then journal into a per-user folder that the host's drainer does not serve,
+and no event leaves the host. ``state_dir`` pins the drainer's folder on each
+command, and rewrites an earlier copy of the same command in place (OMN-28967).
+
 The registration file is read at run time from the omniclaude plugin root passed in.
 """
 
@@ -20,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -37,33 +43,58 @@ from omnimarket.nodes.node_codex_hook_registration_effect.models import (
 )
 
 
+def _same_registration(command: str, unpinned: str) -> bool:
+    """True for the shipped command itself, with or without a state folder pin."""
+    return command == unpinned or (
+        command.startswith("ONEX_STATE_DIR=") and command.endswith(f" {unpinned}")
+    )
+
+
 def merge_registration(
-    registration: dict[str, Any], existing: dict[str, Any], plugin_root: Path
+    registration: dict[str, Any],
+    existing: dict[str, Any],
+    plugin_root: Path,
+    state_dir: Path | None = None,
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """Copy the user config and append only commands missing from each event."""
+    """Copy the user config and write only the commands it does not yet hold."""
     merged = deepcopy(existing)
     events = merged.setdefault("hooks", {})
     added: list[str] = []
     for event, groups in registration["hooks"].items():
         target_groups = events.setdefault(event, [])
-        present = {
-            hook["command"]
+        registered = [
+            hook
             for group in target_groups
             for hook in group.get("hooks", [])
             if "command" in hook
-        }
+        ]
         for group in groups:
             rewritten = deepcopy(group)
             missing = []
             for hook in rewritten["hooks"]:
-                command = f"CLAUDE_PLUGIN_ROOT={plugin_root} " + hook[
+                unpinned = f"CLAUDE_PLUGIN_ROOT={plugin_root} " + hook[
                     "command"
                 ].replace("${CLAUDE_PLUGIN_ROOT}", str(plugin_root))
-                if command not in present:
+                command = unpinned
+                if state_dir is not None:
+                    pin = shlex.quote(str(state_dir))
+                    command = f"ONEX_STATE_DIR={pin} {unpinned}"
+                earlier = next(
+                    (
+                        item
+                        for item in registered
+                        if _same_registration(item["command"], unpinned)
+                    ),
+                    None,
+                )
+                if earlier is None:
                     hook["command"] = command
                     missing.append(hook)
+                    registered.append(hook)
                     added.append(command)
-                    present.add(command)
+                elif state_dir is not None and earlier["command"] != command:
+                    earlier["command"] = command
+                    added.append(command)
             if missing:
                 rewritten["hooks"] = missing
                 target_groups.append(rewritten)
@@ -109,7 +140,7 @@ class HandlerCodexHookRegistration:
             except FileNotFoundError:
                 existing = {}
             merged, added = merge_registration(
-                registration, existing, request.plugin_root
+                registration, existing, request.plugin_root, request.state_dir
             )
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             return failed(exc)
@@ -156,7 +187,9 @@ class HandlerCodexHookRegistration:
         )
 
 
-def main(argv: list[str] | None = None) -> int:
+def run_command_line(
+    handler: HandlerCodexHookRegistration, argv: list[str] | None = None
+) -> int:
     """Parse the filesystem operands and apply flag, then print the result as JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plugin-root", required=True, type=Path)
@@ -165,13 +198,19 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser(),
     )
+    parser.add_argument(
+        "--state-dir",
+        type=Path,
+        help="The state folder the host's hook drainer reads; pinned on each command.",
+    )
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
-    result = HandlerCodexHookRegistration().handle(
+    result = handler.handle(
         ModelCodexHookRegistrationRequest(
             plugin_root=args.plugin_root,
             codex_home=args.codex_home,
             apply=args.apply,
+            state_dir=args.state_dir,
             now=datetime.now(UTC),
         )
     )
@@ -179,5 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     return result.exit_code
 
 
+# The omniclaude drainer installer runs this module with --apply. Keep this entry
+# until that installer calls runtime_codex_hook_registration (OMN-28967).
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_command_line(HandlerCodexHookRegistration()))

@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,8 +22,8 @@ from omnimarket.nodes.node_codex_hook_registration_effect.enums import (
 )
 from omnimarket.nodes.node_codex_hook_registration_effect.handlers.handler_codex_hook_registration import (
     HandlerCodexHookRegistration,
-    main,
     merge_registration,
+    run_command_line,
 )
 from omnimarket.nodes.node_codex_hook_registration_effect.models import (
     ModelCodexHookRegistrationRequest,
@@ -290,7 +293,10 @@ def test_main_prints_would_add_json(
 ) -> None:
     home = tmp_path / "codex"
 
-    exit_code = main(["--plugin-root", str(plugin_root), "--codex-home", str(home)])
+    exit_code = run_command_line(
+        HandlerCodexHookRegistration(),
+        ["--plugin-root", str(plugin_root), "--codex-home", str(home)],
+    )
 
     assert exit_code == 0
     result = json.loads(capsys.readouterr().out)
@@ -395,3 +401,133 @@ def test_contract_declares_command_and_terminal_topics() -> None:
     assert contract["terminal_event"] == (
         "onex.evt.omnimarket.codex-hook-registration-applied.v1"
     )
+
+
+def _commands(target: Path) -> list[str]:
+    merged = json.loads(target.read_text(encoding="utf-8"))
+    return [
+        hook["command"]
+        for groups in merged["hooks"].values()
+        for group in groups
+        for hook in group["hooks"]
+    ]
+
+
+def _apply(plugin_root: Path, home: Path, state_dir: Path | None) -> None:
+    request = ModelCodexHookRegistrationRequest(
+        plugin_root=plugin_root,
+        codex_home=home,
+        apply=True,
+        now=NOW,
+        state_dir=state_dir,
+    )
+    assert HandlerCodexHookRegistration().handle(request).exit_code == 0
+
+
+def test_state_dir_is_pinned_on_every_command(
+    plugin_root: Path, tmp_path: Path
+) -> None:
+    """A Codex started without OMNI_HOME still journals where the drainer reads."""
+    home = tmp_path / "codex"
+    state_dir = tmp_path / "registry" / ".onex_state"
+
+    _apply(plugin_root, home, state_dir)
+
+    commands = _commands(home / "hooks.json")
+    assert len(commands) == len(EVENTS)
+    for command in commands:
+        assert command.startswith(
+            f"ONEX_STATE_DIR={state_dir} CLAUDE_PLUGIN_ROOT={plugin_root} "
+        )
+
+
+@pytest.mark.parametrize("earlier", [None, "old-state"])
+def test_state_dir_rewrites_an_earlier_registration_in_place(
+    plugin_root: Path, tmp_path: Path, earlier: str | None
+) -> None:
+    target = _target(tmp_path)
+    _apply(plugin_root, target.parent, tmp_path / earlier if earlier else None)
+    before = _commands(target)
+    state_dir = tmp_path / "state"
+
+    _apply(plugin_root, target.parent, state_dir)
+
+    after = _commands(target)
+    assert len(after) == len(before)
+    assert "repowise-augment" in after
+    assert "user-pre-tool" in after
+    pinned = [c for c in after if c.startswith(f"ONEX_STATE_DIR={state_dir} ")]
+    assert len(pinned) == len(EVENTS)
+
+
+def test_apply_without_state_dir_keeps_a_pinned_registration(
+    plugin_root: Path, tmp_path: Path
+) -> None:
+    home = tmp_path / "codex"
+    _apply(plugin_root, home, tmp_path / "state")
+    original_bytes = (home / "hooks.json").read_bytes()
+
+    _apply(plugin_root, home, None)
+
+    assert (home / "hooks.json").read_bytes() == original_bytes
+
+
+def test_request_rejects_a_relative_state_dir(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="path must be absolute"):
+        ModelCodexHookRegistrationRequest(
+            plugin_root=tmp_path,
+            codex_home=tmp_path,
+            now=NOW,
+            state_dir=Path("relative"),
+        )
+
+
+def test_main_passes_state_dir(
+    plugin_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state_dir = tmp_path / "state"
+
+    exit_code = run_command_line(
+        HandlerCodexHookRegistration(),
+        [
+            "--plugin-root",
+            str(plugin_root),
+            "--codex-home",
+            str(tmp_path / "codex"),
+            "--state-dir",
+            str(state_dir),
+        ],
+    )
+
+    assert exit_code == 0
+    added = json.loads(capsys.readouterr().out)["added_commands"]
+    assert added
+    assert all(c.startswith(f"ONEX_STATE_DIR={state_dir} ") for c in added)
+
+
+def test_installer_module_call_writes_the_hooks_file(
+    plugin_root: Path, tmp_path: Path
+) -> None:
+    """The omniclaude installer runs the handler module itself with --apply."""
+    home = tmp_path / "codex"
+    home.mkdir()
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            HandlerCodexHookRegistration.__module__,
+            "--plugin-root",
+            str(plugin_root),
+            "--codex-home",
+            str(home),
+            "--apply",
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert len(_commands(home / "hooks.json")) == len(EVENTS)
