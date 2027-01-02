@@ -75,7 +75,7 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: "dod-omn23391-floor-simple-lane-list"
-    description: "AC2, lane list input on the floor page the runtime computes: with no registry home and no producer file the lane list comes off the work-state snapshot topic and a lane shows on its row, and a projection older than its bound reads unknown and draws no lane."
+    description: "AC2, lane list input on the floor page the runtime computes: with no registry home and no producer file the lane list comes off the work-state snapshot topic and a lane shows on its row, a projection older than its bound reads unknown and draws no lane, and a fresh projection whose ledger source was unread reads as an unread lane list, never as an empty one."
     source: "manual"
     checks:
       - check_type: "test_passes"

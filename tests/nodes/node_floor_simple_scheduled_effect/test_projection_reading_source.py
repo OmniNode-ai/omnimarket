@@ -35,6 +35,7 @@ from omnimarket.models.floor_projection import (
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionReadOverlay,
 )
+from omnimarket.models.work_state_projection.model_work_item import ModelWorkItem
 from omnimarket.nodes.node_floor_simple_scheduled_effect.handlers import (
     handler_floor_simple_scheduled as handler_module,
 )
@@ -67,12 +68,19 @@ WORK_STATE_TOPIC = READER_OVERLAY.projections["work_state"].topic
 PIECE_LANE = claim("piece-lane", 3, " | cause=piece:17")
 
 
-def published(as_of: datetime) -> dict[str, list[bytes]]:
+# The entry the work-state publisher writes when it could not read its ledger source.
+LEDGER_UNREAD = "ledger:ledger-route-unconfigured"
+
+
+def published(as_of: datetime, unread: tuple[str, ...] = ()) -> dict[str, list[bytes]]:
+    """A work-state publication. An unread ledger source carries no lane rows; any other unread entry keeps them."""
+    rows = () if LEDGER_UNREAD in unread else (*ROWS, PIECE_LANE)
+    result = project(*rows).model_copy(update={"unread": unread})
     envelope = ModelFloorProjectionEnvelope(
         projection_id="work_state",
         as_of=as_of,
         producer="node_work_state_projection_effect",
-        payload=project(*ROWS, PIECE_LANE).model_dump(mode="json"),
+        payload=result.model_dump(mode="json"),
     )
     return {WORK_STATE_TOPIC: [envelope.model_dump_json().encode("utf-8")]}
 
@@ -192,6 +200,7 @@ def tick_over_bus(
     monkeypatch: pytest.MonkeyPatch,
     as_of: datetime,
     overlay: ModelFloorSimpleOverlay | None = None,
+    unread: tuple[str, ...] = (),
 ) -> ModelFloorSimpleDocumentEvent:
     """One tick through the binding a deployed runtime takes: the handler is given the runtime's Kafka bus and reads it
     by position with the real reader. Only the broker behind the offset consumer is a stand-in."""
@@ -199,7 +208,7 @@ def tick_over_bus(
         {
             (apply_topic_namespace(WORK_STATE_TOPIC), 0): (
                 0,
-                published(as_of)[WORK_STATE_TOPIC],
+                published(as_of, unread)[WORK_STATE_TOPIC],
             )
         }
     )
@@ -262,3 +271,87 @@ def test_over_the_bus_a_fresh_projection_without_judgment_reads_unowned_rows(
     document = tick_over_bus(monkeypatch, T0 - timedelta(seconds=30)).document
     assert document.owner_inputs is None
     assert any(c.owner_state == "unowned" for c in document.causes)
+
+
+@pytest.mark.parametrize("judged", [False, True])
+def test_over_the_bus_an_unread_ledger_is_an_unread_lane_list(
+    monkeypatch: pytest.MonkeyPatch, judged: bool
+) -> None:
+    """The publication is fresh and holds no lane because its ledger source was not read: unknown, never unowned."""
+    document = tick_over_bus(
+        monkeypatch,
+        T0 - timedelta(seconds=30),
+        judged_overlay() if judged else None,
+        unread=(LEDGER_UNREAD,),
+    ).document
+    row = next(c for c in document.causes if c.id == "piece:17")
+    assert row.lanes == ()
+    assert row.owner_state == "unknown"
+    assert "lane list unreadable" in row.owner_note
+    assert "ledger" in row.owner_note
+    assert all(c.owner_state != "unowned" for c in document.causes)
+    assert any(c.id == "source:lane_list" for c in document.causes)
+    assert "Nobody is on it" not in document.subline
+    assert "nobody on" not in document.sentence
+
+
+def test_over_the_bus_another_unread_source_leaves_the_lane_list_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other way: the ledger was read, so its lanes show and an unread receipts source does not hide them."""
+    document = tick_over_bus(
+        monkeypatch,
+        T0 - timedelta(seconds=30),
+        judged_overlay(),
+        unread=("receipts:not-read",),
+    ).document
+    row = next(c for c in document.causes if c.id == "piece:17")
+    assert row.lanes == ("piece-lane",)
+    assert row.owner_state == "owned"
+    assert all(c.id != "source:lane_list" for c in document.causes)
+
+
+def test_an_unread_ledger_gives_no_delegation_tickets_to_call_idle() -> None:
+    base = floor_overlay().model_dump(mode="json")
+    base["causes"]["delegation_idle"] = {
+        "title": "Delegation work is idle",
+        "epics": ["OMN-1"],
+        "operator_assignees": ["operator"],
+    }
+    overlay = ModelFloorSimpleOverlay.model_validate(base)
+    result = project().model_copy(
+        update={
+            "unread": (LEDGER_UNREAD,),
+            "items": (
+                ModelWorkItem.model_validate(
+                    {
+                        "key": "ticket:OMN-2",
+                        "kind": "ticket",
+                        "ticket": "OMN-2",
+                        "title": "a delegation ticket",
+                        "state": "available",
+                        "reason": "can start",
+                        "scope": "in_scope",
+                        "criterion": "true",
+                        "parent": "OMN-1",
+                        "assignee": "operator",
+                    }
+                ),
+            ),
+        }
+    )
+    envelope = ModelFloorProjectionEnvelope(
+        projection_id="work_state",
+        as_of=T0,
+        producer="node_work_state_projection_effect",
+        payload=result.model_dump(mode="json"),
+    )
+    held = {WORK_STATE_TOPIC: [envelope.model_dump_json().encode("utf-8")]}
+    found = asyncio.run(
+        handler()._read_projections(
+            T0, overlay, READER_OVERLAY, InMemorySnapshotSource(held)
+        )
+    )
+    assert found.delegation_tickets is None
+    assert found.sources_read["delegation_tickets"] is False
+    assert found.lane_list_read_at is None

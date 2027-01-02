@@ -40,6 +40,9 @@ from omnimarket.models.floor_17a.model_floor_document_event import (
     ModelFloorSimpleDocumentEvent,
 )
 from omnimarket.models.floor_projection import ModelFloorProjectionReadOverlay
+from omnimarket.models.work_state_projection.enum_work_state_source import (
+    EnumWorkStateSource,
+)
 from omnimarket.nodes.node_floor_projection_read_effect.handlers import (
     FloorProjectionReadPass,
 )
@@ -205,7 +208,7 @@ class HandlerFloorSimpleScheduled:
         """The lane list and the integration list off the bus; every other input stays unread and no file is opened.
 
         Each topic is judged against its own bound from the reader overlay and read unknown when it is older, absent or
-        not the shape.
+        not the shape. A ledger entry in the work-state projection's unread marks the lane list unread.
         """
         wanted = {
             projection_id: spec
@@ -219,24 +222,34 @@ class HandlerFloorSimpleScheduled:
         ).handle()
         work_state_projection = projection_payload(bundle, WORK_STATE_PROJECTION, now)
         work_state = work_state_from_payload(work_state_projection.payload)
+        lane_list_unread = work_state is not None and any(
+            entry.startswith(f"{EnumWorkStateSource.LEDGER.value}:")
+            for entry in work_state.unread
+        )
         integration = read_integration(bundle, INTEGRATION_PROJECTION, now)
         delegation_spec = floor_overlay.causes.delegation_idle
         delegation_tickets = (
             read_delegation_tickets(work_state, delegation_spec)
-            if delegation_spec is not None
+            if delegation_spec is not None and not lane_list_unread
             else None
         )
         unread = await UnreadFloorReadings().read(now, floor_overlay)
         return unread.model_copy(
             update={
-                "lane_list_read_at": work_state_projection.as_of
-                if work_state is not None
-                else None,
-                "lane_list_unread_reason": ""
-                if work_state is not None
-                else work_state_projection.reason
-                or "the payload is not a work-state projection",
-                "lanes": work_state_lanes(work_state) if work_state else (),
+                "lane_list_read_at": None
+                if lane_list_unread or work_state is None
+                else work_state_projection.as_of,
+                "lane_list_unread_reason": (
+                    "the work-state projection could not read its ledger source"
+                    if lane_list_unread
+                    else ""
+                    if work_state is not None
+                    else work_state_projection.reason
+                    or "the payload is not a work-state projection"
+                ),
+                "lanes": ()
+                if lane_list_unread or not work_state
+                else work_state_lanes(work_state),
                 "unticketed_prs": work_state_unticketed_prs(work_state)
                 if work_state
                 else (),
@@ -250,6 +263,7 @@ class HandlerFloorSimpleScheduled:
                         if delegation_spec is not None
                         else {}
                     ),
+                    **({"lane_list": False} if lane_list_unread else {}),
                 },
             }
         )
