@@ -207,7 +207,7 @@ def test_a_borrowed_clone_is_read_as_own_work_and_counted(tmp_path: Path) -> Non
         ),
     )
 
-    classes, _, _ = _checks()._read_jobs(
+    classes, _, _, _ = _checks()._read_jobs(
         row, _settings(tmp_path / "elsewhere"), (reading,), interval_seconds=300
     )
 
@@ -329,7 +329,7 @@ def test_the_folders_are_split_into_slices_and_each_is_reached(tmp_path: Path) -
             ledger_rows_from=lambda _env: _Rows(),
             now=lambda turn=turn: datetime.fromtimestamp(turn * 300, UTC),
         )
-        classes, _, _ = handler._read_jobs(
+        classes, _, _, _ = handler._read_jobs(
             row, settings, (reading,), interval_seconds=300
         )
         seen = [g.package for g in classes[0].groups if not g.scan_unreached]

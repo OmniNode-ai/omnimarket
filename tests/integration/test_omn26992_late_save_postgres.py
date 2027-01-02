@@ -180,6 +180,22 @@ async def test_an_undone_newer_save_gives_the_route_to_the_older_one(
 
 @pytest.mark.integration
 @_DRIVERS
+async def test_an_expired_newer_key_still_holds_the_route(driver: str) -> None:
+    async with _provisioned_runner() as (runner, conn, schema):
+        send = _sender(runner, schema, driver)
+        # L16: the check of the newer save skips expired keys, so the replaced
+        # key gets the route back.
+        await send(TOPIC_REGISTERED, _NEW | {"expires_at": "2026-01-01T00:00:00Z"})
+        assert await conn.fetchval(
+            "SELECT expires_at < NOW() FROM tenant_inference_credentials "
+            "WHERE api_key_ref = 'new'"
+        )
+        await send(TOPIC_REGISTERED, _OLD)
+        assert await _route(conn) == ("new", _NEW_URL, ["new-model"])
+
+
+@pytest.mark.integration
+@_DRIVERS
 async def test_a_company_without_a_route_gets_the_older_one(driver: str) -> None:
     async with _provisioned_runner() as (runner, conn, schema):
         send = _sender(runner, schema, driver)
