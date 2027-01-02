@@ -68,6 +68,7 @@ class ModelHostCapacityBars(ModelHostCapacityLimits):
 
     max_cpu_psi: float = Field(gt=0, le=100)
     max_io_psi: float = Field(gt=0, le=100)
+    max_disk_wait_procs: int | None = Field(default=None, gt=0)
 
 
 class ModelHostCapacityReading(BaseModel):
@@ -91,6 +92,7 @@ class ModelHostCapacityReading(BaseModel):
     #: then load per core judges the host.
     cpu_psi_avg60: float | None = Field(default=None, ge=0)
     io_psi_avg60: float | None = Field(default=None, ge=0)
+    disk_wait_procs: int | None = Field(default=None, ge=0)
 
 
 class ModelHostCapacityRequest(BaseModel):

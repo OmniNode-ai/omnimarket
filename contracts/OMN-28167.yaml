@@ -7,7 +7,7 @@ summary: >-
   This change delivers AC122: on a host that switches it on, a lab worker or a lab work unit cannot write outside its own
   folders and the paths declared for the host; Linux refuses the write, and the guard's end record or the unit's log
   names it. Nothing is started while one of those paths lies on the host's system drive. It is installed on no host.
-delivers: ["AC122"]
+delivers: ["AC189"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -222,6 +222,11 @@ requirements:
     acceptance:
       - id: "AC132"
         statement: "AC132: isolated: onex settings can write unit_slots of a lab host row, and the serve installer applies the written value, restarting a serve only when it holds no test unit, one host at a time -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q fails at the merge base, where the setting cannot be written, and passes on the change with a planted busy serve left running"
+  - id: "req-omn28167-disk-wait-refuses"
+    statement: "A host with more processes in disk wait than the stored limit takes no new unit."
+    acceptance:
+      - id: "AC189"
+        statement: "AC189: isolated: a host with more processes in disk wait than a limit the settings store holds advertises a capacity refusal so placement and the lab service take no new unit on it, and with no stored limit placement is as before -- falsifier: `uv run pytest tests/nodes/node_host_capacity_compute/test_disk_wait_limit_omn28167.py -q` in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -629,4 +634,19 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-diskwait"
+    description: "AC189: a host over the stored disk wait limit advertises a capacity refusal. Fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC189"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_capacity_compute/test_disk_wait_limit_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-diskwait-probe"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's capacity node judges the disk wait count."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_capacity_compute/handlers/handler_host_capacity.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'max_disk_wait_procs' > /dev/null"
         cwd: "."

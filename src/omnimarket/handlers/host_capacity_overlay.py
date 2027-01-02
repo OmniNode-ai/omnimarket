@@ -20,6 +20,7 @@ from omnimarket.models.model_host_capacity import (
 )
 
 OVERLAY_ID = "host_capacity"
+_SHARED = {"max_cpu_psi", "max_io_psi", "max_disk_wait_procs"}
 
 
 def load_host_capacity_limits(
@@ -31,7 +32,6 @@ def load_host_capacity_limits(
     return ModelHostCapacityBars.model_validate(
         {
             **document.model_dump(),
-            "max_cpu_psi": bars.max_cpu_psi,
-            "max_io_psi": bars.max_io_psi,
+            **bars.model_dump(include=_SHARED),
         }
     )

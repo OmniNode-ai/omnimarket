@@ -74,6 +74,10 @@ settings:
       type: float
       unit: GiB of memory
       meaning: free memory a host keeps above one lane's memory cap
+    admit.max_disk_wait_procs:
+      type: int
+      unit: processes in uninterruptible wait
+      meaning: optional; a host over it takes no new unit, and with no stored value the count is not judged
 event_bus:
   subscribe_topics: []
   publish_topics: []

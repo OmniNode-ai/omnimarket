@@ -16,6 +16,7 @@ class ModelAdmitBars(BaseModel):
 
     ``max_load_per_core`` judges a reading that lacks a CPU or an I/O pressure; a reading with both is judged by
     ``max_cpu_psi`` and ``max_io_psi``. A host keeps one lane's memory cap plus ``headroom_gb`` free.
+    ``max_disk_wait_procs`` is optional; without it the disk-wait count is not judged.
     """
 
     model_config = ConfigDict(frozen=True, extra="ignore")
@@ -25,6 +26,7 @@ class ModelAdmitBars(BaseModel):
     max_io_psi: float = Field(gt=0, le=100)
     max_swap_out_kb_s: float = Field(gt=0)
     headroom_gb: float = Field(gt=0)
+    max_disk_wait_procs: int | None = Field(default=None, gt=0)
 
 
 class ModelAdmitBarsOverlay(BaseModel):
