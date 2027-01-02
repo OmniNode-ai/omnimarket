@@ -13,7 +13,19 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from uuid import UUID
 
+from omnimarket.handlers.ledger_row_grammar import parse_row
+from omnimarket.handlers.work_ledger_fold import parse_stamp
+from omnimarket.models.model_lane_open_claim import ModelLaneHistoryFact
 from omnimarket.models.work_ledger_append import ModelBusAppend
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+    _blocks,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.handlers.msg_recipient_check import (
+    LANE_ROW_TYPES,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreRecordError,
+)
 
 
 class InMemoryBusLedgerStore:
@@ -72,14 +84,21 @@ class InMemoryBusLedgerStore:
                 return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
         return None
 
-    def lane_rows(self, lanes: Sequence[str]) -> str:
-        cells = tuple(f" | lane={lane} | " for lane in lanes)
-        return "".join(
-            f"{line}\n"
-            for line in self.text().splitlines()
-            if " | CLAIM | " in line or " | TERMINAL | " in line
-            if any(cell in f"{line} | " for cell in cells)
-        )
+    def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
+        """Keep each block intact. Its first line identifies the lane and supplies the time."""
+        blocks = self._numbered_blocks()
+        try:
+            return tuple(
+                ModelLaneHistoryFact(
+                    text=block, ledger_seq=seq, db_time=parse_stamp(row.stamp)
+                )
+                for seq, block in blocks
+                if (row := parse_row(block.partition("\n")[0]))
+                and row.row_type in LANE_ROW_TYPES
+                and row.value("lane") in lanes
+            )
+        except ValueError as exc:
+            raise LedgerStoreRecordError from exc
 
     def holds_cell(self, cell: str) -> bool:
         return any(f" | {cell} | " in f"{line} | " for line in self.text().splitlines())
@@ -87,22 +106,23 @@ class InMemoryBusLedgerStore:
     def text(self) -> str:
         with self._lock:
             return "".join(
-                entry.rows if entry.rows.endswith("\n") else entry.rows + "\n"
+                entry.rows.removesuffix("\n") + "\n" for entry in self._ordered
+            )
+
+    def _numbered_blocks(self) -> tuple[tuple[int, str], ...]:
+        """Pair sequence numbers with complete rows before filtering or projecting."""
+        with self._lock:
+            return tuple(
+                pair
                 for entry in self._ordered
+                for pair in zip(entry.ledger_seqs, _blocks(entry.rows), strict=True)
             )
 
     def rows_by_seq(self) -> tuple[tuple[int, str], ...]:
         """Each row's first line with its sequence, for a projection to fold in."""
-        with self._lock:
-            pairs: list[tuple[int, str]] = []
-            for entry in self._ordered:
-                starts = [
-                    line
-                    for line in entry.rows.splitlines()
-                    if line[:1].isdigit() and " | " in line
-                ]
-                pairs.extend(zip(entry.ledger_seqs, starts, strict=True))
-            return tuple(pairs)
+        return tuple(
+            (seq, block.partition("\n")[0]) for seq, block in self._numbered_blocks()
+        )
 
 
 class InMemoryBusLedgerJudge:

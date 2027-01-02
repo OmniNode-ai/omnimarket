@@ -9,6 +9,7 @@ from contextlib import AbstractContextManager
 from typing import Protocol
 from uuid import UUID
 
+from omnimarket.models.model_lane_open_claim import ModelLaneHistoryFact
 from omnimarket.models.work_ledger_append import ModelBusAppend
 
 
@@ -22,6 +23,10 @@ class LedgerStoreConnectionLostError(LedgerStoreUnavailableError):
     """The connection that held the ledger dropped mid-step, taking the lock and anything uncommitted with it.
 
     Whether a commit that was under way landed is not known, so the step is run again from its lookup."""
+
+
+class LedgerStoreRecordError(ValueError):
+    """A stored record cannot be read as a fact; the original exception is its cause."""
 
 
 class ProtocolBusLedgerStore(Protocol):
@@ -48,8 +53,15 @@ class ProtocolBusLedgerStore(Protocol):
         """Every row the store holds, in sequence order, as ledger text."""
         ...
 
-    def lane_rows(self, lanes: Sequence[str]) -> str:
-        """The CLAIM and TERMINAL rows of ``lanes``, as ledger text (OMN-21090)."""
+    def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
+        """Read whole CLAIM and TERMINAL rows for the lanes, without a window.
+
+        No order is promised. Each store keeps its own order: the database gives
+        time, then sequence; the in-memory store gives append order. A caller
+        that needs an order sorts for itself. A record that cannot be read as a
+        fact raises LedgerStoreRecordError, a ValueError. A database that cannot
+        answer raises LedgerStoreUnavailableError.
+        """
         ...
 
     def holds_cell(self, cell: str) -> bool:
@@ -81,6 +93,7 @@ class ProtocolBusAcceptedSink(Protocol):
 
 __all__: list[str] = [
     "LedgerStoreConnectionLostError",
+    "LedgerStoreRecordError",
     "LedgerStoreUnavailableError",
     "ProtocolBusAcceptedSink",
     "ProtocolBusLedgerJudge",

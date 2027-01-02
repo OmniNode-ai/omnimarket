@@ -1672,6 +1672,10 @@ class _ClaimIndex:
         return candidates[-1]
 
 
+#: The resolver of which CLAIM a TERMINAL closes, for a caller outside this module (OMN-28694).
+ClaimIndex = _ClaimIndex
+
+
 def _terminal_worktree_refusal(terminal: Row, claims: _ClaimIndex) -> str | None:
     closed = claims.closed_by(terminal)
     claimed_value = closed.value("worktree") if closed is not None else None

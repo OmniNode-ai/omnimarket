@@ -61,6 +61,7 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.work_ledger_fold import fold_row
+from omnimarket.models.model_lane_open_claim import ModelLaneHistoryFact
 from omnimarket.models.model_work_ledger_fold_request import ModelWorkLedgerFoldRequest
 from omnimarket.models.overlay_documents.model_work_ledger_serve_mode_overlay import (
     ModelWorkLedgerServeModeOverlay,
@@ -87,6 +88,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.request_index impo
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
     LedgerStoreConnectionLostError,
+    LedgerStoreRecordError,
     LedgerStoreUnavailableError,
 )
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge import (
@@ -553,17 +555,21 @@ class PostgresLedgerStore:
             seqs.append(seq)
         return seqs
 
-    def lane_rows(self, lanes: Sequence[str]) -> str:
-        """The CLAIM and TERMINAL rows of ``lanes``, oldest first, rows the projection wrote included."""
+    def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
+        """Read whole CLAIM and TERMINAL rows with their stored ordering keys."""
         records = self._read(
             "history",
-            f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
-            "AND row_type IN ('CLAIM', 'TERMINAL') AND row_lane = ANY($2::text[]) "
+            f"SELECT raw_row AS text, ledger_seq, row_ts AS db_time FROM {self._rows} "
+            "WHERE ledger_id = $1 AND row_type IN ('CLAIM', 'TERMINAL') "
+            "AND row_lane = ANY($2::text[]) "
             "ORDER BY row_ts, ledger_seq NULLS FIRST",
             self._ledger_id,
             list(lanes),
         )
-        return "".join(r["raw_row"] + "\n" for r in records)
+        try:
+            return tuple(ModelLaneHistoryFact(**record) for record in records)
+        except ValueError as exc:
+            raise LedgerStoreRecordError from exc
 
     def holds_cell(self, cell: str) -> bool:
         """True when one of the last ``REQUEST_LOOKUP_ROWS`` rows carries ``cell`` as a whole pipe cell."""
@@ -596,15 +602,17 @@ class PostgresLedgerStore:
     # --- the judge's history -------------------------------------------------------------------
 
     def window_text(self) -> str:
-        records = self._read(
-            "window",
-            f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
-            "AND row_ts > now() - make_interval(hours => $2) "
-            "ORDER BY ledger_seq NULLS FIRST, row_ts",
-            self._ledger_id,
-            self._window_hours,
+        return "".join(
+            r["raw_row"] + "\n"
+            for r in self._read(
+                "window",
+                f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
+                "AND row_ts > now() - make_interval(hours => $2) "
+                "ORDER BY ledger_seq NULLS FIRST, row_ts",
+                self._ledger_id,
+                self._window_hours,
+            )
         )
-        return "".join(r["raw_row"] + "\n" for r in records)
 
     def has_friction_row(self, lane: str) -> bool:
         records = self._read(

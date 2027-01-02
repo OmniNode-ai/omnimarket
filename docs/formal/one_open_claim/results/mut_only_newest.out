@@ -1,0 +1,210 @@
+Parsing file OneOpenClaim.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Parsing file FiniteSets.tla
+Parsing file TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module OneOpenClaim
+Computing initial states...
+Error: Invariant NoSecondOpen is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ answer = (<<r1, 1>> :> "none" @@ <<r2, 1>> :> "none" @@ <<r3, 1>> :> "none")
+/\ cur = (l1 :> "norun" @@ l2 :> "norun")
+/\ engine = (r1 :> "none" @@ r2 :> "none" @@ r3 :> "none")
+/\ pc = (l1 :> "idle" @@ l2 :> "idle")
+/\ led = << [ stamp |-> 1,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old1" ],
+   [ stamp |-> 2,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old2" ],
+   [ stamp |-> 2,
+     kind |-> "close",
+     named |-> 2,
+     child |-> FALSE,
+     run |-> "old2" ] >>
+/\ pending = {}
+/\ badClose = FALSE
+/\ badRefusal = FALSE
+/\ holder = <<"noreq", 0>>
+/\ used = {}
+/\ target = (l1 :> "norun" @@ l2 :> "norun")
+/\ children = 0
+/\ stamp = (r1 :> 0 @@ r2 :> 0 @@ r3 :> 0)
+/\ tries = (r1 :> 0 @@ r2 :> 0 @@ r3 :> 0)
+/\ seen = <<>>
+/\ owner = (r1 :> "nobody" @@ r2 :> "nobody" @@ r3 :> "nobody")
+
+State 2: <Claim line 145, col 3 to line 153, col 92 of module OneOpenClaim>
+/\ answer = (<<r1, 1>> :> "none" @@ <<r2, 1>> :> "none" @@ <<r3, 1>> :> "none")
+/\ cur = (l1 :> r1 @@ l2 :> "norun")
+/\ engine = (r1 :> "none" @@ r2 :> "none" @@ r3 :> "none")
+/\ pc = (l1 :> "wait" @@ l2 :> "idle")
+/\ led = << [ stamp |-> 1,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old1" ],
+   [ stamp |-> 2,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old2" ],
+   [ stamp |-> 2,
+     kind |-> "close",
+     named |-> 2,
+     child |-> FALSE,
+     run |-> "old2" ] >>
+/\ pending = {<<r1, 1>>}
+/\ badClose = FALSE
+/\ badRefusal = FALSE
+/\ holder = <<"noreq", 0>>
+/\ used = {r1}
+/\ target = (l1 :> "norun" @@ l2 :> "norun")
+/\ children = 0
+/\ stamp = (r1 :> 1 @@ r2 :> 0 @@ r3 :> 0)
+/\ tries = (r1 :> 1 @@ r2 :> 0 @@ r3 :> 0)
+/\ seen = <<>>
+/\ owner = (r1 :> l1 @@ r2 :> "nobody" @@ r3 :> "nobody")
+
+State 3: <Claim line 145, col 3 to line 153, col 92 of module OneOpenClaim>
+/\ answer = (<<r1, 1>> :> "none" @@ <<r2, 1>> :> "none" @@ <<r3, 1>> :> "none")
+/\ cur = (l1 :> r1 @@ l2 :> r2)
+/\ engine = (r1 :> "none" @@ r2 :> "none" @@ r3 :> "none")
+/\ pc = (l1 :> "wait" @@ l2 :> "wait")
+/\ led = << [ stamp |-> 1,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old1" ],
+   [ stamp |-> 2,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old2" ],
+   [ stamp |-> 2,
+     kind |-> "close",
+     named |-> 2,
+     child |-> FALSE,
+     run |-> "old2" ] >>
+/\ pending = {<<r1, 1>>, <<r2, 1>>}
+/\ badClose = FALSE
+/\ badRefusal = FALSE
+/\ holder = <<"noreq", 0>>
+/\ used = {r1, r2}
+/\ target = (l1 :> "norun" @@ l2 :> "norun")
+/\ children = 0
+/\ stamp = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ tries = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ seen = <<>>
+/\ owner = (r1 :> l1 @@ r2 :> l2 @@ r3 :> "nobody")
+
+State 4: <Die line 207, col 3 to line 210, col 72 of module OneOpenClaim>
+/\ answer = (<<r1, 1>> :> "none" @@ <<r2, 1>> :> "none" @@ <<r3, 1>> :> "none")
+/\ cur = (l1 :> r1 @@ l2 :> r2)
+/\ engine = (r1 :> "none" @@ r2 :> "none" @@ r3 :> "none")
+/\ pc = (l1 :> "dead" @@ l2 :> "wait")
+/\ led = << [ stamp |-> 1,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old1" ],
+   [ stamp |-> 2,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old2" ],
+   [ stamp |-> 2,
+     kind |-> "close",
+     named |-> 2,
+     child |-> FALSE,
+     run |-> "old2" ] >>
+/\ pending = {<<r1, 1>>, <<r2, 1>>}
+/\ badClose = FALSE
+/\ badRefusal = FALSE
+/\ holder = <<"noreq", 0>>
+/\ used = {r1, r2}
+/\ target = (l1 :> "norun" @@ l2 :> "norun")
+/\ children = 0
+/\ stamp = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ tries = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ seen = <<>>
+/\ owner = (r1 :> l1 @@ r2 :> l2 @@ r3 :> "nobody")
+
+State 5: <Take line 275, col 3 to line 279, col 56 of module OneOpenClaim>
+/\ answer = (<<r1, 1>> :> "none" @@ <<r2, 1>> :> "none" @@ <<r3, 1>> :> "none")
+/\ cur = (l1 :> r1 @@ l2 :> r2)
+/\ engine = (r1 :> "none" @@ r2 :> "none" @@ r3 :> "none")
+/\ pc = (l1 :> "dead" @@ l2 :> "wait")
+/\ led = << [ stamp |-> 1,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old1" ],
+   [ stamp |-> 2,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old2" ],
+   [ stamp |-> 2,
+     kind |-> "close",
+     named |-> 2,
+     child |-> FALSE,
+     run |-> "old2" ] >>
+/\ pending = {<<r1, 1>>, <<r2, 1>>}
+/\ badClose = FALSE
+/\ badRefusal = FALSE
+/\ holder = <<r2, 1>>
+/\ used = {r1, r2}
+/\ target = (l1 :> "norun" @@ l2 :> "norun")
+/\ children = 0
+/\ stamp = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ tries = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ seen = <<"live">>
+/\ owner = (r1 :> l1 @@ r2 :> l2 @@ r3 :> "nobody")
+
+State 6: <Decide line 303, col 3 to line 317, col 101 of module OneOpenClaim>
+/\ answer = (<<r1, 1>> :> "none" @@ <<r2, 1>> :> "accept" @@ <<r3, 1>> :> "none")
+/\ cur = (l1 :> r1 @@ l2 :> r2)
+/\ engine = (r1 :> "none" @@ r2 :> "none" @@ r3 :> "none")
+/\ pc = (l1 :> "dead" @@ l2 :> "wait")
+/\ led = << [ stamp |-> 1,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old1" ],
+   [ stamp |-> 2,
+     kind |-> "claim",
+     named |-> 0,
+     child |-> FALSE,
+     run |-> "old2" ],
+   [ stamp |-> 2,
+     kind |-> "close",
+     named |-> 2,
+     child |-> FALSE,
+     run |-> "old2" ],
+   [stamp |-> 1, kind |-> "claim", named |-> 0, child |-> FALSE, run |-> r2] >>
+/\ pending = {<<r1, 1>>}
+/\ badClose = FALSE
+/\ badRefusal = FALSE
+/\ holder = <<"noreq", 0>>
+/\ used = {r1, r2}
+/\ target = (l1 :> "norun" @@ l2 :> "norun")
+/\ children = 0
+/\ stamp = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ tries = (r1 :> 1 @@ r2 :> 1 @@ r3 :> 0)
+/\ seen = <<>>
+/\ owner = (r1 :> l1 @@ r2 :> l2 @@ r3 :> "nobody")
+
+345 states generated, 192 distinct states found, 130 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 3 (minimum is 0, the maximum 7 and the 95th percentile is 7).
+exit=12
