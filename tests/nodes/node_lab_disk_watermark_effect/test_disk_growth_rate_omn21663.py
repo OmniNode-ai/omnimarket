@@ -134,7 +134,7 @@ def test_disk_growth_rate_overlay_refuses_a_zero_horizon() -> None:
         )
 
 
-def test_disk_growth_rate_run_exits_at_the_page_code_and_names_the_rate(
+def test_disk_growth_rate_run_pages_and_names_the_rate(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -155,7 +155,9 @@ def test_disk_growth_rate_run_exits_at_the_page_code_and_names_the_rate(
     )
     code = main(["run", "--host", "pool-a", "--overlay", str(overlay)])
     err = capsys.readouterr().err
-    assert code == 2
+    assert (
+        code == 0
+    )  # a local check of a readable host: the page is said, not a failed run (AC173)
     assert "PAGE-GROWTH pool-a" in err
     assert "5.0 GB an hour" in err
     assert "7.0 hours" in err

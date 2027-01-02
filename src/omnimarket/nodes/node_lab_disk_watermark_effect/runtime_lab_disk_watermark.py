@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Command line of the watermark node: ``run`` one reading, a ``schedule`` verb, or the ``drill``.
 
-``run`` exits 0 at ``ok`` and ``warn``, 2 at ``page`` (the service fails, the journal holds a PAGE line),
-3 when the overlay or request is unusable and 4 when the host disk reading ended in its typed failure event (the
+``run`` exits 0 on a successful reading, paged or not (the journal holds a PAGE line when paged), 5 when an alarm
+reached nobody, 3 when the overlay or request is unusable and 4 when the host disk reading ended in its typed failure event (the
 reading file is already written, and the journal holds a READING-FAILED line naming the reason).
 ``drill`` makes three disk faults on a small volume and a timer of its own, and exits 1 when the alarm missed one of them.
 """
@@ -52,9 +52,9 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.watermark_schedule import (
 )
 
 EXIT_MISSED = 1
-EXIT_PAGE = 2
 EXIT_INDETERMINATE = 3
 EXIT_READING_FAILED = 4
+EXIT_UNDELIVERED = 5
 
 
 class _Parser(argparse.ArgumentParser):
@@ -162,7 +162,6 @@ def _run(args: argparse.Namespace) -> int:
             f"PAGE {reading.host_name}: {worst.path} {worst.used_percent}% used, "
             f"page mark {worst.page_percent}%, {worst.free_bytes} bytes free\n"
         )
-        code = EXIT_PAGE
     if reading.growth_paged:
         overlay = load_overlay(args.overlay)
         floor = host_row(overlay, args.host).admission_floor_gb
@@ -177,15 +176,12 @@ def _run(args: argparse.Namespace) -> int:
             f"{volume.free_gb_per_hour:.1f} GB an hour, {volume.hours_to_floor:.1f} "
             f"hours to the {floor:g} GB floor\n"
         )
-        code = EXIT_PAGE
-    if reading.inode_alarms:
-        for alarm in reading.inode_alarms:
-            sys.stderr.write(
-                f"PAGE-INODES {alarm.host_name}: {alarm.path} {alarm.free_percent}% inodes free, "
-                f"below {alarm.threshold_percent:g}%, owner={alarm.owner}, "
-                f"rows written={alarm.written}{': ' + alarm.note if alarm.note else ''}\n"
-            )
-        code = EXIT_PAGE
+    for alarm in reading.inode_alarms:
+        sys.stderr.write(
+            f"PAGE-INODES {alarm.host_name}: {alarm.path} {alarm.free_percent}% inodes free, "
+            f"below {alarm.threshold_percent:g}%, owner={alarm.owner}, "
+            f"rows written={alarm.written}{': ' + alarm.note if alarm.note else ''}\n"
+        )
     for dead in reading.dead_cleanup_units:
         sys.stderr.write(
             f"PAGE-CLEANUP-UNITS {reading.host_name}: {dead.unit} ({', '.join(dead.reasons)})\n"
@@ -194,8 +190,9 @@ def _run(args: argparse.Namespace) -> int:
         sys.stderr.write(
             f"DISK-ALARM {raised.key}: row written={raised.written}{': ' + raised.note if raised.note else ''}; {raised.text}\n"
         )
-    if reading.untold_alarm:
-        code = EXIT_PAGE
+    for key in reading.untold_keys:
+        sys.stderr.write(f"ALARM-UNDELIVERED {reading.host_name}: {key}\n")
+        code = EXIT_UNDELIVERED
     if isinstance(reading.host_disk, ModelHostDiskReadFailed):
         failed = reading.host_disk
         sys.stderr.write(

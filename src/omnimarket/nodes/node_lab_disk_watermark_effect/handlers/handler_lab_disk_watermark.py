@@ -125,6 +125,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.protocols.protocol_host_dis
     ProtocolHeldPaths,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ModelAppendOutcome,
     ProtocolReadingAppender,
 )
 from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
@@ -360,6 +361,27 @@ def _with_early(
     return tuple(merged)
 
 
+def _floor_faults(
+    row: ModelWatermarkHost,
+    reading: ModelLabDiskWatermarkGrowthReading,
+    named: set[str],
+) -> list[DiskFault]:
+    """A growth page is a fault of its own unless the volume is already named, so it is told like the others."""
+    if row.growth is None:
+        return []
+    return [
+        DiskFault(
+            f"floor:{volume.path}",
+            f"{volume.path} on {row.name} reaches the {row.admission_floor_gb:g} GB admission floor in "
+            f"{volume.hours_to_floor:.1f} hours",
+        )
+        for volume in reading.growth
+        if volume.hours_to_floor is not None
+        and volume.hours_to_floor <= row.growth.page_hours_to_floor
+        and volume.path not in named
+    ]
+
+
 _POSTED, _ENDED = "posted ", "ended "
 
 
@@ -490,6 +512,23 @@ def _load_state(state_file: Path) -> dict[str, str]:
     return {str(key): str(value) for key, value in document.items()}
 
 
+class _CaughtAppender:
+    """An append that raises is a refused append: the run goes on and the alarm's note names the cause (OMN-28167)."""
+
+    def __init__(self, inner: ProtocolReadingAppender) -> None:
+        self.inner = inner
+
+    def append(self, rows: str, request_id: str) -> ModelAppendOutcome:
+        try:
+            return self.inner.append(rows, request_id)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return ModelAppendOutcome(status="error", message=str(exc)[:2000])
+
+
+def _caught(appender: ProtocolReadingAppender | None) -> _CaughtAppender | None:
+    return None if appender is None else _CaughtAppender(appender)
+
+
 class HandlerLabDiskWatermark:
     """Take one reading; ``usage``, ``now``, ``home``, the class reader and the publisher are injected so a test names its own.
 
@@ -554,22 +593,30 @@ class HandlerLabDiskWatermark:
 
     @staticmethod
     def _with_untold(
-        reading: ModelLabDiskWatermarkGrowthReading,
+        reading: ModelLabDiskWatermarkGrowthReading, *, live: bool
     ) -> ModelLabDiskWatermarkGrowthReading:
-        """Only a dead cleanup unit someone was told about is not a failure of this reading (OMN-28167)."""
-        told = {
-            a.key
-            for a in reading.disk_alarms
-            if a.delivered and a.key.startswith("cleanup:")
-        }
-        return reading.model_copy(
-            update={
-                "untold_alarm": any(a.key not in told for a in reading.disk_alarms)
-                or any(
-                    f"cleanup:{d.unit}" not in told for d in reading.dead_cleanup_units
-                )
-            }
-        )
+        """A fault that was told is not a failure of this reading; one that reached nobody is (OMN-28167).
+
+        ``live`` is False for a dry run and for a local check with no alarm route: nothing was to be sent.
+        """
+        if not live:
+            return reading
+        told = {a.key for a in reading.disk_alarms if a.delivered}
+        untold = [
+            *(a.key for a in reading.disk_alarms if not a.delivered),
+            # an inode alarm is told when its rows went out now or inside the repeat interval
+            *(
+                f"inode:{a.path}"
+                for a in reading.inode_alarms
+                if not (a.written or a.note.startswith("already alarmed"))
+            ),
+            *(
+                f"cleanup:{d.unit}"
+                for d in reading.dead_cleanup_units
+                if f"cleanup:{d.unit}" not in told
+            ),
+        ]
+        return reading.model_copy(update={"untold_keys": tuple(dict.fromkeys(untold))})
 
     def handle(
         self, request: ModelLabDiskWatermarkRequest
@@ -624,8 +671,10 @@ class HandlerLabDiskWatermark:
             inode_readings,
             declaration,
             now=self.now(),
-            appender=self.inode_appender
-            or build_appender(declaration, row.name, self.environ),
+            appender=_caught(
+                self.inode_appender
+                or build_appender(declaration, row.name, self.environ)
+            ),
             state_file=reading_file.with_name(f"{reading_file.name}.inode-alarm.json"),
             persist=not request.dry_run,
         )
@@ -652,6 +701,9 @@ class HandlerLabDiskWatermark:
         route = self._alarm_route(
             row, scheduled=not request.overlay_file and not request.dry_run
         )
+        live = not request.dry_run and (
+            route.channel is not None or route.appender is not None
+        )
         early: tuple[ModelDiskAlarm, ...] = ()
         if not request.dry_run:
             self._write(reading_file, reading)
@@ -670,7 +722,8 @@ class HandlerLabDiskWatermark:
                             row, reading, None, reading_file, not request.dry_run, route
                         )
                     }
-                )
+                ),
+                live=live,
             )
         # The reading file is written first: the class scan walks whole caches and must never delay the level
         # placement reads (the unit's start timeout is the contract's, and is not widened for it).
@@ -708,7 +761,8 @@ class HandlerLabDiskWatermark:
                         for name, count in self.classes.skipped_by_class()
                     ),
                 }
-            )
+            ),
+            live=live,
         )
 
     def _alarm_route(self, row: ModelWatermarkHost, *, scheduled: bool) -> _AlarmRoute:
@@ -724,7 +778,7 @@ class HandlerLabDiskWatermark:
             if scheduled or appender is not None
             else None
         )
-        return _AlarmRoute(declared, appender, channel)
+        return _AlarmRoute(declared, _caught(appender), channel)
 
     def _disk_alarms(
         self,
@@ -750,15 +804,17 @@ class HandlerLabDiskWatermark:
                 if c.status == "read"
             }
             unread = [c.class_name for c in host_disk.classes if c.status != "read"]
+        marked = volume_faults(
+            row.name,
+            reading.volumes,
+            baseline_of(volumes, now, span),
+            now,
+            declared.horizon_hours,
+            grower(baseline_of(folders, now, span), sizes, unread),
+        )
         faults = [
-            *volume_faults(
-                row.name,
-                reading.volumes,
-                baseline_of(volumes, now, span),
-                now,
-                declared.horizon_hours,
-                grower(baseline_of(folders, now, span), sizes, unread),
-            ),
+            *marked,
+            *_floor_faults(row, reading, {f.key.partition(":")[2] for f in marked}),
             *drop_faults(
                 row.name,
                 reading.volumes,
@@ -1810,7 +1866,7 @@ class HandlerLabDiskWatermark:
                     "scan_skipped",
                     "dead_cleanup_units",
                     "cleanup_units_status",
-                    "untold_alarm",
+                    "untold_keys",
                 }
             ),
             indent=2,

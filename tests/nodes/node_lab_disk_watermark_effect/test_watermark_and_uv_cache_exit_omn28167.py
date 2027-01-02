@@ -113,18 +113,20 @@ def test_page_goes_directly_without_a_ledger_and_retries_only_failed_delivery(
 
     probe.open_channel = open_channel
     monkeypatch.setattr(watermark, "HandlerLabDiskWatermark", lambda **_: probe)
-    assert watermark.main(manual) == 2
+    assert watermark.main(manual) == 0
+    assert "PAGE pool-a" in capsys.readouterr().err
     assert opens == []
-    capsys.readouterr()
-    assert watermark.main(args) == 2
-    assert "channel_not_found" in capsys.readouterr().err
+    assert watermark.main(args) == 5
+    err = capsys.readouterr().err
+    assert "channel_not_found" in err
+    assert "ALARM-UNDELIVERED pool-a: mark:" in err
     channel.delivered = True
-    assert watermark.main([*args, "--dry-run"]) == 2
+    assert watermark.main([*args, "--dry-run"]) == 0
     assert channel.posts == []
     assert opens == [disk.load_disk_alarm().post_timeout_seconds]
     capsys.readouterr()
     for posted in (True, False):
-        assert watermark.main(args) == 2
+        assert watermark.main(args) == 0
         out, err = capsys.readouterr()
         assert "PAGE pool-a" in err
         assert "no ledger route" in err
@@ -156,23 +158,26 @@ def test_a_slow_ledger_cannot_delay_or_duplicate_the_direct_page(
     probe.open_channel = lambda _timeout: channel
     monkeypatch.setattr(watermark, "HandlerLabDiskWatermark", lambda **_: probe)
     attempts: list[str] = []
+    slow = [True]
 
     class Ledger:
         def append(self, rows: str, request_id: str) -> ModelAppendOutcome:
             assert len(channel.posts) == 2
-            if not attempts:
-                attempts.append(rows)
-                raise TimeoutError("ledger timed out")
             attempts.append(rows)
+            if slow[0]:
+                raise TimeoutError("ledger timed out")
             return ModelAppendOutcome(status="accepted", message=request_id)
 
     probe.inode_appender = Ledger()
-    assert watermark.main(args) == 3
-    assert "ledger timed out" in capsys.readouterr().err
-    assert watermark.main(args) == 2
+    # Both volumes were told by the channel, so a slow ledger leaves the run green and names its cause.
+    assert watermark.main(args) == 0
+    assert "append error: ledger timed out" in capsys.readouterr().err
+    slow[0] = False
+    assert watermark.main(args) == 0
     assert "row written=True" in capsys.readouterr().err
-    assert len(attempts) == 3
-    assert attempts[0] == attempts[1] != attempts[2]
+    # A row the ledger did not take is tried again under the same id.
+    ids = [row.split(" | ")[4] for row in attempts]
+    assert set(ids[:-2]) == set(ids[-2:])
     assert len(set(channel.posts)) == 2
 
 
@@ -435,13 +440,12 @@ def test_active_worker_stays_busy_after_setup(monkeypatch: pytest.MonkeyPatch) -
     assert state.between_jobs("runner-a", 3) is True
 
 
-@pytest.mark.parametrize(("volume_full", "told_code"), [(False, 0), (True, 2)])
-def test_a_dead_cleanup_unit_ends_the_run_with_2_only_while_nobody_was_told(
+@pytest.mark.parametrize("volume_full", [False, True])
+def test_a_fault_fails_the_run_only_while_nobody_was_told(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     volume_full: bool,
-    told_code: int,
 ) -> None:
     """The dead unit is its own fault: the reading succeeded, so its delivered alarm does not fail this run."""
     overlay = disk.load_overlay(_run_args(tmp_path)[-1])
@@ -457,13 +461,74 @@ def test_a_dead_cleanup_unit_ends_the_run_with_2_only_while_nobody_was_told(
     probe.cleanup_units = lambda: (("onex-cleanup-a.service", ("failed-last-3",)),)
     monkeypatch.setattr(watermark, "HandlerLabDiskWatermark", lambda **_: probe)
 
-    assert watermark.main(args) == 2
+    assert watermark.main(args) == 5
     channel.delivered = True
-    assert watermark.main([*args, "--dry-run"]) == 2
+    assert watermark.main([*args, "--dry-run"]) == 0
     capsys.readouterr()
     for _posted_now_then_earlier in range(2):
-        assert watermark.main(args) == told_code
+        assert watermark.main(args) == 0
         err = capsys.readouterr().err
         assert "PAGE-CLEANUP-UNITS pool-a: onex-cleanup-a.service" in err
         assert "DISK-ALARM cleanup:onex-cleanup-a.service" in err
     assert len([p for p in channel.posts if "onex-cleanup-a.service" in p]) == 1
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_a_growth_page_is_told_before_the_run_ends_green(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    delivered: bool,
+) -> None:
+    """A volume near the admission floor but below its page mark has its own alarm: a green exit never hides it."""
+    document: dict[str, Any] = overlay_document(make_host(tmp_path), docker=False)
+    document["hosts"][0]["growth"] = {
+        "page_hours_to_floor": 6,
+        "min_span_minutes": 60,
+    }
+    overlay = disk.load_overlay(str(write_overlay(tmp_path, document)))
+    monkeypatch.setattr(disk, "read_snapshot_overlay", lambda *_: overlay)
+    channel = _Channel(delivered=delivered)
+    used = [20 * GIB]
+    at = [READ_AT]
+    probe = handler(tmp_path, InMemoryHostDiskPublisher())
+    probe.usage = lambda _path: disk.Usage(100 * GIB, used[0], 100 * GIB - used[0])
+    probe.now = lambda: at[0]
+    probe.open_channel = lambda _timeout: channel
+    monkeypatch.setattr(watermark, "HandlerLabDiskWatermark", lambda **_: probe)
+    args = ["run", "--host", "pool-a"]
+    assert watermark.main(args) == 0
+    capsys.readouterr()
+    used[0], at[0] = 60 * GIB, READ_AT + timedelta(hours=2)
+    assert watermark.main(args) == (0 if delivered else 5)
+    out, err = capsys.readouterr()
+    assert json.loads(out)["paged"] is False
+    assert "PAGE-GROWTH pool-a" in err
+    assert bool([p for p in channel.posts if "floor" in p]) is delivered
+    assert ("ALARM-UNDELIVERED pool-a: floor:" in err) is not delivered
+
+
+@pytest.mark.parametrize(("ledger", "code"), [(True, 0), (False, 5)])
+def test_an_inode_page_is_told_by_its_ledger_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    ledger: bool,
+    code: int,
+) -> None:
+    overlay = disk.load_overlay(_run_args(tmp_path)[-1])
+    monkeypatch.setattr(disk, "read_snapshot_overlay", lambda *_: overlay)
+    probe = handler(tmp_path, InMemoryHostDiskPublisher())
+    probe.inodes = lambda _path: disk.InodeUsage(1_000_000, 10_000)
+    probe.open_channel = lambda _timeout: _Channel()
+
+    class Ledger:
+        def append(self, rows: str, request_id: str) -> ModelAppendOutcome:
+            return ModelAppendOutcome(status="accepted", message=request_id)
+
+    probe.inode_appender = Ledger() if ledger else None
+    monkeypatch.setattr(watermark, "HandlerLabDiskWatermark", lambda **_: probe)
+    assert watermark.main(["run", "--host", "pool-a"]) == code
+    err = capsys.readouterr().err
+    assert "PAGE-INODES pool-a" in err
+    assert ("ALARM-UNDELIVERED pool-a: inode:" in err) is not ledger

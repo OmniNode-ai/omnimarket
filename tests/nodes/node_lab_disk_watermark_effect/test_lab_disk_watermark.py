@@ -120,7 +120,7 @@ def test_error_chain_a_host_without_a_row_is_refused(
     assert "INDETERMINATE" in capsys.readouterr().err
 
 
-def test_error_chain_a_page_exits_two_with_a_page_line(
+def test_error_chain_a_page_prints_a_page_line_and_exits_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _overlay(tmp_path)
@@ -133,7 +133,7 @@ def test_error_chain_a_page_exits_two_with_a_page_line(
         ["run", "--host", "pool-a", "--overlay", str(tmp_path / "overlay.yaml")]
     )
     captured = capsys.readouterr()
-    assert code == 2
+    assert code == 0  # a readable host: the page is said, not a failed run (AC173)
     assert captured.err.startswith("PAGE pool-a: / 96.0% used")
     assert json.loads(captured.out)["paged"] is True
 

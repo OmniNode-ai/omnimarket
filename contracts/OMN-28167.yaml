@@ -4,8 +4,8 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  AC173: a scheduled disk reading and a uv cache retention pass that succeed end green. A dead cleanup unit whose alarm
-  went out no longer fails the watermark run; a volume, inode or growth page keeps its distinct status.
+  AC173: a scheduled disk reading and a uv cache retention pass that succeed end green. A page or a dead cleanup unit
+  whose alarm went out no longer fails the watermark run; one whose alarm reached nobody ends it with a named cause.
 delivers: ["AC173"]
 is_seam_ticket: false
 interface_change: false
@@ -645,9 +645,10 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_watermark_and_uv_cache_exit_omn28167.py -q"
         cwd: "."
   - id: "dod-omn28167-deploy-head-dead-unit-exit"
-    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's alarm model names a told dead unit."
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's handler separates told from untold alarms."
     source: "manual"
+    binds_ac: ["AC173"]
     checks:
       - check_type: "command"
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_watermark_effect/models/model_lab_disk_watermark.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'def told_dead_unit(self) -> bool:' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'def _with_untold(' > /dev/null"
         cwd: "."

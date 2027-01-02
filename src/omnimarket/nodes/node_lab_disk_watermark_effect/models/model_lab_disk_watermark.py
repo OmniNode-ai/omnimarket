@@ -405,8 +405,8 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     #: Every disk fault of the run and whether its ledger row was written (OMN-28171). Result only, like the growth.
     disk_alarms: tuple[ModelDiskAlarm, ...] = ()
 
-    #: A disk alarm or dead cleanup unit of this run that ends it with the page status. Result only.
-    untold_alarm: bool = False
+    #: Keys of alarms of this run that reached nobody. Result only.
+    untold_keys: tuple[str, ...] = ()
 
 
 class ModelLabDiskWatermarkScheduleResult(_Frozen):
