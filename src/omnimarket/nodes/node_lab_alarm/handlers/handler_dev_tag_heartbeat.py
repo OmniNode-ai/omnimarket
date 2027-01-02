@@ -20,12 +20,18 @@ exist too, so only a loaded unit's state can ever alarm.
 
 from __future__ import annotations
 
+import http.client
+import json
+import ssl
+import urllib.request
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
+from omnimarket.handlers.lab_rollout_decision import parse_build_tag
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     EnumDeliveryOutcome,
@@ -37,6 +43,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_dev_tag_heartbeat im
     EnumDevTagHeartbeatOutcome,
     ModelDevTagHeartbeatCommand,
     ModelDevTagHeartbeatResult,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_old_build_watch import (
+    ModelOldBuildWatch,
+    ModelWatchedWorkload,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import ModelDevTagHeartbeatSettings
 from omnimarket.nodes.node_lab_alarm.protocols import (
@@ -57,6 +67,12 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
     """Topics by role from the node's contract."""
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     return dict(contract["topics"])
+
+
+def load_old_build_watch(path: Path = CONTRACT) -> ModelOldBuildWatch:
+    """The old-build watch from the node's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return ModelOldBuildWatch.model_validate(contract["old_build_watch"])
 
 
 class HandlerDevTagHeartbeat:
@@ -106,6 +122,8 @@ class HandlerDevTagHeartbeat:
         breaching: dict[str, int] = {}
         stored = self._streaks.load()
         unit_keys: tuple[str, ...] = ()
+        watched_cleared: list[str] = []
+        watched_unreadable = False
         if unit is not None and unit_source is not None:
             # The unit is read first: a stopped unit breaches on its own streak instead of
             # waiting for the beat-age bound to age a stale beat out.
@@ -152,15 +170,70 @@ class HandlerDevTagHeartbeat:
                     alarms,
                     reasons,
                 )
+        record = self._settings.lab_record
+        if record is not None and record.cluster_api is not None:
+            watch = load_old_build_watch()
+            watched_now = self._clock()
+            for workload in watch.workloads:
+                key = f"build:{workload.subject}"
+                try:
+                    tags = self._watched_tags(workload)
+                except HeartbeatUnreadableError:
+                    reasons.append(f"watched-unreadable:{workload.subject}")
+                    readings.append(f"{workload.subject}: unread")
+                    watched_unreadable = True
+                    continue
+                if not tags:
+                    readings.append(f"{workload.subject}: zero replicas")
+                    watched_cleared.append(key)
+                    continue
+                parsed: list[tuple[datetime, str]] = []
+                unparseable = False
+                for tag in tags:
+                    entry = parse_build_tag(tag)
+                    if entry is None:
+                        unparseable = True
+                        break
+                    parsed.append((entry[0], tag))
+                if unparseable:
+                    reasons.append(f"watched-unreadable:{workload.subject}")
+                    readings.append(f"{workload.subject}: unread")
+                    watched_unreadable = True
+                    continue
+                oldest_time, oldest_tag = min(parsed, key=lambda entry: entry[0])
+                age = (watched_now - oldest_time).total_seconds()
+                if age > watch.max_age_seconds:
+                    readings.append(f"{workload.subject}: old ({age:.0f}s)")
+                    streak = stored.get(key, 0) + 1
+                    breaching[key] = streak
+                    self._classify(
+                        key,
+                        streak,
+                        f"the watched workload {workload.subject} runs deployment "
+                        f"{workload.deployment} in namespace {workload.namespace} on build "
+                        f"{oldest_tag}, {age:.0f}s old, past the {watch.max_age_seconds:g}s bound",
+                        alarms,
+                        reasons,
+                    )
+                else:
+                    readings.append(f"{workload.subject}: current build")
+                    watched_cleared.append(key)
         try:
             document = self._source.read()
         except HeartbeatUnreadableError as exc:
-            if breaching:
+            if breaching or watched_unreadable or watched_cleared:
                 # A stopped unit stops the heartbeat too: the unit breach is judged on its own
                 # streak, and the heartbeat's unreadability joins the reasons meanwhile.
                 if request.write:
-                    self._streaks.save({**stored, **breaching})
-                if max(breaching.values()) >= self._settings.persistence.persist_runs:
+                    to_save = dict(stored)
+                    for cleared_key in (*unit_keys, *watched_cleared):
+                        to_save.pop(cleared_key, None)
+                    to_save.update(breaching)
+                    self._streaks.save(to_save)
+                if (
+                    max(breaching.values(), default=0)
+                    >= self._settings.persistence.persist_runs
+                ):
                     return self._finish(
                         request,
                         EnumDevTagHeartbeatOutcome.ALARM,
@@ -281,10 +354,16 @@ class HandlerDevTagHeartbeat:
                     to_save[key] = breaching[key]
                 else:
                     to_save.pop(key, None)
+            # A watched key that was not read this run keeps its stored streak.
+            for key in watched_cleared:
+                to_save.pop(key, None)
+            to_save.update(breaching)
             self._streaks.save(to_save)
         outcome = (
             EnumDevTagHeartbeatOutcome.ALARM
             if alarms
+            else EnumDevTagHeartbeatOutcome.INDETERMINATE
+            if watched_unreadable
             else EnumDevTagHeartbeatOutcome.OK
         )
         evidence = "; ".join(readings) if readings else "no repositories declared"
@@ -297,6 +376,66 @@ class HandlerDevTagHeartbeat:
             tuple(reasons),
             evidence,
         )
+
+    def _watched_tags(self, workload: ModelWatchedWorkload) -> tuple[str, ...]:
+        """The build tags one watched Deployment runs, listed through the lab record's cluster API.
+
+        Empty at zero replicas. An unlisted namespace, an absent Deployment or one that runs no
+        image of the record raises HeartbeatUnreadableError.
+        """
+        record = self._settings.lab_record
+        if record is None or record.cluster_api is None:
+            raise HeartbeatUnreadableError("the overlay names no cluster API")
+        api = record.cluster_api
+        try:
+            bearer = Path(api.token_path).read_text(encoding="utf-8").strip()
+            request = urllib.request.Request(
+                f"{api.url.rstrip('/')}/apis/apps/v1/namespaces/{workload.namespace}/deployments",
+                headers={"Authorization": f"Bearer {bearer}"},
+            )
+            context = (
+                ssl.create_default_context(cafile=api.ca_path)
+                if request.type == "https"
+                else None
+            )
+            with (
+                urllib.request.urlopen(  # no-contract-check: the cluster API url is injected by the overlay
+                    request, timeout=self._settings.timeout_seconds, context=context
+                ) as response
+            ):
+                payload: Any = json.loads(response.read())
+            spec = next(
+                item["spec"]
+                for item in payload["items"]
+                if item["metadata"]["name"] == workload.deployment
+            )
+            if spec.get("replicas", 1) == 0:
+                return ()
+            tags = tuple(
+                image.rsplit(":", 1)[1]
+                for container in spec["template"]["spec"]["containers"]
+                if (image := container["image"])
+                .rsplit(":", 1)[0]
+                .endswith(f"/{record.image_repository}")
+            )
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            IndexError,
+            StopIteration,
+            http.client.HTTPException,
+        ) as exc:
+            raise HeartbeatUnreadableError(
+                f"{workload.deployment} could not be read ({type(exc).__name__})"
+            ) from exc
+        if not tags:
+            raise HeartbeatUnreadableError(
+                f"{workload.deployment} runs no {record.image_repository} image"
+            )
+        return tags
 
     def _classify(
         self,
@@ -437,5 +576,6 @@ __all__ = [
     "CONDITION",
     "HandlerDevTagHeartbeat",
     "events_for",
+    "load_old_build_watch",
     "load_topics",
 ]

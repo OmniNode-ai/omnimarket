@@ -56,6 +56,19 @@ class _Lab:
         self.deployments: dict[str, tuple[int, str]] = {"omninode-runtime": (1, _NEW)}
         self.authorization: list[str] = []
 
+    def watched_document(self) -> dict[str, Any]:
+        """The watched workloads of the old-build watch, on a current build."""
+        image = f"registry.example:5000/{_IMAGE}:{_NEW}"
+        return {
+            "items": [
+                {
+                    "metadata": {"name": name},
+                    "spec": {"template": {"spec": {"containers": [{"image": image}]}}},
+                }
+                for name in ("hook-forward", "lane-mirror-capacity-a")
+            ]
+        }
+
     def document(self) -> dict[str, Any]:
         return {
             "items": [
@@ -88,6 +101,9 @@ def lab() -> Iterator[tuple[_Lab, str]]:
             elif self.path == "/apis/apps/v1/namespaces/example-dev/deployments":
                 state.authorization.append(self.headers.get("Authorization", ""))
                 body = state.document()
+            elif self.path == "/apis/apps/v1/namespaces/lab-mac-jobs/deployments":
+                state.authorization.append(self.headers.get("Authorization", ""))
+                body = state.watched_document()
             else:
                 self.send_error(404)
                 return
@@ -210,8 +226,12 @@ def test_the_cluster_api_is_read_with_the_mounted_token(
     }
     result = _run(_overlay(tmp_path, url, source=source))
     assert result.outcome is EnumDevTagHeartbeatOutcome.OK
-    assert result.readings == ("omnimarket: current",)
-    assert state.authorization == ["Bearer example-token"]
+    assert result.readings == (
+        "hook-forward: current build",
+        "lane-mirror: current build",
+        "omnimarket: current",
+    )
+    assert state.authorization == ["Bearer example-token"] * 3
 
 
 @pytest.mark.parametrize(
