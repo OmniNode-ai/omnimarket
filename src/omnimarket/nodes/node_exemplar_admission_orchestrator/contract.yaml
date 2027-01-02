@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_exemplar_admission_orchestrator
+node_type: orchestrator
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  TC.5 (OMN-21128). Reads the computed admission answer and publishes the decided
+  event that the exemplar registry is written from. Holds no state, reads no file,
+  writes nothing and decides nothing. The event carries ids, paths, shas, the
+  content digest, reason codes and the gate receipt, and no file text.
+input_model:
+  name: ModelExemplarAdmissionResult
+  module: omnimarket.models.exemplar_admission
+output_model:
+  name: ModelExemplarAdmissionDecided
+  module: omnimarket.models.exemplar_admission
+handler:
+  module: omnimarket.nodes.node_exemplar_admission_orchestrator.handlers.handler_exemplar_admission_orchestrator
+  class: HandlerExemplarAdmissionOrchestrator
+  input_model: omnimarket.models.exemplar_admission.ModelExemplarAdmissionResult
+  output_model: omnimarket.models.exemplar_admission.ModelExemplarAdmissionDecided
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_exemplar_admission_orchestrator.handlers.handler_exemplar_admission_orchestrator:HandlerExemplarAdmissionOrchestrator
+  handlers:
+    - operation: orchestrate_exemplar_admission
+      handler:
+        name: HandlerExemplarAdmissionOrchestrator
+        module: omnimarket.nodes.node_exemplar_admission_orchestrator.handlers.handler_exemplar_admission_orchestrator
+      event_model:
+        name: ModelExemplarAdmissionResult
+        module: omnimarket.models.exemplar_admission
+descriptor:
+  node_archetype: orchestrator
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+terminal_event: onex.evt.omnimarket.exemplar-admission-decided.v1
+event_bus:
+  subscribe_topics:
+    - onex.evt.omnimarket.exemplar-admission-computed.v1
+  publish_topics:
+    - onex.evt.omnimarket.exemplar-admission-decided.v1
+# OMN-21128: the runtime principal reads the computed answer and writes the decided event.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.exemplar-admission-computed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.exemplar-admission-computed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.exemplar-admission-decided.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.exemplar-admission-decided.v1, operation: DESCRIBE}
+
+metadata:
+  transport_type: kafka
+  description: TC.5 exemplar admission orchestrator
+  author: OmniNode Team
+  created: "2026-12-24"
+  related_tickets: [OMN-21128]

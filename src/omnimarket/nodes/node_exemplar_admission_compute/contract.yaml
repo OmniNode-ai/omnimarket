@@ -3,8 +3,8 @@
 name: node_exemplar_admission_compute
 node_type: compute
 runtime_profiles: [main]
-contract_version: {major: 1, minor: 0, patch: 0}
-node_version: "1.0.0"
+contract_version: {major: 1, minor: 1, patch: 0}
+node_version: "1.1.0"
 description: >-
   Pure TC.5 exemplar admission decisions (OMN-21128). Collects every violation from
   caller-supplied classifications, source text, contract facts and test receipts,
@@ -28,12 +28,17 @@ handler_routing:
       handler:
         name: HandlerExemplarAdmission
         module: omnimarket.nodes.node_exemplar_admission_compute.handlers.handler_exemplar_admission
+# Nothing requests an admission yet: the run on each pin bump is AC4.
+caller_owed:
+  ticket: OMN-21128
+  criterion: AC4
 descriptor:
   node_archetype: compute
   purity: pure
   idempotent: true
   timeout_ms: 1000
 inputs:
+  observed_at: {type: str, required: true, description: When the caller read the candidate facts.}
   candidates: {type: list, required: true, description: Candidate facts at the repository commit.}
   rules: {type: object, required: false, description: Versioned admission policy.}
 outputs:
@@ -43,14 +48,15 @@ outputs:
   refused_count: {type: int}
 terminal_event: onex.evt.omnimarket.exemplar-admission-computed.v1
 runtime_dispatch:
+  on_demand:
+    command: uv run onex node node_exemplar_admission_compute --input <request.json>
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.exemplar-admission-requested.v1
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.exemplar-admission-requested.v1
   publish_topics:
     - onex.evt.omnimarket.exemplar-admission-computed.v1
-externally_consumed_topics:
-  - onex.evt.omnimarket.exemplar-admission-computed.v1
 metadata:
   transport_type: inmemory
   description: TC.5 exemplar admission decisions

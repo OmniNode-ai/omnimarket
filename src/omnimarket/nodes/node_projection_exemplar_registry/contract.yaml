@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: projection_exemplar_registry
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: reducer
+node_version: {major: 1, minor: 0, patch: 0}
+input_model: omnimarket.models.exemplar_admission.ModelExemplarAdmissionDecided
+description: >
+  OMN-21128 (plan task TC.5). The table of approved example nodes, written only
+  from admission events. The writer reads the current rows of the event's
+  repository, calls the pure exemplar registry reconcile rule in process and
+  upserts one row per example with its repository, commit, kind of node, path,
+  digest, state, receipt and the id of the admission event that wrote it. A
+  redelivered event writes no row, and an event older than any row of its
+  repository writes nothing.
+
+runtime_profiles: [main]
+
+handler:
+  module: omnimarket.nodes.node_projection_exemplar_registry.handlers.handler_exemplar_registry_writer
+  class: HandlerExemplarRegistryWriter
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: exemplar_registry_projection_writer
+      handler:
+        name: HandlerExemplarRegistryWriter
+        module: omnimarket.nodes.node_projection_exemplar_registry.handlers.handler_exemplar_registry_writer
+      handler_module: omnimarket.nodes.node_projection_exemplar_registry.handlers.handler_exemplar_registry_writer
+terminal_event: onex.evt.omnimarket.projection-exemplar-registry-applied.v1
+golden_path:
+  - "Validate the decided admission event"
+  - "Read the current rows of its repository"
+  - "Plan create, revise, retain, deprecate and revoke with the reconcile rule"
+  - "Upsert each planned row only when the event is newer than the row"
+  - "Count persisted and refused rows as handled"
+dod_evidence:
+  - test: tests/test_golden_chain_projection_exemplar_registry.py::test_the_chain_writes_one_row_per_admitted_node
+    description: "One row per admitted node, each naming its admission event"
+  - test: tests/test_golden_chain_projection_exemplar_registry.py::test_a_replayed_event_set_keeps_the_counts_and_every_row_names_its_event
+    description: "A replayed event set writes rows once and reports rows_upserted"
+  - test: tests/test_golden_chain_projection_exemplar_registry.py::test_an_older_event_never_overwrites_a_newer_row
+    description: "An older event writes nothing"
+db_io:
+  db_tables:
+    # read_write: the writer reads the repository's rows before it writes.
+    - name: exemplar_registry
+      database_ref: application
+      schema: omninode_internal
+      migration: "0000_create_exemplar_registry.sql"
+      access: read_write
+      role: exemplar_registry
+  dedupe_key: [repository, node_id]
+  ordering_key: observed_at
+event_bus:
+  subscribe_topics:
+    - onex.evt.omnimarket.exemplar-admission-decided.v1
+  publish_topics:
+    - onex.evt.omnimarket.projection-exemplar-registry-applied.v1
+  dlq_topics:
+    - onex.dlq.omnimarket.projection-exemplar-registry-malformed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.projection-exemplar-registry-applied.v1
+# OMN-21128: the runtime principal reads the decided event and writes the applied event.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.exemplar-admission-decided.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.exemplar-admission-decided.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-exemplar-registry-applied.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-exemplar-registry-applied.v1, operation: DESCRIBE}
+
+metadata:
+  transport_type: kafka

@@ -58,6 +58,7 @@ def decision(
         "node_archetype": "compute",
         "contract_path": f"src/omnimarket/nodes/{node_id}/contract.yaml",
         "handler_module": f"omnimarket.nodes.{node_id}.handlers.handler",
+        "content_sha256": "d" * 64,
         "admitted": admitted,
         "violations": [{"code": code, "detail": ""} for code in codes],
         "coverage_state": "unknown",
@@ -84,6 +85,7 @@ def admission(*decisions: dict[str, Any], repository: str = REPO) -> dict[str, A
     return {
         "repository": repository,
         "commit": COMMIT,
+        "observed_at": "2026-12-01T00:00:00Z",
         "gate": "canonical-handler-shape",
         "gate_version": GATE_VERSION,
         "rules_version": RULES_VERSION,

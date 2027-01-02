@@ -107,6 +107,7 @@ def request(**overrides: Any) -> dict[str, Any]:
         "repository": "omnimarket",
         "commit": COMMIT,
         "gate_version": "canonical-handler-shape.v1",
+        "observed_at": "2026-12-01T00:00:00Z",
         "baseline_sha256": "b" * 64,
         "baseline_node_ids": [],
         "candidates": [candidate()],
@@ -144,7 +145,8 @@ def test_contract_declares_topics_models_handler_and_entry_point() -> None:
     assert contract["runtime_dispatch"]["command_topic"] == COMMAND_TOPIC
     assert contract["event_bus"]["subscribe_topics"] == [COMMAND_TOPIC]
     assert contract["event_bus"]["publish_topics"] == [TERMINAL_TOPIC]
-    assert contract["externally_consumed_topics"] == [TERMINAL_TOPIC]
+    # The admission orchestrator reads the computed answer (OMN-21128).
+    assert TERMINAL_TOPIC not in contract.get("externally_consumed_topics", [])
     assert contract["terminal_event"] == TERMINAL_TOPIC
     assert (
         contract["handler_routing"]["handlers"][0]["operation"]

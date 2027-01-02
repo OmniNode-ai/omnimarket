@@ -11,15 +11,15 @@ description: >-
   admission evidence, content digests and current registry rows.
 input_model:
   name: ModelExemplarRegistryReconcileRequest
-  module: omnimarket.nodes.node_exemplar_registry_reconcile_compute.models.model_exemplar_registry_reconcile
+  module: omnimarket.models.exemplar_registry
 output_model:
   name: ModelExemplarRegistryReconcileResult
-  module: omnimarket.nodes.node_exemplar_registry_reconcile_compute.models.model_exemplar_registry_reconcile
+  module: omnimarket.models.exemplar_registry
 handler:
   module: omnimarket.nodes.node_exemplar_registry_reconcile_compute.handlers.handler_exemplar_registry_reconcile
   class: HandlerExemplarRegistryReconcile
-  input_model: omnimarket.nodes.node_exemplar_registry_reconcile_compute.models.model_exemplar_registry_reconcile.ModelExemplarRegistryReconcileRequest
-  output_model: omnimarket.nodes.node_exemplar_registry_reconcile_compute.models.model_exemplar_registry_reconcile.ModelExemplarRegistryReconcileResult
+  input_model: omnimarket.models.exemplar_registry.ModelExemplarRegistryReconcileRequest
+  output_model: omnimarket.models.exemplar_registry.ModelExemplarRegistryReconcileResult
 handler_routing:
   routing_strategy: operation_match
   default_handler: omnimarket.nodes.node_exemplar_registry_reconcile_compute.handlers.handler_exemplar_registry_reconcile:HandlerExemplarRegistryReconcile
@@ -28,6 +28,11 @@ handler_routing:
       handler:
         name: HandlerExemplarRegistryReconcile
         module: omnimarket.nodes.node_exemplar_registry_reconcile_compute.handlers.handler_exemplar_registry_reconcile
+# The writer calls the rule in process; nothing sends this command yet.
+# The pin-bump run of AC4 is where a caller of it is owed, or the command is removed.
+caller_owed:
+  ticket: OMN-21128
+  criterion: AC4
 descriptor:
   node_archetype: compute
   purity: pure
@@ -42,7 +47,7 @@ inputs:
   evaluation_counts: {type: object, required: false, description: Labelled confusion counts by node ID; missing counts mean unknown evidence.}
 configuration:
   removal_policy:
-    model: omnimarket.nodes.node_exemplar_registry_reconcile_compute.models.model_exemplar_registry_reconcile.ModelExemplarRemovalPolicy
+    model: omnimarket.models.exemplar_registry.ModelExemplarRemovalPolicy
     policy_version: exemplar-registry-removal.v2
     minimum_sample_size: 3
     minimum_precision: 0.8
@@ -57,6 +62,9 @@ outputs:
   policy: {type: object}
 terminal_event: onex.evt.omnimarket.exemplar-registry-reconciled.v1
 runtime_dispatch:
+  on_demand:
+    command: uv run onex node node_exemplar_registry_reconcile_compute --input <request.json>
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.exemplar-registry-reconcile-requested.v1
 event_bus:
   subscribe_topics:

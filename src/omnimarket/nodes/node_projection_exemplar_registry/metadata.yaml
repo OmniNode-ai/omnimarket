@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: projection_exemplar_registry
+version: "1.0.0"
+description: "OMN-21128 table of approved example nodes, written only from admission events"
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_projection_exemplar_registry: omnimarket.nodes.node_projection_exemplar_registry
+capabilities:
+  standalone: false
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  side_effect_class: write_db
+dependencies:
+  - "omnibase_core>=0.47.28"
+  - "asyncpg>=0.30.0"
+  - "pyyaml>=6.0"
+authors: [OmniNode Team]
+license: MIT
+tags: [projection, exemplar, reducer]
+node_role: effect
+pack: "data"
+display_name: "Projection: Exemplar Registry"
+ownership:
+  exemplar_registry:
+    ddl_owner: omnimarket.nodes.node_projection_exemplar_registry
+    table_role: projection_read_model
+    create_migration: "migrations/0000_create_exemplar_registry.sql"
+    duplicate_migration_policy: forbid_cross_repo_create_table
+    non_owner_repos: [omnibase_infra]
+    rationale: "omnimarket owns the projection; omnibase_infra applies its migrations."
