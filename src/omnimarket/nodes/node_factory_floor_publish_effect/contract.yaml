@@ -168,6 +168,7 @@ runtime:
   # resolves from where the page is served.
   icons_relpath: page/icons
   evidence_file: last-run.json
+  automatic_run_relpath: .onex_state/factory-floor-publish/automatic-run.json
   source:
     relpath: .claude_scratch/factory-floor/factory-floor.json
   # Registry-local fixtures use this location only when neither writer setting

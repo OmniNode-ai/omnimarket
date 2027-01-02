@@ -10,7 +10,7 @@
 main{max-width:760px;margin:0 auto;padding:20px 16px 32px}
 .now{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--grey);border-radius:8px;padding:16px 18px}
 .now.red{border-left-color:var(--red)}.now.amber{border-left-color:var(--amber)}.now.green{border-left-color:var(--green)}
-.now h1{font-size:22px;line-height:1.3;margin:0 0 6px;font-weight:650}.now p{margin:0;color:var(--mute)}.now p.age{margin-top:6px;font-size:13px}.now p.age.old{color:var(--red);font-weight:650}
+.now h1{font-size:22px;line-height:1.3;margin:0 0 6px;font-weight:650}.now p{margin:0;color:var(--mute)}.now p.age{margin-top:6px;font-size:13px}.now p.age.old,p.age.old{color:var(--red);font-weight:650}
 .frozen{overflow-wrap:anywhere;background:var(--red);color:#fff;border-radius:8px;padding:12px 16px;margin-bottom:12px;font-weight:650}
 .nums{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
 .num{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
@@ -99,6 +99,13 @@ async function tintIcon(tint){
 }
 const TIME_FMT = new Intl.DateTimeFormat("en-US", {month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 function clock(iso){ const t = Date.parse(iso); return Number.isNaN(t) ? "" : TIME_FMT.format(new Date(t)); }
+function automaticRunLine(at, nowMs, limitS){
+  const t = typeof at === "string" ? Date.parse(at) : NaN;
+  if (Number.isNaN(t)) return '<p class="age old">Last automatic run: not recorded.</p>';
+  const age = Math.max(0, Math.floor((nowMs - t) / 1000));
+  const cls = age > limitS ? "age old" : "age";
+  return '<p class="' + cls + '">Last automatic run ' + esc(TIME_FMT.format(new Date(t))) + ' (' + ago(age) + ').</p>';
+}
 // A refusal is added to the last successful status. Its steps describe that earlier record.
 function publisherNotice(status){
   const r = status && status.refused;
@@ -109,6 +116,7 @@ function publisherNotice(status){
   }
   return status && Number.isFinite(Date.parse(status.published_at)) ? "" : "Publisher status unavailable. The latest refresh cannot be confirmed.";
 }
+let automaticRunAt = null;
 let notice = "Checking publisher status…";
 function publisherWarning(){
   return notice ? `<div class="frozen" role="status">${esc(notice)}</div>` : "";
@@ -127,6 +135,7 @@ async function load(){
   notice = "Checking publisher status…";
   const status = readPanel("publish-status.json").catch(() => null).then(reading => {
     if (id !== refreshId) return;
+    automaticRunAt = reading && typeof reading.automatic_run_at === "string" ? reading.automatic_run_at : null;
     notice = publisherNotice(reading);
     if (doc) draw();
     if (mdoc) drawMachines();
@@ -250,6 +259,7 @@ function draw(){
   document.title = (failure || age > limit ? "STALE " : "") + "Factory floor, record " + ago(age);
   if (notice || !Number.isFinite(age)) document.title = "REFRESH UNCONFIRMED · " + document.title;
   h += recordWarning(age, limit);
+  h += automaticRunLine(automaticRunAt, Date.now(), limit);
   const cur = doc.rebuild.current_piece;
   // The rebuild is the first section of the page (OMN-23135). Each tile draws its own state colour; the current piece is
   // marked by an outline and aria-current, never by a colour of its own, and a one-line legend names the colours and the outline.

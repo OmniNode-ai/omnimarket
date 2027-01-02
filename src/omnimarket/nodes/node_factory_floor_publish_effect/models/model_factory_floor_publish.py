@@ -87,6 +87,7 @@ class ModelFactoryFloorPublishOverlay(BaseModel):
     history_root: str = Field(min_length=1)
     extra_targets: tuple[ModelPublishTarget, ...] = ()
     local_copy_relpath: str | None = Field(default=None, min_length=1)
+    web_server_self_reloads: bool = False
 
     @property
     def primary_target(self) -> ModelPublishTarget:
@@ -537,6 +538,7 @@ class ModelFactoryFloorPublishRuntime(BaseModel):
     # The directory, relative to the node, holding the icon files named by ``names.icons``.
     icons_relpath: str = Field(min_length=1)
     evidence_file: str = Field(min_length=1)
+    automatic_run_relpath: str = Field(min_length=1)
     source: ModelPublishSource
     process_health_relpath: str = Field(min_length=1)
     process_health_payload: ModelProcessHealthPayloadPolicy
