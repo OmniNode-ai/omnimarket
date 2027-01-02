@@ -5,8 +5,8 @@ version: 0.1.0
 description: >
   Docker hygiene on a lab host, census-aware: removes exited containers
   that belong to no declared lane and to no compose project with a running container,
-  prunes unused images past an age bar, caps the build cache, and prunes anonymous
-  volumes. Called in process by a host scheduler; the census path comes from the
+  prunes unused images past an age bar and caps the build cache. It removes no
+  volume. Called in process by a host scheduler; the census path comes from the
   request or the deployment overlay.
 omnibase_core_compat: '>=0.47.31,<0.48.0'
 entry_points:

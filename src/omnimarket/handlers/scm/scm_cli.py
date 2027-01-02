@@ -969,7 +969,7 @@ _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     "pr_edit": ("title", "body", "body_file", "base", "draft"),
     "pr_ready": (),
     "pr_close": ("run", "claims_dir"),
-    "pr_comment": ("body", "body_file"),
+    "pr_comment": ("body", "body_file", "writer_app_only"),
     "pr_thread_reply": ("thread", "body", "body_file"),
     "pr_thread_resolve": ("review_thread",),
     "pr_label": ("add_label", "remove_label"),
@@ -1094,6 +1094,16 @@ _OPTION_DECORATORS: Final[
         "--body-file", type=click.Path(dir_okay=False, allow_dash=True), default=None
     ),
     "draft": click.option("--draft/--no-draft", default=None),
+    "writer_app_only": click.option(
+        "--as-writer-app",
+        "writer_app_only",
+        flag_value=True,
+        default=None,
+        help="Send only as the writer App, never on a person's token. With the "
+        "runtime stopped, add --bus inmemory: this process then hosts the write "
+        "node, and the App's id and key refs must resolve here (the host store "
+        "reader, omnibase_infra runtime_host_store_env, can supply them).",
+    ),
     "replaces": click.option(
         "--replaces",
         "replaces",

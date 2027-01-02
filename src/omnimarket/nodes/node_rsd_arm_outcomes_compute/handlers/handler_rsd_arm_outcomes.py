@@ -505,8 +505,12 @@ class HandlerRsdArmOutcomes:
         # the rollout's own build work (the ticket of this comparison and its children) is in neither arm: its lanes were briefed by hand, before the assignment ran
         rollout = {t for t in tickets if t in cfg.rollout_tickets} - standing
         jobs = _jobs(rows, cfg.handoff_recipient, binding)
-        # the January comparison judges one process: a ticket any of whose CLAIMs runs version 2 is in neither arm
-        version2 = {j.ticket for j in jobs if j.claim.get("rsd") == _NEW_VERSION}
+        # the January comparison judges one process: only jobs started before the intake end count, and a ticket any of whose such CLAIMs runs version 2 is in neither arm
+        version2 = {
+            j.ticket
+            for j in jobs
+            if j.claim.get("rsd") == _NEW_VERSION and j.claimed_at < cfg.intake_end
+        }
         version2 -= standing | rollout
         groups, violations, history_excluded, notes = self._groups(
             tickets,

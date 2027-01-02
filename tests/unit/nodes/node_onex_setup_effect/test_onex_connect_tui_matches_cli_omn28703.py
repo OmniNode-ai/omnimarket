@@ -140,7 +140,7 @@ pytestmark = [
 LOCAL, COMPATIBLE = "local", "openai_compatible"
 WIDE, SMALL = (140, 40), (80, 24)
 QUESTION = (
-    "Cloud tasks of this account will go to this computer first, and {model} will answer "
+    "Cloud tasks of this account can go to this computer, and {model} will then answer "
     "them. Connect?"
 )
 NOT_CONNECTED = "This computer is not connected to the cloud."
@@ -149,8 +149,9 @@ ENDING = "Disconnecting this computer from the cloud"
 
 def _connected(model: str, server: str) -> str:
     return (
-        f"This computer is connected to cloud dev: {model} on {server} answers the cloud "
-        "tasks of this account."
+        f"This computer is connected to cloud dev and can answer with {model} on {server}. "
+        "If another computer of this account is connected too, only one of them gets the "
+        "tasks."
     )
 
 
@@ -316,7 +317,7 @@ async def test_onex_connect_tui_matches_cli_a_connection_of_the_cli_is_seen_and_
             window = Terminal("connect")
             assert window.reads("Connect?"), window.said
             window.types("y\n")
-            assert window.reads("answers the cloud tasks"), window.said
+            assert window.reads("can answer with"), window.said
             await _details_say(pilot, app, _connected("m", "mine"))
             await _wait(pilot, app, "n disconnect")
             await pilot.press("n")
@@ -940,7 +941,7 @@ async def _told_of_a_task(
         assert str(app.query_one("#status").render()).startswith("Cloud"), _seen(app)
         await pilot.press("a", "s", "k", "enter")
         failed = tui_design().glyphs.failed
-        ending = failed if ended["status"] == "failed" else "Paris"
+        ending = "Paris" if ended.get("result_content") else failed
         assert await sup.until(pilot, lambda: ending in _log_text(app), 20), _seen(app)
         await sup.settle(pilot)
         return " ".join(_log_text(app).split())
@@ -969,8 +970,42 @@ async def _told_of_a_task(
             },
             "Your connected computer was away, so another model answered this task.",
         ),
+        (
+            {
+                "status": "failed",
+                "terminal_failure_code": "ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT",
+                "terminal_failure_reason": "no provider key is registered for this tenant. "
+                "Register a provider key and retry. Own machine away: The connected machine was "
+                "away when this request was routed.",
+            },
+            "Your connected computer was away, and this task failed.",
+        ),
+        (
+            {
+                "status": "failed",
+                "terminal_failure_reason": "broken Own machine away: The connected machine "
+                "'onex-1' was away when this request was routed, so it went to another model.",
+            },
+            "Your connected computer was away, and this task failed.",
+        ),
+        (
+            {
+                "status": "completed",
+                "result_content": "Paris",
+                "answering_backend": "customer_local",
+                "target_runtime_id": "onex-1",
+            },
+            "Another computer of this account answered this task.",
+        ),
     ],
-    ids=["away", "too_late", "another_model"],
+    ids=[
+        "away",
+        "too_late",
+        "another_model",
+        "away_and_no_key",
+        "away_and_another_model_failed",
+        "another_computer",
+    ],
 )
 async def test_onex_connect_tui_matches_cli_a_task_says_the_computer_was_away(
     ended: dict[str, Any], sentence: str, computer: Computer, cloud: StandInCloud
@@ -978,11 +1013,38 @@ async def test_onex_connect_tui_matches_cli_a_task_says_the_computer_was_away(
     """C11: the sentences are those of the onex CLI (test_onex_connect_away_says_so.py)."""
     told = await _told_of_a_task(computer, cloud, ended)
     assert told.count(sentence) == 1, told
-    if ended["status"] == "failed":  # with the run behind it, as the CLI ends its line
-        assert re.search(re.escape(sentence) + r" \(run [0-9a-f]{8}\)", told), told
-        assert "does not know why" not in told
+    if ended["status"] == "failed":
+        run, said = r"\(run [0-9a-f]{8}\)", re.escape(sentence)
+        # The sentence is the cause, with the run behind it as in the CLI. When another model
+        # failed too, that cause and the run come first, and the computer after them.
+        after = sentence.endswith("and this task failed.")
+        order = f"{run}.* {said}" if after else f"{said} {run}"
+        assert re.search(order, told), told
+        assert len(re.findall(run, told)) == 1, told
     assert "own-machine" not in told
     assert "onex-1" not in told
+    # Only where no cause is known, onex says so; what to do stays beside the sentence.
+    unknown = "broken" in str(ended.get("terminal_failure_reason"))
+    assert ("onex does not know why (run " in told) is unknown, told
+    assert ("Look at the run on your dashboard" in told) is unknown, told
+
+
+async def test_onex_connect_tui_matches_cli_an_answer_without_words_is_a_failure(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The red sign never stands before a sentence that says that the task was answered."""
+    told = await _told_of_a_task(
+        computer,
+        cloud,
+        {
+            "status": "completed",
+            "result_content": "",
+            "answering_backend": "customer_local",
+            "target_runtime_id": "onex-1",
+        },
+    )
+    assert "did not finish, and onex does not know why (run " in told, told
+    assert "answered this task" not in told, told
 
 
 async def test_onex_connect_tui_matches_cli_no_other_advice_of_the_cloud_is_shown(

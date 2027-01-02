@@ -165,7 +165,7 @@ def run_once(
         ),
         **retention_line(recorder.decision, trimmed=recorder.trimmed),
     }
-    if result.status is EnumSnapshotStatus.RECORDED:
+    if result.status is not EnumSnapshotStatus.FAILED:
         chain.success(
             {
                 "prs": int(str(line["prs"])),

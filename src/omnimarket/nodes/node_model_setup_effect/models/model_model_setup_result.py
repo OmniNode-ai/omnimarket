@@ -107,8 +107,8 @@ class ModelModelLadderEntry(BaseModel):
 
 class ModelModelSetupResult(BaseModel):
     """``tests`` for a ``test`` request, ``providers`` for ``status``, and the
-    key's ordered ``models`` after an ``add_models``, ``reorder`` or
-    ``remove_model``; a ``default_model`` carries the one overlay-declared model;
+    key's ordered ``models`` after an ``add_models``, ``reorder``,
+    ``remove_model`` or ``replace_models``; a ``default_model`` carries the one overlay-declared model;
     a ``ladder`` carries every routable model in the order it is tried."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -120,6 +120,7 @@ class ModelModelSetupResult(BaseModel):
         "add_models",
         "reorder",
         "remove_model",
+        "replace_models",
         "default_model",
         "add_local",
         "remove_local",
