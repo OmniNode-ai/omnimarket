@@ -184,6 +184,19 @@ class ModelMirrorPrMerged(BaseModel):
     source: str = "mirror"
 
 
+class ModelObservedPrMerged(BaseModel):
+    """A ``onex.evt.github.pr-merged.v1`` payload from any producer (OMN-19834).
+
+    Only the dedupe key is read. The Actions, webhook and mirror producers send
+    different shapes, so every other field is ignored.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    repo: str = Field(..., pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    pr_number: int = Field(..., ge=1)
+
+
 class ModelGitQueryResult(BaseModel):
     """The answer to one operation. Fields an operation does not fill stay None."""
 
@@ -243,4 +256,5 @@ __all__ = [
     "ModelGitQueryResponse",
     "ModelGitQueryResult",
     "ModelMirrorPrMerged",
+    "ModelObservedPrMerged",
 ]

@@ -38,6 +38,10 @@ description: >
   including after restart. A crash after broker acceptance can replay the same
   event_id; delivery is at least once. The handler returns only the query
   response so the runtime does not publish the merge a second time.
+  The node also consumes pr-merged: a merge the Actions or webhook producer
+  published is recorded in the mirror's ledger, and any payload still owed for
+  it is dropped. An event that arrives after the mirror has published is not
+  undone; the shared event_id folds those two into one projection row.
 input_model:
   name: "ModelGitQueryRequest"
   module: "omnimarket.nodes.node_git_query_mirror_effect.models.model_git_query_mirror"
@@ -51,16 +55,32 @@ handler:
   class: "HandlerGitQueryMirrorEffect"
   input_model: "omnimarket.nodes.node_git_query_mirror_effect.models.model_git_query_mirror.ModelGitQueryRequest"
 handler_routing:
-  routing_strategy: "operation_match"
-  default_handler: "omnimarket.nodes.node_git_query_mirror_effect.handlers.handler_git_query_mirror:HandlerGitQueryMirrorEffect"
+  routing_strategy: "payload_type_match"
   handlers:
     - operation: "git_query"
+      message_category: "command"
       handler:
         name: "HandlerGitQueryMirrorEffect"
         module: "omnimarket.nodes.node_git_query_mirror_effect.handlers.handler_git_query_mirror"
+      event_model:
+        name: "ModelGitQueryRequest"
+        module: "omnimarket.nodes.node_git_query_mirror_effect.models.model_git_query_mirror"
+      topic: "onex.cmd.omnimarket.git-query-mirror-requested.v1"
+    - operation: "record_published_merge"
+      message_category: "event"
+      handler:
+        name: "HandlerGitMirrorRecordPublished"
+        module: "omnimarket.nodes.node_git_query_mirror_effect.handlers.handler_git_mirror_record_published"
+      event_model:
+        name: "ModelObservedPrMerged"
+        module: "omnimarket.nodes.node_git_query_mirror_effect.models.model_git_query_mirror"
+      topic: "onex.evt.github.pr-merged.v1"
+      description: "A merge any producer published is recorded so the mirror does not publish it again."
 input_subscriptions:
   - topic: "onex.cmd.omnimarket.git-query-mirror-requested.v1"
     operation: "git_query"
+  - topic: "onex.evt.github.pr-merged.v1"
+    operation: "record_published_merge"
 descriptor:
   node_archetype: effect
   purity: impure
@@ -74,6 +94,7 @@ event_bus:
     patch: 0
   subscribe_topics:
     - "onex.cmd.omnimarket.git-query-mirror-requested.v1"
+    - "onex.evt.github.pr-merged.v1"
   publish_topics:
     - "onex.evt.github.pr-merged.v1"
     - "onex.evt.omnimarket.git-query-mirror-completed.v1"
@@ -110,3 +131,9 @@ metadata:
     - "git"
     - "github-quota"
     - "outbox"
+# The runtime reads pr-merged to record what another producer published (OMN-19834).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.github.pr-merged.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.github.pr-merged.v1, operation: DESCRIBE}

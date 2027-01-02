@@ -97,7 +97,10 @@ def test_the_schedule_publishes_the_command_topic_the_mirror_subscribes_to() -> 
     assert schedule["event_bus"]["publish_topics"] == [REQUEST_TOPIC]
     assert schedule["terminal_event"] == REQUEST_TOPIC
     assert mirror["runtime_dispatch"]["command_topic"] == REQUEST_TOPIC
-    assert mirror["event_bus"]["subscribe_topics"] == [REQUEST_TOPIC]
+    assert mirror["event_bus"]["subscribe_topics"] == [
+        REQUEST_TOPIC,
+        "onex.evt.github.pr-merged.v1",  # dedupe input (OMN-19834)
+    ]
 
 
 def test_the_mirror_response_goes_to_the_completed_topic_not_the_pr_merged_topic() -> (
