@@ -444,6 +444,23 @@ def _holds_on(
     return tuple(texts)
 
 
+def _cleared_at(
+    rows: Sequence[ModelLedgerEvidenceRow],
+    repositories: Sequence[str],
+    prefix: str,
+) -> dict[Change, str]:
+    """The newest stamp of a clearing row naming each change."""
+    cleared: dict[Change, str] = {}
+    for row in rows:
+        if not (row.lane or row.cells.get("from", "")).startswith(prefix):
+            continue
+        stamp = row.stamp.astimezone(UTC).strftime(_STAMP)
+        for change in _changes_named(row.cells.get("pr"), repositories):
+            if change not in cleared or stamp > cleared[change]:
+                cleared[change] = stamp
+    return cleared
+
+
 def _page_reading(
     change: Change,
     page: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
@@ -681,9 +698,27 @@ class HandlerWorkDriveScheduled:
             return self._event(
                 request, "failed", "unread: the ledger route is not bound"
             )
+        prefix = cast("Mapping[str, str]", CONTRACT_SECTION(NODE_NAME, "blocked"))[
+            "clearing_lane_prefix"
+        ]
+        queries = (
+            *queries,
+            *(
+                ModelLedgerQuery(
+                    since=since,
+                    until=now,
+                    row_type=row_type,
+                    correlation_id=str(request.correlation_id),
+                    term=prefix,
+                )
+                for row_type in ("MSG", "RULING", "STATUS")
+            ),
+        )
         reads: tuple[ModelLedgerRead, ...] = read_queries(ledger, queries)
-        claims, ends, holds, releases = reads
-        if error := claims.error or ends.error:
+        claims, ends, holds, releases, msgs, rulings, statuses = reads
+        if error := (
+            claims.error or ends.error or msgs.error or rulings.error or statuses.error
+        ):
             return self._event(request, "failed", f"unread: {error}")
         holds_unread = holds.error or releases.error
         rows = (*claims.rows, *ends.rows)
@@ -736,6 +771,11 @@ class HandlerWorkDriveScheduled:
             now,
             claim_without_run,
         )
+        cleared = _cleared_at(
+            (*msgs.rows, *rulings.rows, *statuses.rows),
+            overlay.repositories,
+            prefix,
+        )
         # Every open change gets an answer, not only those a row of the window names.
         for change, seen in readings.items():
             if seen.state == "OPEN":
@@ -763,6 +803,7 @@ class HandlerWorkDriveScheduled:
                 left_out_repositories=overlay.left_out_repositories,
                 left_out_changes=overlay.left_out_changes,
                 accepted_heads=overlay.accepted_heads,
+                block_cleared_at=cleared.get(change),
             )
             answer = self._compute.handle(asked).answer
             if answer.step.due and change in unread_changes:

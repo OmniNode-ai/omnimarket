@@ -64,6 +64,7 @@ class HandlerWorkDriveCompute:
             rows=request.rows,
             ended_with_draft=request.ended_with_draft,
             live_head=request.now.head,
+            block_cleared_at=request.block_cleared_at,
         )
         step_due_value = step_due(
             reader_needed=reader_needed_value,
@@ -102,12 +103,31 @@ def reader_needed(
     rows: tuple[ModelWorkRow, ...],
     ended_with_draft: frozenset[str],
     live_head: str | None,
+    block_cleared_at: str | None = None,
 ) -> ModelReaderNeeded:
     """Say whether one revision of ONE change waits for a reader nobody has claimed.
 
     The revision is the live head when an end row names it, else the head of the newest end row.
     """
     ordered = sorted(rows, key=lambda r: (r.stamp, r.row_id))
+    last_terminal = next(
+        (row for row in reversed(ordered) if row.kind == "TERMINAL"), None
+    )
+    if (
+        last_terminal is not None
+        and last_terminal.outcome == "blocked"
+        and not (
+            block_cleared_at is not None and block_cleared_at > last_terminal.stamp
+        )
+    ):
+        return ModelReaderNeeded(
+            needed=False,
+            reason="writer_blocked",
+            head=live_head or last_terminal.head,
+            writer=last_terminal.lane,
+            since=last_terminal.stamp,
+            row_id=last_terminal.row_id,
+        )
 
     if live_head is not None and not any(
         row.kind == "TERMINAL"
@@ -115,7 +135,13 @@ def reader_needed(
         and same_revision(row.head, live_head)
         for row in ordered
     ):
-        if any(row.kind == "TERMINAL" and row.head_unclear for row in ordered):
+        unclear = [
+            row for row in ordered if row.kind == "TERMINAL" and row.head_unclear
+        ]
+        if unclear and not any(
+            row.kind == "TERMINAL" and row.head is not None
+            for row in ordered[ordered.index(unclear[-1]) + 1 :]
+        ):
             return ModelReaderNeeded(
                 needed=False,
                 reason="head_unread",
@@ -159,6 +185,13 @@ def reader_needed(
     ]
     head = live_heads[-1] if live_heads else ends[-1][0]
     head_ends = [row for end_head, row in ends if same_revision(end_head, head)]
+    # A blocked row still here was cleared: where another lane's row can stand as the writer, it does.
+    if any(row.verdict is None and row.outcome != "blocked" for row in head_ends):
+        head_ends = [
+            row
+            for row in head_ends
+            if row.verdict is not None or row.outcome != "blocked"
+        ]
 
     writer_row = next((row for row in head_ends if row.verdict is None), None)
     if writer_row is None:
@@ -240,16 +273,6 @@ def reader_needed(
         return ModelReaderNeeded(
             needed=False,
             reason="reading_unclear",
-            head=writer_head,
-            writer=writer,
-            since=since,
-            row_id=row_id,
-        )
-
-    if writer_row.outcome == "blocked":
-        return ModelReaderNeeded(
-            needed=False,
-            reason="writer_blocked",
             head=writer_head,
             writer=writer,
             since=since,

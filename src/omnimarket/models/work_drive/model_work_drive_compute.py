@@ -117,6 +117,8 @@ class ModelWorkDriveComputeRequest(BaseModel):
     left_out_changes: frozenset[str] = frozenset()
     #: Heads already decided as accepted, each name#number@head.
     accepted_heads: tuple[str, ...] = ()
+    #: The stamp of the newest orchestrator row that names the change; it clears a blocked end row stamped before it.
+    block_cleared_at: str | None = None
 
 
 class ModelWorkDriveComputeResult(BaseModel):

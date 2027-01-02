@@ -2074,3 +2074,67 @@ def test_work_drive_places_once_only_a_claim_is_a_job_alive() -> None:
     ledger = AnyRowType([end("alpha#7"), young], status)
     steps = run(node(ledger, page(change_row(7))))[1]
     assert steps.live_job_lanes == ("reading2-young",)
+
+
+def _blocked_end(stamp: str, lane: str, *cells: str) -> str:
+    return line(stamp, "TERMINAL", lane, "outcome=blocked", "pr=alpha#7", *cells)
+
+
+def _sides(lines: Sequence[str], seen: ModelPrStateRow | None = None) -> list[str]:
+    """The reason of the change, marked where it stands on the blocked list."""
+    steps = run(node(InMemoryLedger(lines), page(seen or change_row(7))))[1]
+    assert not any(s.due for s in steps.blocked)
+    return [f"blocked:{s.reason}" for s in steps.blocked] + [
+        s.reason for s in steps.changes
+    ]
+
+
+def test_work_drive_state_from_rows_a_blocked_end_wins_until_it_is_cleared() -> None:
+    claimed = line("20:00:00", "CLAIM", "build-one", "pr=alpha#7")
+    headless = _blocked_end("20:22:40", "build-one")
+    at_head = _blocked_end("20:22:40", "build-one", f"head={HEAD}")
+    blocked = ["blocked:writer_blocked"]
+    # A missing head cell never turns blocked into due, and neither does a newer live head.
+    assert _sides([claimed, headless]) == blocked
+    assert _sides([end("alpha#7", stamp="20:00:00"), headless]) == blocked
+    assert _sides([at_head], change_row(7, head_sha=NEW_HEAD)) == blocked
+    # A later end row that is not blocked clears it.
+    later = end("alpha#7", stamp="20:30:00", lane="build-two")
+    assert _sides([at_head, later]) == ["reader_due"]
+    assert _sides([later, _blocked_end("20:40:00", "read-one")]) == blocked
+    # A verdict that clears the block keeps its own answer.
+    assert _sides([at_head, reading("20:30:00", "read-one", "verdict=accepted")]) == [
+        "read"
+    ]
+    # So does an orchestrator row that names the change, and no other lane's row.
+    order = "2026-12-30T20:50:00Z | MSG | from=orchestrator-1 | pr=alpha#7 | cleared"
+    assert _sides([at_head, order], change_row(7, head_sha=NEW_HEAD)) == ["reader_due"]
+    assert _sides([at_head, order]) == ["writer_not_finished"]
+    ruling = line("20:50:00", "RULING", "orchestrator-1", "pr=alpha#7")
+    assert _sides([at_head, ruling]) == ["writer_not_finished"]
+    for other in (
+        order.replace("orchestrator-1", "read-one"),
+        order.replace("alpha#7", "alpha#8"),
+        order.replace("20:50:00", "20:10:00"),
+    ):
+        assert _sides([at_head, other]) == blocked, other
+
+
+def test_work_drive_next_step_blocked_change_reaches_the_orchestrator_list() -> None:
+    ended = _blocked_end("20:22:40", "build-one", f"head={HEAD}")
+    steps = run(node(InMemoryLedger([ended]), page(change_row(7))))[1]
+    assert steps.changes == ()
+    raised = place(queue(), steps).exceptions
+    assert [(e.number, e.reason) for e in raised] == [(7, "writer_blocked")]
+
+
+def test_work_drive_unread_is_named_a_newer_clear_end_replaces_an_unclear_one() -> None:
+    cell = several("alpha#7", f"head={'b' * 40},{HEAD}")
+    clear = end("alpha#7", stamp="20:30:00")
+    pushed = change_row(7, head_sha=NEW_HEAD)
+    assert listed([cell, clear], pushed) == [(7, "reader_due", "reader", True)]
+    # An unclear row newer than the clear one still cannot be told.
+    again = cell.replace("20:22:40", "20:40:00")
+    assert listed([cell, clear, again], pushed) == [
+        (7, "head_unread", "orchestrator", False)
+    ]

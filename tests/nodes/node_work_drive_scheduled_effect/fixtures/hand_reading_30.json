@@ -58,8 +58,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "writer_blocked",
-   "why_hand_differs": "The writer of this head ended blocked, and a blocked writer gets no reader. The later reading ended with no verdict."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-06",
