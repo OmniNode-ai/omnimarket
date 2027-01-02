@@ -43,6 +43,7 @@ class EnumTickMode(StrEnum):
 
 class EnumTickStatus(StrEnum):
     COMPARED = "compared"
+    SKIPPED = "skipped"
     FAILED = "failed"
 
 
@@ -55,9 +56,10 @@ class EnumTickFailureReason(StrEnum):
 
 
 class EnumTickSkipReason(StrEnum):
-    """Why the snapshot source skipped one record instead of reading it."""
+    """Why a pass skipped one record instead of comparing it."""
 
     UNPARSEABLE_RECORD = "unparseable_record"
+    DUPLICATE_CONTROLLER_TICK = "duplicate_controller_tick"
 
 
 class ModelTickSkippedRecord(BaseModel):
@@ -207,6 +209,10 @@ class ModelTickResult(BaseModel):
     )
     failure_reason: EnumTickFailureReason | None = None
     failure_detail: str = ""
+    skip_reason: EnumTickSkipReason | None = Field(
+        default=None,
+        description="Why a skipped tick was not compared (OMN-23757).",
+    )
     rerun_answers: tuple[ModelLandingRerunAnswer, ...] = Field(
         default=(),
         description="The answer to each rerun request the tick carried, in request order (OMN-23830).",
