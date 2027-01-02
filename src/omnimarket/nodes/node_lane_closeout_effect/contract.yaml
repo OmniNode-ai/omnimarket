@@ -46,6 +46,8 @@ event_bus:
     - onex.evt.omnimarket.lane-closeout-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lane-closeout-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_lane_closeout_sweep_effect/handlers/handler_lane_closeout_sweep.py
 externally_consumed_topics:
   - onex.evt.omnimarket.lane-closeout-completed.v1
 metadata:

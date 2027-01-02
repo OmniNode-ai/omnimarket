@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 from functools import partial
 from pathlib import Path
-from typing import NamedTuple, TypeGuard
+from typing import TYPE_CHECKING, NamedTuple, TypeGuard
 from uuid import uuid4
 
 import yaml
@@ -48,6 +48,16 @@ from omnimarket.delegated_test_loop.must_fail_control import (
 from omnimarket.handlers.ledger_row_parser import (
     LedgerRowRefusalError,
     parse_ledger_row,
+)
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_or_lane_store,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayStoreUnansweredError,
 )
 from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_topics
 from omnimarket.handlers.work_ledger_text import ledger_order_key
@@ -98,6 +108,8 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_clause_faults 
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
     ModelRsdBoundaryExample,
+    ModelRsdHandoverCheckOverlay,
+    ModelRsdHandoverCheckPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
     ModelRsdOwedTest,
@@ -154,6 +166,9 @@ from omnimarket.occ_contract_pin import canonical_ac_label
 # A part's name, its run and what it selects: a pass is remembered for exactly these.
 Part = tuple[str, Callable[[], list[Red]], Sequence[str]]
 # What the selection and the judging of a part mean; another one takes no earlier pass over.
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
 _SELECTION_VERSION = "selection-6"
 _NODES = "omnimarket.nodes."
 _RECORDED_READ_MODULE = (
@@ -1344,6 +1359,10 @@ class HandlerRsdHandoverCheck:
     ) -> ModelRsdHandoverCheckResult:
         started = time.monotonic()
         notes: list[str] = []
+        if request.store_unread:
+            notes.append(
+                f"settings store was not read, the contract's values are used: {request.store_unread}"
+            )
         verdict, item, why, tail = EnumHandoverVerdict.READY, "", "", ""
         unlisted: list[str] = []
         # Holds the owed list once the tests are chosen; empty means they never were.
@@ -1426,7 +1445,9 @@ class HandlerRsdHandoverCheck:
         if request.checks is None:
             name = repository_of(root) or "unresolved (no origin URL)"
             uncompleted.append(
-                f"repository {name} has no entry in the hand-over check's settings"
+                f"{request.store_unread}; the entry of repository {name} was not read and the contract holds none"
+                if request.store_unread
+                else f"repository {name} has no entry in the hand-over check's settings"
             )
         checks = request.checks or ModelRsdRepositoryChecks()
         notes += [f"not run: {text}" for text in checks.not_run]
@@ -1454,6 +1475,7 @@ class HandlerRsdHandoverCheck:
                     "arm",
                     "clause_fault_time_limit_s",
                     "clause_faults_per_criterion_max",
+                    "store_unread",
                 }
             )
             passed = _PassedParts(runner, base, settings, notes)
@@ -2331,6 +2353,55 @@ def _delivered_by_claims(
         if (entry.item_id, _spell(entry.label)) not in retired
     )
     return live, tuple(refused)
+
+
+def resolve_policy(
+    policy: ModelRsdHandoverCheckPolicy, store: ProtocolOverlayStore | None = None
+) -> ModelRsdHandoverCheckPolicy:
+    """The contract's defaults with the settings store's document over them.
+
+    A store that cannot be read raises.
+    """
+    overlay = load_store_setting(
+        policy.overlay_id,
+        ModelRsdHandoverCheckOverlay,
+        store=store,
+        default=ModelRsdHandoverCheckOverlay(),
+    )
+    update = overlay.model_dump(
+        exclude={"schema_version", "repositories"}, exclude_none=True
+    )
+    repositories = {**policy.repositories, **overlay.repositories}
+    return policy.model_copy(update={**update, "repositories": repositories})
+
+
+def settings_with_lab_store(
+    resolve: Callable[
+        [ModelRsdHandoverCheckPolicy, ProtocolOverlayStore | None],
+        ModelRsdHandoverCheckPolicy,
+    ],
+    policy: ModelRsdHandoverCheckPolicy,
+    store: ProtocolOverlayStore | None,
+) -> tuple[ModelRsdHandoverCheckPolicy, str]:
+    """The settings, and why the lab's store was not read ("" when it was, or when there is none).
+
+    The store is the caller's, else the one the process declares, else the host's lab store. A lab store that
+    does not answer leaves the contract's values; a declared or given one that does not answer raises.
+    """
+    from_lane = False
+    if store is None:
+        try:
+            store, from_lane = resolve_declared_or_lane_store(policy.overlay_id)
+        except NodeOverlayStoreUnansweredError as exc:
+            # A declared store that cannot be built raises again here; a lab store does not.
+            declared_store_from_inputs(policy.overlay_id)
+            return policy, str(exc)
+    try:
+        return resolve(policy, store), ""
+    except NodeOverlayStoreUnansweredError as exc:
+        if not from_lane:
+            raise
+        return policy, str(exc)
 
 
 def origin_url_of(worktree: Path) -> str:

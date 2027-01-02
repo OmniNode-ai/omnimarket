@@ -4,6 +4,10 @@ title: Done requires a reading of the running path
 summary: A TERMINAL ledger row with outcome done or handed-off now has to carry the entry point that runs the change and one line from its latest run (running_path and running_line), or running_path=none-ci-only with a reason. The shared row grammar judges it (default off, switched on from a cutover stamp in ONEX_LEDGER_REQUIRE_RUNNING_PATH), the work-ledger append effect refuses it before anything is appended in file mode and in bus mode, the ledger row grammar node counts the share of confirming rows that carry it, and an integration reading in state running is refused at construction unless it names the same two cells. Machine identities (actor script or launchd, model none) are exempt as for the delegation cell. The check judges shape only; whether the quoted line is true stays with the reading node and review.
 is_seam_ticket: true
 interface_change: true
+delivers:
+- AC1
+- AC2
+- AC3
 requirements:
 - id: req-omn24535-running-path-cell
   statement: A TERMINAL ledger row that confirms work (outcome done or handed-off) names the running path or says none-ci-only with a reason, and a seen-running integration reading names the same two cells.
@@ -51,6 +55,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24535-ac3-bus-crossing
+  description: 'The real 2026-11-14 done row and its corrected twin are sent as commands over a bus to the append host the serve runs; the first comes back refused with the grammar''s own text and the second accepted. The check runs the in-memory bus; the same test takes a real broker leg when RUNNING_PATH_PARITY_BOOTSTRAP names a lab broker, and that reading is in the pull request''s Lab line. Failing control: the test does not exist at the merge base, and it fails on both transports with the writer''s refusal switched off.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py::test_crossing_the_bus_the_real_row_is_refused_and_its_twin_accepted -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24535-ac4-hosted-writer
   description: The hosted half of AC4. The append effect, built as the serve builds it, refuses the real 2026-11-14 done row with no running-path cell and admits its corrected twin in file mode and in bus mode; the running reading on the lab bus is the unbound check below.
