@@ -1,0 +1,198 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Work Drive Scheduled Effect (OMN-28857)
+#
+# Shape of node_lane_result_sweep_scheduled_effect: it subscribes to the runtime scheduler's tick, gates on its own
+# overlay (run_interval_seconds, grace_seconds) and returns its events for the runtime to publish. A due tick returns two
+# events, the run event and the list, as a sequence; the runtime publishes each on the topic published_events names.
+name: node_work_drive_scheduled_effect
+contract_name: node_work_drive_scheduled_effect
+node_name: node_work_drive_scheduled_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  On the runtime's tick, reads the work record's claim, end, hold and release rows of a window, takes the open changes from
+  the PR watcher's state where the overlay names one and else reads each named change from the pull request state
+  projection, reads which lane runs are alive on the lab hosts over ssh, and publishes one list of changes with the next
+  step and owner of each. A record page that cannot be read fails the run as unread. It places, marks, merges and writes
+  nothing; node_work_drive_queue_effect acts on the list.
+
+handler:
+  module: omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled
+  class: HandlerWorkDriveScheduled
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+# The tick a pass run by hand hands itself.
+hand_pass:
+  tick_interval_ms: 1000
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: work_drive.scheduled_run
+      handler:
+        name: HandlerWorkDriveScheduled
+        module: omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled
+      handler_module: omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on the overlay run_interval_seconds, then read the window_seconds of the record and return the run event and
+        the list of changes.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: "One scheduled job run, with when it was scheduled, when it fired and how it went."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 120000
+  side_effects:
+    - reads the work record and the pull request state projection on the runtime tick
+    - reads the live lane runs of the lab hosts over ssh on the runtime tick
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "work_drive.scheduled_run"
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.schedule-run.v1"
+    - "onex.evt.omnimarket.work-drive-steps.v1"
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: "One scheduled work drive run."
+  - event_type: ModelWorkDriveSteps
+    topic: onex.evt.omnimarket.work-drive-steps.v1
+    description: "The changes of the window with the next step and owner of each."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+  - onex.evt.omnimarket.work-drive-steps.v1
+
+# The schedule's settings record, in the settings store.
+runtime:
+  schedule_overlay: {overlay_id: node_work_drive_scheduled_effect, model: omnimarket.nodes.node_work_drive_scheduled_effect.models.model_work_drive_schedule_overlay.ModelWorkDriveScheduleOverlay}
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-steps.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-steps.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-28857
+  transport_type: kafka
+
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.work-drive-steps.v1
+  failures:
+    - name: record_unread
+      topic: onex.evt.omnimarket.schedule-run.v1
+      discriminators:
+        outcome: failed
+  bindings:
+    - name: gate
+      target: ATTRIBUTE
+      attribute: _gate
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_gate
+    - name: record
+      target: ATTRIBUTE
+      attribute: _row_source
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_record
+      fault_factories:
+        DEPENDENCY_DOWN: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_record_down
+    - name: change_page
+      target: ATTRIBUTE
+      attribute: _page_source
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_change_page
+    - name: change_client
+      target: ATTRIBUTE
+      attribute: _open_client
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_change_client
+    - name: projection_address
+      target: ATTRIBUTE
+      attribute: _address
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_address
+    - name: worker_hosts
+      target: ATTRIBUTE
+      attribute: _read_workers
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_workers
+  cases:
+    - case_name: golden_a_finished_draft_waits_for_a_reader
+      kind: GOLDEN
+      input:
+        topic: onex.intent.platform.runtime-tick.v1
+        correlation_field: correlation_id
+        payload:
+          now: "2026-12-30T21:00:00Z"
+          tick_id: "22222222-2222-2222-2222-222222222222"
+          sequence_number: 1
+          scheduled_at: "2026-12-30T21:00:00Z"
+          scheduler_id: scheduler
+          tick_interval_ms: 1000
+      expected_events:
+        - topic: onex.evt.omnimarket.schedule-run.v1
+          fields: {outcome: completed}
+        - topic: onex.evt.omnimarket.work-drive-steps.v1
+          fields:
+            counts: {reader_due: 1}
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: One writer ended with a draft and nobody claimed the reading, so the list holds one change that waits for a reader.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_the_record_cannot_be_read
+      kind: ERROR
+      failure: record_unread
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: work_drive_scheduled
+      reading: NOT_WORKING
+      fault:
+        kind: DEPENDENCY_DOWN
+        boundary: record
+      input:
+        topic: onex.intent.platform.runtime-tick.v1
+        correlation_field: correlation_id
+        payload:
+          now: "2026-12-30T21:00:00Z"
+          tick_id: "22222222-2222-2222-2222-222222222222"
+          sequence_number: 1
+          scheduled_at: "2026-12-30T21:00:00Z"
+          scheduler_id: scheduler
+          tick_interval_ms: 1000
+      expected_events:
+        - topic: onex.evt.omnimarket.schedule-run.v1
+          fields: {outcome: failed}
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: A page of the record that cannot be read ends the pass as unread and publishes no list.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

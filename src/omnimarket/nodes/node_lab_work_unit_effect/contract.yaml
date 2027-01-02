@@ -65,6 +65,12 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "carry_lab_lane_bus"
+      handler:
+        name: "HandlerLabLaneBusEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_lane_bus_effect"
+      input_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusRequest"
+      output_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusResult"
     - operation: "wait_for_lab_place"
       handler:
         name: "HandlerLabUnitWaitEffect"
@@ -168,6 +174,19 @@ test_run:
 recorded_time:
   record_path: config/test_file_durations.json
   recorded_marker_expressions: ["not kafka", ""]
+# OMN-28805: while a serve holds a unit, from before its checkout until its receipt is published, it keeps a file
+# <work_root>/<directory>/<work_unit_id>.<one per hold> with the serve process id in it. node_host_installer_serve_units
+# reads the directory under the same name from its own contract, so an install never restarts a serve whose unit has no
+# process just then.
+held_mark:
+  directory: held
+# OMN-28167: the write fence of the host's lanes, for its work units too. When the serve's environment holds words_env,
+# a JSON word list that ends with "--", a unit's command starts behind it, and the kernel refuses a write outside the
+# paths the host's row of the settings record lane_write_fence lists. settings_folder is where the host keeps its copy
+# of that record, relative to the account's home; a unit that sets HOME does not change it.
+write_fence:
+  words_env: ONEX_LANE_WRITE_FENCE
+  settings_folder: .local/state/onex/overlay-store
 # A unit that reaches its time limit or its file-entry budget is told first (SIGTERM, so a lane guard stops its scope and
 # writes its end line), and every process of it still running after the grace is killed, before its folder is removed
 # (OMN-28657). The grace covers the guard's own scope stop (30 seconds).

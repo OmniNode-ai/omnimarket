@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable
 from typing import Final, Protocol
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_sign_command import (
+    LOGGED_LINES,
+    LOGIN_ARGV,
     ModelSetupSignCommand,
     ModelSetupSignCommandResult,
 )
@@ -24,6 +26,9 @@ _UNCONFIRMED: Final = (
     "The sign-out was done on this machine, but the server-side sign-out "
     "could not be confirmed:"
 )
+
+#: `onex logout` begins a line so only when the cloud may still count this computer as connected.
+_OWN_COMPUTER: Final = "This computer "
 
 
 class ProtocolCommandStream(Protocol):
@@ -51,9 +56,11 @@ class HandlerSetupSignCommand:
     ) -> ModelSetupSignCommandResult:
         """Run it to its end; a cancel goes through."""
         login = request.command == "login"
-        said: deque[str] = deque(maxlen=request.kept_lines)
+        said: deque[str] = deque(maxlen=LOGGED_LINES)
         try:
-            code = await runner.stream(request.argv, said.append)
+            code = await runner.stream(
+                LOGIN_ARGV if login else (request.command,), said.append
+            )
             failed = bool(code)
             if failed:
                 log_failed(request.command, code, said)
@@ -77,5 +84,10 @@ class HandlerSetupSignCommand:
         else:
             words = "signed_in_toast" if login else "signed_out_toast"
         return ModelSetupSignCommandResult(
-            outcome="unconfirmed" if line else "done", words=words, words_again=words
+            outcome="unconfirmed" if line else "done",
+            words=words,
+            words_again=words,
+            own_computer=""
+            if login
+            else next((x for x in said if x.startswith(_OWN_COMPUTER)), ""),
         )

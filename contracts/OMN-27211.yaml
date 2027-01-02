@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27211
 title: "The landing controller sends a fix worker only when there is something to fix: required checks finished and read at the current head"
 summary: "The triage node's pending-required operation names a head's required summary reds as still being decided while a newer run of their own workflow is going, so the controller sends no fix worker to a change whose only reds are leftovers of an older run."
-delivers: [AC6]
+delivers: [AC13]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,7 +34,15 @@ requirements:
     acceptance:
       - id: AC12
         statement: "AC12: isolated: the settings store accepts provers_per_repo of the lab prover record as a whole number of 1 or more and refuses any other value -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q fails at the merge base and passes on the change"
+  - id: req-omn27211-floor-counts-declared-accounts
+    statement: The merge floor counts an open change only when its author is a declared account.
+    acceptance:
+      - id: AC13
+        statement: "AC13: isolated: the merge floor count leaves out an open change whose author is not a declared account, one the watcher does not mark as a bot included -- falsifier: uv run pytest tests/nodes/node_throughput_tick_decision_compute/test_golden_chain_throughput_tick_decision_compute.py -k outside_account fails at the merge base and passes on the change"
 evidence_requirements:
+  - kind: tests
+    description: The floor count tests pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_throughput_tick_decision_compute/test_golden_chain_throughput_tick_decision_compute.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: The provers-per-repository setting tests pass at the pushed head.
     command: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q --no-cov -n 0 -p no:randomly
@@ -52,6 +60,14 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn27211-floor-counts-our-accounts
+    description: "AC13: the merge floor count leaves out an open change whose author is not a declared account, and counts every person's change and says why when the declared roster cannot be read. These cases fail at the merge base. This does not assert that the running hourly tick sends the new field."
+    source: manual
+    binds_ac: [AC13]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_throughput_tick_decision_compute/test_golden_chain_throughput_tick_decision_compute.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn27211-summary-of-an-older-run
     description: "AC6: the pending-required operation runs on built watcher records; old summary reds with a newer run going are held, and a truly red required check of the only run is not. The held cases fail at the merge base. This does not assert that the running landing controller has this revision."
     source: manual

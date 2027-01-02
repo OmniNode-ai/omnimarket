@@ -63,6 +63,7 @@ FILL = {
     "classes": ["temp", "lab_run"],
     "start_used_fraction": 0.70,
     "fail_used_fraction": 0.75,
+    "large_folder_bytes": 50 * GIB,
     "job_name_patterns": [
         r"rlane-(?P<job>.+)-[0-9a-f]{6}(?:\.ctx)?",
         r"(?P<job>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
@@ -553,7 +554,7 @@ def _two_volumes(
     root_gib: int, data_gib: int, *folders: ModelDiskGroup
 ) -> ModelHostDiskRead:
     """The folders lie on /data; the system volume holds none of the fill classes."""
-    read = _read(*folders, used_gib=0, class_name="lab_run", volume_path="/data")
+    read = _read(*folders, used_gib=0, class_name="temp", volume_path="/data")
     return read.model_copy(
         update={"volumes": (_volume("/", root_gib), _volume("/data", data_gib))}
     )

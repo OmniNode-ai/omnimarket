@@ -164,6 +164,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait impo
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     HandlerDeploymentNotReady,
+    deployment_delivery,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     events_for as deployment_not_ready_events_for,
@@ -883,7 +884,7 @@ def run_deployment_not_ready(
                 )
             ),
             clock=lambda: datetime.now(UTC),
-            delivery=_delivery_for(overlay),
+            delivery=deployment_delivery(overlay),
         )
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     result = handler.handle(

@@ -461,3 +461,112 @@ async def test_a_ready_flip_goes_out_on_the_personal_token(
     with pytest.raises(RuntimeError, match="stop before any call"):
         await _enforcing().handle(_pr_request(operation, **fields))
     assert built == [SecretStr(token)]
+
+
+# OMN-28116: with the runtime stopped, a host comments as the writer App from its
+# own process (--bus inmemory --as-writer-app). Comments only, never on a person's
+# token.
+_APP_ONLY_COMMENT = (
+    "pr-comment",
+    f"{_REPO}#1",
+    "--as-writer-app",
+    "--bus",
+    "inmemory",
+    "--body",
+    "lab reading",
+    "--lane",
+    "app-auth-test",
+    "--timeout-s",
+    "2",
+)
+
+
+def _comment_transport(monkeypatch: pytest.MonkeyPatch) -> tuple[list, list]:
+    from omnimarket.github_landing.model_github_http_exchange import (
+        ModelGithubHttpResponse,
+    )
+
+    tokens: list[SecretStr] = []
+    sent: list[Any] = []
+
+    class Transport:
+        async def send(self, request):
+            sent.append(request)
+            return ModelGithubHttpResponse(
+                status=200 if request.method == "GET" else 201,
+                headers={
+                    "x-ratelimit-limit": "15000",
+                    "x-ratelimit-remaining": "14900",
+                    "x-ratelimit-used": "100",
+                    "x-ratelimit-reset": "9999999999",
+                    "x-ratelimit-resource": "core",
+                },
+                body={"value": []} if request.method == "GET" else {"id": 7},
+            )
+
+    def transport(secret: SecretStr) -> Transport:
+        tokens.append(secret)
+        return Transport()
+
+    monkeypatch.setattr(module, "UrllibGithubLandingTransport", transport)
+    return tokens, sent
+
+
+def _scm(*argv: str):
+    from click.testing import CliRunner
+
+    from omnimarket.handlers.scm.scm_cli import scm_group
+
+    return CliRunner().invoke(scm_group, list(argv), catch_exceptions=False)
+
+
+def test_as_writer_app_comments_from_this_process(monkeypatch):
+    _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL, **_APP})
+    _mints(monkeypatch)
+    tokens, sent = _comment_transport(monkeypatch)
+    answer = _scm(*_APP_ONLY_COMMENT)
+    assert answer.exit_code == 0, answer.output
+    assert json.loads(answer.output)["result"]["comment_id"] == 7
+    assert tokens == [SecretStr("ghs_test_writer")]
+    assert [call.method for call in sent] == ["GET", "POST"]
+
+
+@pytest.mark.parametrize(
+    "present", [(), ("ONEXBOT_OCC_APP_ID",), ("ONEXBOT_OCC_PRIVATE_KEY",)]
+)
+def test_as_writer_app_never_sends_on_the_personal_token(monkeypatch, present):
+    refs = {name: _APP[name] for name in present}
+    _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL, **refs})
+    tokens, sent = _comment_transport(monkeypatch)
+    answer = _scm(*_APP_ONLY_COMMENT)
+    assert answer.exit_code == 1, answer.output
+    result = json.loads(answer.output)["result"]
+    assert result["reason"] == "credential_unavailable"
+    assert "app-refs-absent" in result["detail"]
+    assert tokens == []
+    assert sent == []
+    assert _PERSONAL not in answer.output
+
+
+def test_only_a_comment_can_ask_for_the_writer_app_alone():
+    answer = _scm(
+        "pr-ready", f"{_REPO}#1", "--as-writer-app", "--lane", "app-auth-test"
+    )
+    assert answer.exit_code == 2
+    assert "No such option" in answer.output
+    with pytest.raises(ValueError, match="writer_app_only is read only by pr_comment"):
+        ModelRepoWriteRequest(
+            correlation_id=uuid4(),
+            operation=EnumRepoWriteOperation.PR_READY,
+            repo=_REPO,
+            requested_by_lane="app-auth-test",
+            idempotency_key="app-identity",
+            pr_number=1,
+            expected_head_sha="a" * 40,
+            writer_app_only=True,
+        )
+
+
+def test_an_ordinary_write_does_not_send_the_new_field():
+    # A node built before the field forbids unknown ones; only a set flag travels.
+    assert "writer_app_only" not in _request().model_dump(mode="json")

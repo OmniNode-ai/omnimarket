@@ -24,6 +24,7 @@ import json
 import logging
 import re
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ from omnimarket.nodes.node_projection_hook_ledger.models.model_hook_ledger_event
     HookLedgerProjectionError,
     ModelHookLedgerProjectionRequest,
     ModelHookLedgerProjectionResult,
+    derive_event_sha,
     derive_hook_ledger_row,
 )
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
@@ -67,6 +69,18 @@ INSERT INTO {SCHEMA}.{TABLE} (
 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (tenant_id, event_sha) DO NOTHING
 RETURNING tenant_id, event_sha, event_type, occurred_at, correlation_id
+"""
+
+
+_FIND_BY_SHA_SQL = f"""
+SELECT event_sha, envelope_id FROM {SCHEMA}.{TABLE}
+WHERE tenant_id = $1 AND event_sha = ANY($2::bpchar[])
+"""
+
+_FIND_BY_EVENT_ID_SQL = f"""
+SELECT event_sha, envelope_id FROM {SCHEMA}.{TABLE}
+WHERE tenant_id = $1 AND occurred_at BETWEEN $3 AND $4
+  AND envelope_id::text = ANY($2::text[])
 """
 
 
@@ -150,6 +164,39 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
             return False
         return slug is not None and canonical in self._canonical_topics
 
+    @staticmethod
+    def as_gateway_record(wire_topic: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Adapt hook cloud sender records to the gateway envelope shape.
+
+        Handles the flat hook events from ``node_hook_cloud_forward_effect``
+        and the journal records from ``node_hook_cloud_send_effect``.
+        """
+        sent = data.get("_envelope")
+        if not isinstance(sent, dict) or "envelope_id" in sent or "metadata" in sent:
+            return data
+        hook_event: dict[str, Any] = sent
+        if sent.get("event_type") == "hook.event" and isinstance(
+            sent.get("payload"), dict
+        ):
+            hook_event = sent["payload"]
+        if (
+            not isinstance(hook_event.get("hook_event_name"), str)
+            or not isinstance(hook_event.get("lineage"), dict)
+            or not isinstance(hook_event.get("payload"), dict)
+        ):
+            return data
+        _, canonical_topic = resolve_tenant_from_wire_topic(wire_topic)
+        return {
+            **hook_event,
+            "_envelope": {
+                "envelope_id": hook_event.get("event_id"),
+                "correlation_id": sent.get("correlation_id"),
+                "metadata": {
+                    "tags": {"event_id": derive_event_sha(canonical_topic, hook_event)}
+                },
+            },
+        }
+
     # -- BaseProjectionRunner surface ----------------------------------------
 
     @property
@@ -211,28 +258,85 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
         ``HookLedgerProjectionError``, which classifies as POISON and is routed
         to the DLQ with the offset committed.
         """
+        return await self.project_counted(topic, data, meta) is not None
+
+    def derive_row(
+        self, topic: str, data: dict[str, Any], meta: MessageMeta
+    ) -> dict[str, Any]:
+        """The row this writer makes from one record; raises what it refuses."""
+        return derive_hook_ledger_row(
+            wire_topic=topic,
+            data=self.as_gateway_record(topic, data),
+            partition=meta.partition,
+            offset=meta.offset,
+        )
+
+    async def project_counted(
+        self, topic: str, data: dict[str, Any], meta: MessageMeta
+    ) -> int | None:
+        """:meth:`project_event`, returning the rows that landed.
+
+        ``None`` is a topic outside the wire set; ``0`` a suppressed duplicate.
+        """
         if not self.in_wire_scope(topic):
             logger.warning(
                 "hook ledger received a record on %s, which is not in its "
                 "governed tenant wire topic scope -- not projected",
                 topic,
             )
-            return False
+            return None
 
-        row = derive_hook_ledger_row(
-            wire_topic=topic,
-            data=data,
-            partition=meta.partition,
-            offset=meta.offset,
-        )
-
+        row = self.derive_row(topic, data, meta)
         rows = await self._upsert(row)
         # ON CONFLICT DO NOTHING returns zero rows for a redelivery, so zero is
         # a SUPPRESSED DUPLICATE, not a failure -- the offset is still
         # committed and no applied-event is asserted.
         if rows:
             await self._publish_applied(row)
-        return True
+        return rows
+
+    async def open_for_replay(self, db_tables: Sequence[dict[str, Any]]) -> None:
+        """Open the database under the caller's own table declaration.
+
+        The login is the one the deployment topology binds to that declaration.
+        Without a topology profile this refuses; it never falls back to the
+        database URL this writer's own deployment is given.
+        """
+        if not db_tables:
+            raise ValueError("a replay needs the caller's db_io.db_tables")
+        self._standalone_db_tables = tuple(db_tables)
+        await self._connect_standalone_databases()
+        bindings = self._standalone_bindings
+        assert bindings is not None
+        self._db = self._db_by_binding[bindings.write_binding_for(TABLE)]
+
+    async def find_rows(
+        self,
+        tenant_id: str,
+        event_shas: list[str],
+        envelope_ids: list[str],
+        earliest: datetime,
+        latest: datetime,
+    ) -> list[tuple[str, str]]:
+        """(event_sha, envelope_id) of the tenant's rows holding one of the
+        shas, or one of the envelope ids with an ``occurred_at`` in the range."""
+        # The table is tenant-scoped under row-level security: one tenant a read.
+        rows = await self.db.execute(
+            _FIND_BY_SHA_SQL, tenant_id, event_shas, tenant=tenant_id
+        )
+        rows += await self.db.execute(
+            _FIND_BY_EVENT_ID_SQL,
+            tenant_id,
+            envelope_ids,
+            earliest,
+            latest,
+            tenant=tenant_id,
+        )
+        return [(str(r["event_sha"]), str(r["envelope_id"])) for r in rows]
+
+    async def close_after_replay(self) -> None:
+        await self._stop_producer()
+        await self._close_standalone_databases()
 
     async def _upsert(self, row: dict[str, Any]) -> int:
         """Write one row; return how many actually landed (0 for a duplicate).
@@ -287,7 +391,7 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
 
         row = derive_hook_ledger_row(
             wire_topic=request.wire_topic,
-            data=request.record,
+            data=self.as_gateway_record(request.wire_topic, request.record),
             partition=request.partition,
             offset=request.offset,
         )

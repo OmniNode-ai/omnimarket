@@ -137,8 +137,10 @@ class LocalShellLabWorkExecutor:
         self._url_base = url_base.rstrip("/")
 
     def _git(self, *args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        # A fetch's auto maintenance detaches, outlives the cache lock and prunes a
+        # worktree another unit's add has only half written.
         return subprocess.run(
-            ["git", *args],
+            ["git", "-c", "maintenance.auto=false", *args],
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
@@ -230,8 +232,7 @@ class LocalShellLabWorkExecutor:
         before, failure = self._tag_listing(git_dir, env)
         if failure:
             return failure
-        fetch_env = dict(env)
-        fetch_env["GIT_NO_LAZY_FETCH"] = "1"
+        fetch_env = {**env, "GIT_NO_LAZY_FETCH": "1"}
         fetched = self._git(
             "-C",
             str(bare),
@@ -587,14 +588,8 @@ class LocalShellLabWorkExecutor:
             ]
             started = time.monotonic()
             with log.open("wb") as out:
-                process = subprocess.Popen(
-                    [exe, *argv[1:]],
-                    cwd=tree,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    env=env,
-                    start_new_session=True,
+                process = HandlerLabWorkUnitEffect.start_unit(
+                    [exe, *argv[1:]], tree, tmp_dir, host_name, env, out
                 )
                 deadline = started + request.timeout_seconds
 

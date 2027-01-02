@@ -107,6 +107,32 @@ handler_routing:
         module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
 
+    # OMN-28737 AC10: the provider list of a signed-in computer, or its sign-out.
+    - topic: onex.evt.omnimarket.computer-providers-reported.v1
+      message_category: event
+      operation: tenant_credentials_projection_writer
+      handler:
+        name: TenantCredentialsProjectionWriter
+        module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+      handler_module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+
+# OMN-28737 AC10: the topic and the limits of a computer's report. onex-api reads the
+# limits through node_computer_providers_publish_effect, which publishes the topic.
+computer_providers:
+  reported_topic: onex.evt.omnimarket.computer-providers-reported.v1
+  limits:
+    # The page leaves out a computer that has sent nothing for this many days: a
+    # sign-out without a network never reaches the cloud.
+    hidden_after_days: 7
+    max_computers: 20
+    max_report_bytes: 131072
+    reports_per_minute: 12
+    # All computers of an account together, lists and sign-outs. onex-api answers
+    # this before anything reaches the writer, which also stores the saved keys.
+    account_requests_per_minute: 60
+    # The names in a row this old are removed with the account's next list.
+    emptied_after_days: 30
+
 # OMN-21217: the credential write paths this node owns beside its runtime
 # writer. Descriptive bindings only; handler_routing above is what routes.
 credential_writes:
@@ -135,12 +161,14 @@ credential_writes:
 terminal_event: onex.evt.omnimarket.tenant-credential-projection-applied.v1
 
 # OMN-28770 (broker permission coverage, OMN-24005): the consumer's right to
-# read the models-only change topic.
+# read the models-only change topic, and since OMN-28737 the computer list topic.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.credential-models-changed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.credential-models-changed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.computer-providers-reported.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.computer-providers-reported.v1, operation: DESCRIBE}
 
 golden_path:
   - "Gateway value->ref exchange calls ProtocolSecretStore.set_secret, then publishes credential-registered to onex.evt.omnimarket.credential-registered.v1"
@@ -217,6 +245,13 @@ db_io:
       migration: "../node_projection_tenant_registry/migrations/0000_create_tenant_registry_mirror.sql"
       access: read
       role: tenant_registry_mirror
+    # OMN-28737 AC10: what a computer reports about itself. Only this node writes it.
+    - name: tenant_computer_providers
+      database_ref: application
+      schema: public
+      migration: "0012_create_tenant_computer_providers.sql"
+      access: read_write
+      role: computer_providers
 
 event_bus:
   subscribe_topics:
@@ -238,6 +273,8 @@ event_bus:
     # terminal lands (node_delegation_orchestrator publish_topics).
     - onex.evt.omnibase-infra.delegation-completed.v1
     - onex.evt.omnibase-infra.delegation-failed.v1
+    # OMN-28737 AC10: published by node_computer_providers_publish_effect.
+    - onex.evt.omnimarket.computer-providers-reported.v1
   publish_topics:
     - onex.evt.omnimarket.tenant-credential-projection-applied.v1
     # OMN-21217: this node publishes its committed rows to its own two state

@@ -8,6 +8,7 @@ Real folders and real git repositories under ``tmp_path``; the ledger and the pr
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,11 @@ from omnimarket.models.model_host_disk_orchestrator import (
     ModelHostDiskEvictCompleted,
     ModelHostDiskEvictFailed,
     ModelHostDiskEvictRequested,
+)
+from omnimarket.models.model_host_disk_reading import (
+    ModelDiskClassReading,
+    ModelDiskGroup,
+    ModelHostDiskVolume,
 )
 from omnimarket.nodes.node_host_disk_decision_compute.handlers.handler_host_disk_decision import (
     decide_host_disk,
@@ -77,6 +83,7 @@ def _settings(**changes: Any) -> ModelJobReadingSettings:
         "folder_scan_seconds": 60,
         "git_timeout_seconds": 30,
         "skip_folder_names": ("node_modules",),
+        "total_scan_seconds": 200,
     }
     return ModelJobReadingSettings(**(values | changes))
 
@@ -259,6 +266,103 @@ def test_temp_retention_by_fill_own_work_of_real_repositories(tmp_path: Path) ->
     assert reader.own_work(broken, _settings()) is None
 
 
+def test_temp_retention_by_fill_verdict_with_loose_files_and_no_repo() -> None:
+    assert own_work_verdict(True, (), loose_files=True) is None
+    assert own_work_verdict(True, (), loose_files=False) is False
+    assert own_work_verdict(True, ((True, 0, 0, 0),), loose_files=True) is False
+    assert own_work_verdict(True, ((True, 1, 0, 0),), loose_files=True) is True
+
+
+def test_temp_retention_by_fill_a_file_without_a_repository_is_not_known(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "loose"
+    folder.mkdir()
+    (folder / "only").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(folder, _settings()) is None
+
+
+def test_temp_retention_by_fill_own_work_of_real_repositories_ignores_loose_files(
+    tmp_path: Path,
+) -> None:
+    pushed = tmp_path / "pushed"
+    _pushed_repo(pushed / "repo", tmp_path / "remotes")
+    (pushed / "beside").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(pushed, _settings()) is False
+    assert own_work_verdict(True, ((True, 0, 0, 0),), loose_files=True) is False
+
+
+def test_temp_retention_by_fill_a_file_two_levels_down_is_not_known(
+    tmp_path: Path,
+) -> None:
+    deep = tmp_path / "loose" / "a" / "b"
+    deep.mkdir(parents=True)
+    (deep / "only").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(tmp_path / "loose", _settings()) is None
+
+
+def test_temp_retention_by_fill_a_link_without_a_repository_is_not_known(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "loose"
+    folder.mkdir()
+    (folder / "target").mkdir()
+    (folder / "only").symlink_to(folder / "target")
+    assert _reader(_Rows()).own_work(folder, _settings()) is None
+
+
+def test_temp_retention_by_fill_only_empty_folders_is_false(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "empty" / "a" / "b").mkdir(parents=True)
+    assert _reader(_Rows()).own_work(tmp_path / "empty", _settings()) is False
+
+
+def test_temp_retention_by_fill_only_a_skipped_folder_is_not_known(
+    tmp_path: Path,
+) -> None:
+    skipped = tmp_path / "loose" / "node_modules"
+    skipped.mkdir(parents=True)
+    (skipped / "only").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(tmp_path / "loose", _settings()) is None
+
+
+def test_temp_retention_by_fill_a_pushed_repo_with_a_loose_file_beside_it(
+    tmp_path: Path,
+) -> None:
+    pushed = tmp_path / "pushed"
+    _pushed_repo(pushed / "repo", tmp_path / "remotes")
+    (pushed / "loose").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(pushed, _settings()) is False
+
+
+def test_temp_retention_by_fill_an_ended_job_with_a_file_is_not_removed(
+    tmp_path: Path,
+) -> None:
+    name = "rlane-lane-a-0a1b2c"
+    (tmp_path / name).mkdir()
+    (tmp_path / name / "only").write_text("x", encoding="utf-8")
+    result = _executor(tmp_path, _Rows(terminal=("lane-a",))).handle(
+        _request(_command(name))
+    )
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 0
+    assert (tmp_path / name / "only").exists()
+
+
+def test_temp_retention_by_fill_an_ended_job_that_is_empty_is_removed(
+    tmp_path: Path,
+) -> None:
+    name = "rlane-lane-a-0a1b2c"
+    (tmp_path / name).mkdir()
+    result = _executor(tmp_path, _Rows(terminal=("lane-a",))).handle(
+        _request(_command(name))
+    )
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 1
+    assert not (tmp_path / name).exists()
+
+
 def test_temp_retention_by_fill_a_linked_tree_counts_only_its_own_head(
     tmp_path: Path,
 ) -> None:
@@ -369,22 +473,26 @@ def _executor(
 def _folders(root: Path, *names: str) -> None:
     for name in names:
         (root / name).mkdir(parents=True)
-        (root / name / "f").write_text("x", encoding="utf-8")
+
+
+def _empty_folders(root: Path, *names: str) -> None:
+    for name in names:
+        (root / name).mkdir(parents=True)
 
 
 def test_temp_retention_by_fill_practice_mode_removes_nothing(tmp_path: Path) -> None:
-    _folders(tmp_path, "old")
+    _empty_folders(tmp_path, "old")
     result = _executor(tmp_path).handle(_request(_command("old"), practice=True))
     assert isinstance(result, ModelHostDiskEvictCompleted)
     assert (result.evicted_count, result.bytes_freed) == (1, 0)
-    assert (tmp_path / "old" / "f").exists()
+    assert (tmp_path / "old").exists()
 
 
 def test_temp_retention_by_fill_removes_only_what_passes_every_check(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "runs"
-    _folders(root, "old", "rlane-open-0a1b2c", "held", "read-only/inner")
+    _empty_folders(root, "old", "rlane-open-0a1b2c", "held", "read-only/inner")
     (_pushed_repo(root / "work" / "repo", tmp_path / "remotes") / "new").write_text(
         "n", "utf-8"
     )
@@ -426,7 +534,7 @@ def test_temp_retention_by_fill_removes_only_what_passes_every_check(
 
 
 def test_temp_retention_by_fill_a_command_twice_removes_once(tmp_path: Path) -> None:
-    _folders(tmp_path, "old")
+    _empty_folders(tmp_path, "old")
     executor = _executor(tmp_path)
     first = executor.handle(_request(_command("old")))
     second = executor.handle(_request(_command("old")))
@@ -485,7 +593,7 @@ def test_temp_retention_by_fill_a_bad_command_is_refused_whole(
 def test_temp_retention_by_fill_a_removal_that_errors_is_a_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _folders(tmp_path, "old")
+    _empty_folders(tmp_path, "old")
 
     def refuse(path: Path) -> None:
         raise PermissionError(path)
@@ -518,7 +626,7 @@ def _overlay(
     tmp_path: Path, *, job_reading: bool = True, volumes: tuple[str, ...] = ("/",)
 ) -> Path:
     runs = tmp_path / "runs"
-    _folders(runs, "rlane-done-0a1b2c", "rlane-open-0a1b2c")
+    _empty_folders(runs, "rlane-done-0a1b2c", "rlane-open-0a1b2c")
     (_pushed_repo(runs / "dirty" / "repo", tmp_path / "remotes") / "new").write_text(
         "n", "utf-8"
     )
@@ -531,7 +639,10 @@ def _overlay(
         "interval_seconds": 300,
     }
     if job_reading:
-        reading["job_reading"] = _settings().model_dump(mode="json")
+        # A clone is taken only where its borrowers can be searched for (OMN-28934).
+        reading["job_reading"] = _settings(
+            borrower_search_roots=(str(runs),)
+        ).model_dump(mode="json")
     path = tmp_path / "overlay.yaml"
     path.write_text(
         yaml.safe_dump(
@@ -634,6 +745,7 @@ def test_temp_retention_by_fill_a_read_decide_and_practice_pass_removes_nothing(
                 "classes": ["lab_run"],
                 "start_used_fraction": 0.7,
                 "fail_used_fraction": 0.75,
+                "large_folder_bytes": 1 << 40,
                 "job_name_patterns": [PATTERN],
             },
         }
@@ -699,7 +811,7 @@ def test_temp_retention_by_fill_a_skipped_folder_name_is_not_searched(
     folder = tmp_path / "lane"
     repo = _pushed_repo(folder / "node_modules" / "repo", tmp_path / "remotes")
     (repo / "new").write_text("n", "utf-8")
-    assert _reader(_Rows()).own_work(folder, _settings()) is False
+    assert _reader(_Rows()).own_work(folder, _settings()) is None
     assert _reader(_Rows()).own_work(folder, _settings(skip_folder_names=())) is True
 
 
@@ -816,7 +928,7 @@ def test_temp_retention_by_fill_half_a_unit_is_never_removed(
 
 
 def test_temp_retention_by_fill_a_whole_unit_is_removed(tmp_path: Path) -> None:
-    _folders(tmp_path, RUN, f"{RUN}.ctx")
+    _empty_folders(tmp_path, RUN, f"{RUN}.ctx")
     result = _executor(tmp_path).handle(_request(_command(RUN, f"{RUN}.ctx")))
     assert isinstance(result, ModelHostDiskEvictCompleted)
     assert (result.evicted_count, result.bytes_freed) == (2, 20)
@@ -865,7 +977,7 @@ def test_temp_retention_by_fill_a_folder_taken_into_use_between_removals_is_kept
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, why: str
 ) -> None:
     root = tmp_path / "runs"
-    _folders(root, "a")
+    _empty_folders(root, "a")
     repo = _pushed_repo(root / "b" / "repo", tmp_path / "remotes")
     held: list[Path] = []
     rows = _Rows()
@@ -939,3 +1051,197 @@ def test_temp_retention_by_fill_what_processes_hold_is_read_after_the_walks(
     assert result.evicted_count == 0
     assert (tmp_path / RUN).exists()
     assert (tmp_path / f"{RUN}.ctx").exists()
+
+
+# OMN-28934: one total bound on the job reading of a host, largest folders first.
+
+
+def _sized_runs(tmp_path: Path) -> Path:
+    for name, size in (("small", 10), ("big", 30_000_000), ("mid", 3_000_000)):
+        folder = tmp_path / "runs" / name
+        folder.mkdir(parents=True)
+        (folder / "blob").write_bytes(b"x" * size)
+    return tmp_path / "runs"
+
+
+def _read_bounded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    total_seconds: int,
+    seconds_per_folder: float,
+) -> tuple[list[str], Any]:
+    runs = _sized_runs(tmp_path)
+    overlay = _overlay(tmp_path)
+    document = yaml.safe_load(overlay.read_text(encoding="utf-8"))
+    document["reading"]["job_reading"]["total_scan_seconds"] = total_seconds
+    overlay.write_text(yaml.safe_dump(document), encoding="utf-8")
+    clock = [0.0]
+    handler = HandlerLabDiskWatermark(
+        usage=lambda _: Usage(10**12, 9 * 10**11, 10**11),
+        now=lambda: NOW,
+        classes=HostDiskClassReader(process_references=ProcessReferences),
+        cleanup_units=lambda: (),
+        ledger_rows_from=lambda _: _Rows(),
+        monotonic=lambda: clock[0],
+    )
+    checked: list[str] = []
+    real = handler.own_work
+
+    def slow(folder: Path, *args: Any, **kwargs: Any) -> bool | None:
+        checked.append(str(folder.relative_to(runs)))
+        found = real(folder, *args, **kwargs)
+        clock[0] += seconds_per_folder
+        return found
+
+    monkeypatch.setattr(handler, "own_work", slow)
+    read = handler.handle(
+        ModelLabDiskWatermarkRequest(
+            host_name="host-a", overlay_file=str(overlay), dry_run=True
+        )
+    ).host_disk
+    return checked, next(c for c in read.classes if c.class_name == "lab_run")
+
+
+def test_job_reading_total_bound_reads_the_largest_first_and_counts_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checked, lab_run = _read_bounded(
+        tmp_path, monkeypatch, total_seconds=200, seconds_per_folder=100
+    )
+    # Three sized folders and the three of the overlay fixture: only the two largest fit in the bound.
+    assert checked == ["big", "mid"]
+    unreached = {g.package for g in lab_run.groups if g.scan_unreached}
+    assert unreached == {g.package for g in lab_run.groups} - {"big", "mid"}
+    assert lab_run.unread_folders == len(unreached) > 0
+    assert all(g.own_work is None for g in lab_run.groups if g.scan_unreached)
+
+
+def test_job_reading_inside_the_total_bound_leaves_no_folder_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checked, lab_run = _read_bounded(
+        tmp_path, monkeypatch, total_seconds=200, seconds_per_folder=1
+    )
+    assert len(checked) == len(lab_run.groups)
+    assert lab_run.unread_folders == 0
+    assert not any(g.scan_unreached for g in lab_run.groups)
+
+
+def test_job_reading_total_bound_limits_the_time_one_git_question_may_take(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "folder"
+    _pushed_repo(folder / "repo", tmp_path / "remotes")
+    given: list[float] = []
+    real = subprocess.run
+
+    def recorded(*args: Any, **kwargs: Any) -> Any:
+        given.append(kwargs["timeout"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(watermark_module.subprocess, "run", recorded)
+    reader = _reader(_Rows(), monotonic=lambda: 0.0)
+    assert reader.own_work(folder, _settings(), total_deadline=7.0) is False
+    assert given
+    assert max(given) <= 7.0
+
+
+def test_job_reading_total_bound_an_unreached_folder_is_never_a_candidate() -> None:
+    day = 86_400
+    groups = tuple(
+        ModelDiskGroup(
+            package=name,
+            revision=revision,
+            copies=1,
+            bytes=100,
+            newest_use_age_seconds=age * day,
+            held_copies=0,
+            scan_unreached=unreached,
+        )
+        for name, unreached in (("reached", False), ("unreached", True))
+        # The newest revision of a name is always kept, so each name carries an older one the age rule may take.
+        for revision, age in (("old", 30), ("new", 1))
+    )
+    reading = ModelHostDiskHostReading(
+        host_name="host-a",
+        read_at=NOW,
+        volumes=(
+            ModelHostDiskVolume(
+                path="/", total_bytes=100, free_bytes=90, used_bytes=10
+            ),
+        ),
+        classes=(
+            ModelDiskClassReading(class_name="lab_run", status="read", groups=groups),
+        ),
+    )
+    decision = decide_host_disk(
+        ModelHostDiskDecisionRequest(
+            now=NOW,
+            readings=(reading,),
+            policy=ModelHostDiskPolicy.model_validate(
+                {
+                    "max_reading_age_seconds": 900,
+                    "defaults": {
+                        "floor_free_bytes": 1,
+                        "classes": {"lab_run": {"keep_days": 7}},
+                    },
+                }
+            ),
+        )
+    )
+    taken = [t.package for c in decision.commands for t in c.targets]
+    assert taken == ["reached"]
+
+
+# OMN-28825: a folder passed over unread may borrow objects from a git store elsewhere.
+
+
+def _read_borrowed(tmp_path: Path, *, passed_over: bool) -> Any:
+    """``lender`` is a clone with every ref pushed and one commit no ref reaches; ``held`` may borrow it."""
+    overlay = _overlay(tmp_path)
+    repo = _pushed_repo(tmp_path / "runs" / "lender" / "repo", tmp_path / "remotes")
+    (repo / "kept-only-here").write_text("only here", encoding="utf-8")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _git(repo, "add", "kept-only-here")
+    _git(repo, "commit", "-q", "-m", "local only")
+    _git(repo, "checkout", "-q", "-")
+    _git(repo, "branch", "-q", "-D", "side")
+    _pushed_repo(tmp_path / "runs" / "clean" / "repo", tmp_path / "remotes-2")
+    # Only the folders this test is about, so nothing else is passed over.
+    for name in ("dirty", "rlane-done-0a1b2c", "rlane-open-0a1b2c"):
+        shutil.rmtree(tmp_path / "runs" / name)
+    held = tmp_path / "runs" / "held"
+    held.mkdir()
+    live = ProcessReferences(directories=[held] if passed_over else [])
+    handler = HandlerLabDiskWatermark(
+        usage=lambda _: Usage(10**12, 9 * 10**11, 10**11),
+        now=lambda: NOW,
+        classes=HostDiskClassReader(process_references=lambda: live),
+        cleanup_units=lambda: (),
+        ledger_rows_from=lambda _: _Rows(),
+    )
+    read = handler.handle(
+        ModelLabDiskWatermarkRequest(
+            host_name="host-a", overlay_file=str(overlay), dry_run=True
+        )
+    ).host_disk
+    return next(c for c in read.classes if c.class_name == "lab_run")
+
+
+def test_a_store_with_an_unpushed_object_is_kept_when_a_folder_was_passed_over(
+    tmp_path: Path,
+) -> None:
+    lab_run = _read_borrowed(tmp_path, passed_over=True)
+    verdicts = {g.package: g.own_work for g in lab_run.groups}
+    assert verdicts["lender"] is True
+    assert verdicts["clean"] is False
+    assert lab_run.kept_object_stores == 1
+
+
+def test_a_store_with_an_unpushed_object_is_judged_by_its_refs_when_all_was_read(
+    tmp_path: Path,
+) -> None:
+    lab_run = _read_borrowed(tmp_path, passed_over=False)
+    assert {g.package: g.own_work for g in lab_run.groups}["lender"] is False
+    assert lab_run.kept_object_stores == 0
