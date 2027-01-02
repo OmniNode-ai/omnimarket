@@ -1777,6 +1777,15 @@ settable_settings:
     path: topic
     document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
     first_document: {schema_version: 1}
+  # OMN-28969: each machine's route and token reference, keyed by the host name on its hook events. A sender takes
+  # both from its own entry only; a machine with no entry sends nothing, keeps its events and raises an alarm. The set
+  # replaces the whole map.
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: machines
+    path: machines
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
   - overlay_id: hook_cloud_capture
     loader_asserted: false
     key: batch_size

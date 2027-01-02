@@ -18,6 +18,7 @@ class EnumHookCloudSendState(StrEnum):
     PARTIAL = "partial"  # the door took part of it; the rest stays spooled
     RETRY = "retry"  # nothing confirmed; every record stays spooled
     HELD = "held"  # the route sends nothing (off, or via-lab with no door named for the spooled residue)
+    UNKNOWN_MACHINE = "unknown-machine"  # the record names no entry for this machine; every record is kept
 
 
 class ModelIngestReply(BaseModel):

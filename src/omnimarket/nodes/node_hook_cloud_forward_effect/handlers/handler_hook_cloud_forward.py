@@ -6,10 +6,8 @@ Intake: each record of the lab broker's hook event topic whose ``host`` the sett
 forwarder's ``held/`` spool, value unchanged (full payload, no redaction step, RULING 2026-12-06T22:19:23Z);
 the broker offsets are saved only after the records are on disk. Every other record is skipped.
 
-Release: the route the developer machine's ``hook_cloud_capture`` names decides what goes to the door.
-``via-lab`` releases every held record into the outbox. Otherwise a held record is released when it was
-emitted no later than ``grace_seconds`` after the forwarder last read ``via-lab`` (the machine may not yet
-have switched back), pruned when it is older than the grace (the machine sent it itself), and kept for now.
+Release (handler_hook_cloud_forward_release): the route of the host that sent a held record decides whether it
+goes to the door.
 The outbox is drained to the door by the hook cloud sender's own handler, keyed by the hook event's id.
 """
 
@@ -21,9 +19,6 @@ from pathlib import Path
 
 from omnimarket.models.model_hook_cloud_forward import (
     ModelSourceRead,
-)
-from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
-    EnumHookCloudRoute,
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_forward_spool import (
     ForwardSpool,
@@ -80,34 +75,6 @@ class HandlerHookCloudForward:
         if read.next_offsets:
             self._spool.write_offsets(topic, read.next_offsets)
         return kept, unreadable
-
-    def release(
-        self, route: EnumHookCloudRoute, now: float, grace_seconds: float
-    ) -> tuple[int, int, int]:
-        """Move what the route sends into the outbox. Returns (released, pruned, still held)."""
-        if route is EnumHookCloudRoute.VIA_LAB:
-            self._spool.mark_via_lab(now)
-        until = self._spool.via_lab_until()
-        released = pruned = held = 0
-        for record in self._spool.held():
-            try:
-                raw = record.read_bytes()
-            except FileNotFoundError:
-                continue
-            at = emitted_at(raw)
-            at = record.stat().st_mtime if at is None else at
-            if route is EnumHookCloudRoute.VIA_LAB or (
-                until is not None and at <= until + grace_seconds
-            ):
-                self._spool.release(record)
-                released += 1
-            elif at < now - grace_seconds:
-                self._spool.prune(record)
-                pruned += 1
-            else:
-                held += 1
-        self._spool.sync()
-        return released, pruned, held
 
     @property
     def outbox_dir(self) -> Path:

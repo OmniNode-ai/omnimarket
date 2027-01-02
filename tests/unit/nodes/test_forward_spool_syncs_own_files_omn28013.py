@@ -16,12 +16,20 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.hook_cloud_send.model_hook_cloud_machine import (
+    ModelHookCloudReleaseRequest,
+    ModelHookCloudReleaseResult,
+)
 from omnimarket.models.model_hook_cloud_forward import (
     ModelSourceRead,
     ModelSourceRecord,
 )
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     EnumHookCloudRoute,
+    ModelHookCloudCaptureOverlay,
+)
+from omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay import (
+    ModelHookCloudForwardOverlay,
 )
 from omnimarket.nodes.node_delegation_cloud_forward_effect.handlers.handler_delegation_cloud_forward import (
     HandlerDelegationCloudForward,
@@ -31,6 +39,9 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_forward_sp
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward import (
     HandlerHookCloudForward,
+)
+from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward_release import (
+    HandlerHookCloudForwardRelease,
 )
 
 pytestmark = pytest.mark.unit
@@ -112,6 +123,21 @@ def _at_offsets_save(
     return seen
 
 
+def _release(
+    spool: ForwardSpool, route: EnumHookCloudRoute
+) -> ModelHookCloudReleaseResult:
+    return HandlerHookCloudForwardRelease().handle(
+        ModelHookCloudReleaseRequest(
+            capture=ModelHookCloudCaptureOverlay(route=route),
+            forward=ModelHookCloudForwardOverlay(
+                source_hosts=(HOST,), grace_seconds=300
+            ),
+            spool_dir=spool.directory,
+            now=NOW,
+        )
+    )
+
+
 def test_a_crash_after_intake_keeps_the_held_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -132,10 +158,8 @@ def test_a_crash_after_release_keeps_the_rows_in_the_outbox(
     ended.hold(0, 1, json.dumps(_event()).encode())
     spool = ForwardSpool(tmp_path / "spool")
     disk = _Disk(monkeypatch)
-    released = HandlerHookCloudForward(spool).release(
-        EnumHookCloudRoute.VIA_LAB, NOW, 300
-    )
-    assert released == (2, 0, 0)
+    released = _release(spool, EnumHookCloudRoute.VIA_LAB)
+    assert (released.released, released.pruned, released.held) == (2, 0, 0)
     rows = spool.outbox.pending(limit=10)
     assert [disk.keeps(tmp_path, row) for row in rows] == [True, True]
     assert disk.folders[spool.held_dir.stat().st_ino] == {}
@@ -165,5 +189,5 @@ def test_a_release_before_anything_was_read_has_folders_to_flush(
 ) -> None:
     _Disk(monkeypatch)
     spool = ForwardSpool(tmp_path / "spool")
-    released = HandlerHookCloudForward(spool).release(EnumHookCloudRoute.OFF, NOW, 300)
-    assert released == (0, 0, 0)
+    released = _release(spool, EnumHookCloudRoute.OFF)
+    assert (released.released, released.pruned, released.held) == (0, 0, 0)

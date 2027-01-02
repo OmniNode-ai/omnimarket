@@ -13,6 +13,10 @@
 
 Every other value is a store setting as well: the door's address, the token reference, the topic, the
 batch bounds and the retry backoff. The document holds a reference to the token, never the token.
+
+One record is read by every machine, so a sender takes its route and token reference from ``machines``
+under its own host name and from nowhere else (OMN-28969, handler_hook_cloud_machine). The top-level ``route`` and ``token_ref`` are read by the lab forwarder only, for a
+forwarded host that has no entry.
 """
 
 from __future__ import annotations
@@ -46,6 +50,26 @@ class EnumHookCloudRoute(StrEnum):
     VIA_LAB = "via-lab"
 
 
+class ModelHookCloudMachine(BaseModel):
+    """One machine's route and the reference to its own door token."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    route: EnumHookCloudRoute
+    token_ref: str | None = None
+
+    @model_validator(mode="after")
+    def _direct_names_its_token(self) -> Self:
+        if (
+            self.token_ref is not None
+            and TOKEN_REF_PATTERN.fullmatch(self.token_ref) is None
+        ):
+            raise ValueError(TOKEN_REF_HELP)
+        if self.route is EnumHookCloudRoute.DIRECT and self.token_ref is None:
+            raise ValueError("route direct needs token_ref")
+        return self
+
+
 class ModelHookCloudCaptureOverlay(BaseModel):
     """The hook cloud capture settings document."""
 
@@ -63,6 +87,20 @@ class ModelHookCloudCaptureOverlay(BaseModel):
     backoff_max_seconds: float = Field(default=300.0, gt=0, le=3_600)
     idle_poll_seconds: float = Field(default=2.0, gt=0, le=60)
     settings_refresh_seconds: float = Field(default=120.0, ge=10, le=3_600)
+    #: Keyed by the host name the hook journal stamps on each event (no domain suffix).
+    machines: dict[str, ModelHookCloudMachine] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _a_direct_machine_names_the_door(self) -> Self:
+        direct = any(
+            entry.route is EnumHookCloudRoute.DIRECT for entry in self.machines.values()
+        )
+        missing = [
+            name for name in ("endpoint", "topic") if getattr(self, name) is None
+        ]
+        if direct and missing:
+            raise ValueError(f"a machine on route direct needs {', '.join(missing)}")
+        return self
 
     @model_validator(mode="after")
     def _direct_names_its_door(self) -> Self:
@@ -88,4 +126,5 @@ __all__ = [
     "TOKEN_REF_PATTERN",
     "EnumHookCloudRoute",
     "ModelHookCloudCaptureOverlay",
+    "ModelHookCloudMachine",
 ]

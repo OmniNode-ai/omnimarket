@@ -28,6 +28,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.models.hook_cloud_send.model_hook_cloud_machine import (
+    ModelHookCloudReleaseRequest,
+)
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     EnumHookCloudSendState,
     ModelHookCloudSendOutcome,
@@ -59,6 +62,9 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_kafka_sour
 from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward import (
     HandlerHookCloudForward,
     lab_event_key,
+)
+from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward_release import (
+    HandlerHookCloudForwardRelease,
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
     CloudSpool,
@@ -291,12 +297,12 @@ def run_tick(
     sleep: Callable[[float], None] = time.sleep,
 ) -> ModelHookCloudForwardOutcome:
     forward = (forward_source or forward_settings_source()).read()
-    route = (route_source or route_settings_source()).read().route
+    capture = (route_source or route_settings_source()).read()
     spool = ForwardSpool(spool_dir)
     missing = forward.missing()
     if missing:
         return ModelHookCloudForwardOutcome(
-            route=route.value,
+            route=capture.route.value,
             state="unconfigured",
             detail=f"hook_cloud_forward names no {', '.join(missing)}",
         )
@@ -335,13 +341,18 @@ def run_tick(
         kept, unreadable = forwarder.intake(read, source_topic, forward.source_hosts)
         read_count, lag = len(read.records), read.lag
     lap("intake")
-    released, pruned, held = forwarder.release(route, clock(), grace)
+    releaser = HandlerHookCloudForwardRelease()
+    moved = releaser.handle(
+        ModelHookCloudReleaseRequest(
+            capture=capture, forward=forward, spool_dir=spool_dir, now=clock()
+        )
+    )
     lap("release")
     door = door_settings(forward)
     tally = _Tally()
     timed = _TimedTransport(transport or HttpsIngestTransport())
     requeued = 0
-    if route is not EnumHookCloudRoute.OFF:
+    if moved.sending:
         largest = max(door.max_batch_bytes, forward.max_record_bytes or 0)
         requeued = spool.requeue_parked(
             lambda raw: single_batch_bytes(door_topic, raw) <= largest
@@ -380,20 +391,18 @@ def run_tick(
             lane.result()
     lap("send")
     return ModelHookCloudForwardOutcome(
-        route=route.value,
-        state=tally.state.value if route is not EnumHookCloudRoute.OFF else "held",
+        route=capture.route.value,
+        state=tally.state.value if moved.sending else "held",
         read=read_count,
         kept=kept,
         unreadable=unreadable,
-        released=released,
-        pruned=pruned,
-        held=held,
+        **moved.model_dump(),
         sent=tally.sent,
         parked=tally.parked,
         outbox=spool.outbox.depth(),
         lag=lag,
         status=tally.status,
-        detail="; ".join(d for d in (source_detail, tally.detail) if d),
+        detail="; ".join(filter(None, (source_detail, tally.detail))),
         sent_keys=tuple(tally.sent_keys),
         requeued=requeued,
         posts=len(timed.seconds),

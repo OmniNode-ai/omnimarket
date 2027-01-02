@@ -3,7 +3,9 @@
 """One tick of the hook cloud sender (OMN-27000), the registry unit ``hook-cloud-send``.
 
 Reads the ``hook_cloud_capture`` settings (store first), keeps the spool's accepting marker as the route
-says, then drains the spool until it is empty or the tick's budget is spent. While the door confirms
+says for this machine (a machine the
+record does not name keeps its events, logs an alarm and the process exits ``UNKNOWN_MACHINE_EXIT``),
+then drains the spool until it is empty or the tick's budget is spent. While the door confirms
 nothing the tick backs off (doubling from ``backoff_initial_seconds`` up to ``backoff_max_seconds``)
 inside its budget and leaves the rest to the next tick. Every record stays on disk until the door
 confirms it, so a tick that is killed loses nothing. Writes ``last-run.json`` to the state directory.
@@ -15,18 +17,20 @@ import argparse
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.models.hook_cloud_send.model_hook_cloud_machine import (
+    ModelHookCloudMachineRequest,
+    ModelHookCloudStatusRequest,
+)
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     EnumHookCloudSendState,
     ModelHookCloudSendOutcome,
-)
-from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
-    ModelHookCloudCaptureOverlay,
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
     CloudSpool,
@@ -41,8 +45,14 @@ from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_sour
     bootstrap_file_document,
     live_store_document,
 )
+from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_machine import (
+    HandlerHookCloudMachine,
+)
 from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_send import (
     HandlerHookCloudSend,
+)
+from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_status import (
+    HandlerHookCloudStatus,
 )
 
 DEFAULT_BUDGET_SECONDS = 200.0
@@ -51,6 +61,7 @@ DEFAULT_BUDGET_SECONDS = 200.0
 # starts after them, outran the kill. The tick also stops starting cycles once this long has passed since launch.
 DEFAULT_HARD_DEADLINE_SECONDS = 200.0
 STATUS_FILENAME = ".status.json"
+UNKNOWN_MACHINE_EXIT = 3
 
 
 def _process_create_time() -> float:
@@ -72,28 +83,6 @@ def _launch_monotonic() -> float:
     except (OSError, ValueError, subprocess.SubprocessError):
         age = 0.0
     return time.monotonic() - max(age, 0.0)
-
-
-def write_status(
-    spool: CloudSpool,
-    settings: ModelHookCloudCaptureOverlay,
-    source: str,
-    outcome: ModelHookCloudSendOutcome,
-) -> None:
-    spool.directory.mkdir(parents=True, exist_ok=True)
-    status = {
-        "at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "pid": os.getpid(),
-        "route": settings.route.value,
-        "settings_source": source,
-        "endpoint": settings.endpoint,
-        "topic": settings.topic,
-        "depth": spool.depth(),
-        "outcome": outcome.model_dump(mode="json", exclude={"sent_keys"}),
-    }
-    tmp = spool.directory / f"{STATUS_FILENAME}.tmp"
-    tmp.write_text(json.dumps(status, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.replace(spool.directory / STATUS_FILENAME)
 
 
 def emit(outcome: ModelHookCloudSendOutcome) -> None:
@@ -118,6 +107,7 @@ def run_tick(
     hard_deadline: float | None = None,
     source: HookCloudSettingsSource | None = None,
     handler: HandlerHookCloudSend | None = None,
+    machine: str | None = None,
 ) -> dict[str, object]:
     """The drain budget starts once the settings are read: on a loaded machine the store read and its imports
     took over three minutes (measured 2026-12-07), which a budget started earlier spent before the first cycle."""
@@ -126,7 +116,16 @@ def run_tick(
         spool, handler = build(spool_dir)
     if source is None:
         source = HookCloudSettingsSource(live_store_document, bootstrap_file_document)
-    settings = source.read()
+    # The name the hook journal stamps on each event: the host name without a domain suffix.
+    machine = machine or socket.gethostname().split(".", 1)[0]
+    picker = HandlerHookCloudMachine()
+    picked = picker.handle(
+        ModelHookCloudMachineRequest(
+            settings=source.read(), machine=machine, spool_dir=spool_dir
+        )
+    )
+    settings = picked.settings
+    writer = HandlerHookCloudStatus()
     started = time.monotonic()
     totals = {"sent": 0, "parked": 0, "cycles": 0, "retries": 0}
     last_state = EnumHookCloudSendState.IDLE
@@ -134,8 +133,17 @@ def run_tick(
     while time.monotonic() - started < budget_s:
         if hard_deadline is not None and time.monotonic() >= hard_deadline:
             break
-        outcome = handler.drain_once(settings)
-        write_status(spool, settings, source.source, outcome)
+        outcome = picked.refused or handler.drain_once(settings)
+        writer.handle(
+            ModelHookCloudStatusRequest(
+                spool_dir=spool.directory,
+                filename=STATUS_FILENAME,
+                settings=settings,
+                settings_source=source.source,
+                machine=machine,
+                outcome=outcome,
+            )
+        )
         totals["cycles"] += 1
         totals["sent"] += outcome.sent
         totals["parked"] += outcome.parked
@@ -162,6 +170,7 @@ def run_tick(
         time.sleep(backoff)
     return {
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "machine": machine,
         "route": settings.route.value,
         "settings_source": source.source,
         "last_state": last_state.value,
@@ -195,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(summary, sort_keys=True) + "\n", encoding="utf-8"
     )
     sys.stdout.write(json.dumps(summary, sort_keys=True) + "\n")
+    if summary["last_state"] == EnumHookCloudSendState.UNKNOWN_MACHINE.value:
+        return UNKNOWN_MACHINE_EXIT
     return 0
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.node_overlay_reader import local_host_short_name
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     EnumHookCloudSendState,
     ModelIngestReply,
@@ -48,6 +49,16 @@ def _direct(**overrides: object) -> ModelHookCloudCaptureOverlay:
         "topic": TOPIC,
     }
     values.update(overrides)
+    # The tick takes its route and token reference from this machine's own entry (OMN-28969).
+    values.setdefault(
+        "machines",
+        {
+            local_host_short_name(): {
+                "route": values["route"],
+                "token_ref": values["token_ref"],
+            }
+        },
+    )
     return ModelHookCloudCaptureOverlay.model_validate(values)
 
 

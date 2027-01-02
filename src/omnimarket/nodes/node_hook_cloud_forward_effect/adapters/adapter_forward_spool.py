@@ -176,20 +176,10 @@ class ForwardSpool:
             (json.dumps(document, sort_keys=True) + "\n").encode(),
         )
 
-    def via_lab_until(self) -> float | None:
-        try:
-            document = json.loads(
-                (self.directory / STATE_FILENAME).read_text(encoding="utf-8")
-            )
-        except FileNotFoundError:
-            return None
-        value = document.get("via_lab_until")
-        return float(value) if isinstance(value, int | float) else None
-
-    def mark_via_lab(self, at: float) -> None:
+    def write_state(self, state: dict[str, object]) -> None:
         _write_atomic(
             self.directory / STATE_FILENAME,
-            (json.dumps({"via_lab_until": at}, sort_keys=True) + "\n").encode(),
+            (json.dumps(state, sort_keys=True) + "\n").encode(),
         )
 
 

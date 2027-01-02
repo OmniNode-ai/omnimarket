@@ -1,0 +1,66 @@
+schema_version: 1.0.0
+ticket_id: OMN-28969
+title: Per-machine sender route and token reference for hook events
+summary: 'The hook_cloud_capture record held one route and one token reference for every machine that reads it.
+  It now takes a machines map keyed by the host name stamped on each hook event. A sender takes its route and
+  token reference from its own entry only. A machine with no entry sends nothing, keeps every event on disk,
+  logs an ALARM line, and its tick exits non-zero. The lab forwarder takes the route of the host that sent
+  each event. No settings record is written by this change.'
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- protocols
+delivers:
+- AC1
+- AC2
+requirements:
+- id: req-omn28969-per-machine-route
+  statement: A sender reads the route and token reference of its own machine only.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: a sender on a machine reads the route and token reference of that machine only,
+      and an unknown machine raises an alarm and keeps its events -- falsifier: a test in which a second machine
+      reads the first machine''s record and sends by its tenant, or an unknown machine drops events'
+  - id: AC2
+    statement: 'AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is
+      run and its output is read back -- falsifier: pytest on the lab host fails, or no lab run row names the commit'
+evidence_requirements:
+- kind: tests
+  description: The sender and forwarder tests pass at the pushed head.
+  command: uv run pytest tests/unit/nodes/node_hook_cloud_send_effect tests/unit/nodes/node_hook_cloud_forward_effect tests/unit/nodes/test_forward_spool_syncs_own_files_omn28013.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28969-ac1
+  description: >-
+    A second machine reading the first machine's record posts nothing and asks for no token reference, keeps
+    every event and raises an alarm; a named machine uses its own reference only. Also the deploy-gate
+    evidence: the change adds no topic, migration or image, and these tests run at the checkout on a hosted
+    runner.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_hook_cloud_send_effect/test_per_machine_route_omn28969.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28969-ac2
+  description: 'Hosted proxy for AC2: the whole slice passes. The lab run at the pushed head is read and named
+    in the pull request.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_hook_cloud_send_effect tests/unit/nodes/node_hook_cloud_forward_effect tests/unit/nodes/test_forward_spool_syncs_own_files_omn28013.py tests/test_market_node_runtime_dogfood.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28969-integration-proof
+  description: The slice runs on a lab host at the pushed head; only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28969 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_hook_cloud_send_effect tests/unit/nodes/node_hook_cloud_forward_effect -q --no-cov
+    cwd: .
