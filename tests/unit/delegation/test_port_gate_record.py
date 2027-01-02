@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from omnimarket.events.emit_effect_topic_publisher import EmitEffectTopicPublisher
 from omnimarket.handlers.routing.delegation_backend_resolution import (
@@ -50,7 +51,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
 )
-from tests.bus_lane_guard import resolve_test_bus_broker
+from tests.bus_lane_guard import resolve_test_bus_client_config
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
 
@@ -315,7 +316,7 @@ def test_redpanda_overlay_returns_the_same_gate_record(
     """Raw broker round trip only. This does not exercise runtime ingress."""
     from confluent_kafka import Consumer, Producer
 
-    bootstrap = resolve_test_bus_broker()
+    client = resolve_test_bus_client_config()
     correlation = uuid4()
     record = ModelQualityGateRecord(
         record_key=quality_gate_record_key(correlation, 0),
@@ -328,7 +329,7 @@ def test_redpanda_overlay_returns_the_same_gate_record(
         checks_skipped=("passes_existing_tests",),
         deciding_rule="accepted",
     )
-    producer = Producer({"bootstrap.servers": bootstrap})
+    producer = Producer(client)
     sent: list[object] = []
     producer.produce(
         TOPIC,
@@ -340,8 +341,8 @@ def test_redpanda_overlay_returns_the_same_gate_record(
     assert sent == [None]
     consumer = Consumer(
         {
-            "bootstrap.servers": bootstrap,
-            "group.id": f"gate-record-{uuid4()}",
+            **client,
+            "group.id": f"port-gate-record-roundtrip-{uuid4()}",
             "auto.offset.reset": "earliest",
         }
     )
@@ -361,6 +362,75 @@ def test_redpanda_overlay_returns_the_same_gate_record(
         consumer.close()
     assert found == record
     assert found.record_key == quality_gate_record_key(correlation, found.attempt_index)
+
+
+def test_port_gate_broker_round_trip_sends_the_lane_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The dev lane's listener wants SASL: both clients of the round trip send it."""
+    import confluent_kafka
+    from omnibase_infra.cli import delegate_lane_credentials
+
+    configs: list[dict[str, str]] = []
+    produced: list[tuple[bytes, bytes]] = []
+    transport = SimpleNamespace(
+        security_protocol="SASL_PLAINTEXT",
+        sasl_mechanism="SCRAM-SHA-256",
+        sasl_username="gate-user",
+        sasl_password=SecretStr("gate-value"),
+    )
+    monkeypatch.setattr(
+        delegate_lane_credentials,
+        "resolve_lane_binding",
+        lambda *_a, **_k: (transport, transport),
+    )
+
+    class _Producer:
+        def __init__(self, config: dict[str, str]) -> None:
+            configs.append(config)
+
+        def produce(
+            self,
+            _topic: str,
+            key: bytes,
+            value: bytes,
+            on_delivery: Callable[[object, object], None],
+        ) -> None:
+            produced.append((key, value))
+            on_delivery(None, None)
+
+        def flush(self, _timeout: float) -> int:
+            return 0
+
+    class _Consumer:
+        def __init__(self, config: dict[str, str]) -> None:
+            configs.append(config)
+
+        def subscribe(self, _topics: list[str]) -> None:
+            return None
+
+        def poll(self, _timeout: float) -> SimpleNamespace:
+            key, value = produced[0]
+            return SimpleNamespace(
+                error=lambda: None, key=lambda: key, value=lambda: value
+            )
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(confluent_kafka, "Producer", _Producer)
+    monkeypatch.setattr(confluent_kafka, "Consumer", _Consumer)
+
+    test_redpanda_overlay_returns_the_same_gate_record(tmp_path)
+
+    assert len(configs) == 2
+    for config in configs:
+        assert config["security.protocol"] == "SASL_PLAINTEXT"
+        assert config["sasl.mechanism"] == "SCRAM-SHA-256"
+        assert config["sasl.username"] == "gate-user"
+        assert config["sasl.password"] == "gate-value"
+    # The lane grants a consumer group by prefix, never by a literal name.
+    assert configs[1]["group.id"].startswith("port-gate-record-roundtrip-")
 
 
 def test_port_gate_record_without_bus(

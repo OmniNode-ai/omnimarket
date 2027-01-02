@@ -11,7 +11,7 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers:
-- AC8
+- AC14
 requirements:
 - id: req-omn27592-slot-room-from-pressure
   statement: The unit slot cap and admission judge a host from the same pressure reading, and a refusal keeps it.
@@ -21,6 +21,15 @@ requirements:
       not load average, and a placement that refuses a host records that host''s reading and limits -- falsifier:
       uv run pytest tests/nodes/node_host_capacity_compute -q -k slot_room_from_pressure fails at the merge base and
       passes on the change'
+- id: req-omn27592-port-gate-lane-login
+  statement: The port gate broker round trip logs in to the declared test lane and reads under a group prefix the lane
+    can grant.
+  acceptance:
+  - id: AC14
+    statement: 'AC14: isolated: the port gate broker round trip sends the declared test lane''s login on both its clients
+      and reads its record back in a consumer group under the prefix port-gate-record-roundtrip- -- falsifier: uv run
+      pytest tests/unit/delegation/test_port_gate_record.py -q -k port_gate_broker_round_trip fails at the merge base
+      and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The slot room and refused reading tests pass at the pushed head.
@@ -52,4 +61,15 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse
       HEAD)" --lane dod-integration-proof-27592 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
       tests/nodes/node_host_capacity_compute/test_slot_room_from_pressure.py -q --no-cov
+    cwd: .
+- id: dod-omn27592-ac14
+  description: Both clients of the round trip carry the lane's login and the consumer reads under the declared group
+    prefix, with the broker stood in by recording clients. The live round trip needs the lane's topic and group grant
+    and is not part of this check.
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_port_gate_record.py -q --no-cov -k port_gate_broker_round_trip
     cwd: .
