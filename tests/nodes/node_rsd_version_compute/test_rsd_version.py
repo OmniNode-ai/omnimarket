@@ -22,19 +22,8 @@ from omnimarket.nodes.node_rsd_version_compute import HandlerRsdVersion
 
 pytestmark = pytest.mark.unit
 
-SPLIT_OFF = (
-    "control",
-    "1.1",
-    "1.1",
-    "1.1",
-    "1.1",
-    "control",
-    "1.1",
-    "1.1",
-    "1.1",
-    "1.1",
-)
-SPLIT_ON = ("control", "2", "2", "1.1", "1.1", "control", "2", "2", "1.1", "1.1")
+SPLIT_OFF = ("1.1",) * 10
+SPLIT_ON = ("1.1", "2", "2", "1.1", "1.1", "2", "2", "2", "1.1", "1.1")
 
 
 def _store(document: dict[str, object] | None = None) -> InMemoryOverlayStore:
@@ -65,6 +54,16 @@ def _versions(document: dict[str, object] | None = None) -> tuple[str, ...]:
 def test_the_contract_default_has_the_split_off() -> None:
     assert load_rsd_settings({}, store=_store()).split_enabled is False
     assert _versions() == SPLIT_OFF
+
+
+def test_a_process_that_reads_no_record_deals_no_control_and_says_so(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert "control" not in _versions()
+    assert "no stored record was read; no job is control" in caplog.text
+    caplog.clear()
+    _versions({"split_enabled": True})
+    assert "no stored record was read; no job is control" not in caplog.text
 
 
 def test_the_store_switches_the_split_on_and_off_again() -> None:
