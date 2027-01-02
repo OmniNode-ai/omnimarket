@@ -1061,8 +1061,8 @@ def test_another_users_files_in_an_old_entry_keep_it_without_an_error(
     age(old, 100)
     real = os.lstat
 
-    def lstat(path: object) -> object:
-        info = real(path)
+    def lstat(path: object, *, dir_fd: int | None = None) -> object:
+        info = real(path, dir_fd=dir_fd)
         if foreign and str(path) == str(left):
             return os.stat_result((*info[:4], UID + 1, *info[5:]))
         return info

@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_red_check_repair_step_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: Execute one step of a named red required check repair on the host that holds the draft's worktree.
+input_model:
+  name: ModelRedCheckStepCommand
+  module: omnimarket.models.red_check_repair.model_red_check_step_command
+output_model:
+  name: ModelRedCheckObservation
+  module: omnimarket.models.red_check_repair.model_red_check_observation
+handler:
+  module: omnimarket.nodes.node_red_check_repair_step_effect.handlers.handler_red_check_repair_step
+  class: HandlerRedCheckRepairStep
+  input_model: omnimarket.models.red_check_repair.model_red_check_step_command.ModelRedCheckStepCommand
+  output_model: omnimarket.models.red_check_repair.model_red_check_observation.ModelRedCheckObservation
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_red_check_repair_step_effect.handlers.handler_red_check_repair_step:HandlerRedCheckRepairStep
+  handlers:
+    - operation: run_red_check_repair_step
+      handler:
+        name: HandlerRedCheckRepairStep
+        module: omnimarket.nodes.node_red_check_repair_step_effect.handlers.handler_red_check_repair_step
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 3600000
+  runtime_profiles: []
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: local
+runtime_dispatch:
+  external_trigger: The red check repair orchestrator sends it one command; nothing on the bus starts it.
+  on_demand:
+    command: uv run onex node node_red_check_repair_step_effect --input <command.json>
+    owner: OmniNode Platform Team
+replay:
+  deterministic: false
+
+step_limits:
+  test_seconds: 900
+  edit_seconds: 3600
+  command_seconds: 1800
+  detail_chars: 6000
+  diff_chars: 20000
+
+refused_push_branches: [dev, main, master]

@@ -85,6 +85,10 @@ handler_routing:
       handler:
         name: "HandlerPrLandingSnapshot"
         module: "omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_pr_landing_snapshot"
+    - operation: "controller_tick_ledger"
+      handler:
+        name: "HandlerControllerTickLedger"
+        module: "omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_controller_tick_ledger"
     - operation: "load_snapshot_overlay"
       handler:
         name: "HandlerSnapshotOverlayLoad"

@@ -14,6 +14,12 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: a resolved, wired mechanism enforces the operator ruling that the landing controller decides merges on required contexts only, linked to it by a correction row carrying mechanism=<repo path> -- falsifier: ruling_mechanisms.py no longer lists the ruling as unmechanized"
+  - id: req-omn26208-upstream-open-hold
+    statement: A change whose last fix worker ended upstream_open gets no new fix worker until that upstream change moves.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a change whose last fix worker ended with upstream_open gets no new fix worker from the landing decision while the upstream change that worker named reads open at the head it had then"
+delivers: [AC2]
 evidence_requirements:
   - kind: tests
     description: Focused tests for the required-contexts-only landing decision.
@@ -38,4 +44,20 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26208 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_decision_required_contexts_only.py -q --no-cov
+        cwd: .
+  - id: dod-omn26208-ac2
+    description: "Two changes whose fix workers ended upstream_open get no second worker while the upstream change reads open at the same head; a new upstream head or a merged upstream releases them."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_upstream_open_hold_omn26208.py -q --no-cov
+  - id: dod-omn26208-upstream-hold-integration-proof
+    description: "Run the upstream_open hold tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26208 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_upstream_open_hold_omn26208.py -q --no-cov
         cwd: .

@@ -2,13 +2,9 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: OMN-28763
-title: "Ledger days are written to checked, encrypted Parquet files and searched there"
+title: "Ledger days are written to checked, encrypted Parquet files and searched there, and a lane that ends on its own keeps its session-end event"
 summary: >-
-  Two nodes: one copies a day and topic of the event ledger to Parquet files sealed to a public key
-  and lists a file only after every copy reads back equal; one searches the listed files where the
-  private key is, and refuses elsewhere. No stored row is
-  removed and nothing is uploaded; no delete step is built. This change delivers AC10; every other
-  criterion stays open.
+  This change delivers AC10, the ledger day archive: old ledger days are copied to checked, encrypted Parquet files and searched there. AC11, the lane guard settle behaviour, was delivered on the base branch. Every other criterion stays open.
 delivers: [AC10]
 is_seam_ticket: false
 interface_change: false
@@ -19,10 +15,18 @@ requirements:
     acceptance:
       - id: AC10
         statement: "AC10: isolated: copied ledger rows are written as encrypted Parquet files of one table, day and topic with each row's ledger place, a file is listed only after its row count and hash equal those of the source rows, a search node finds a row in the files without loading them into a database, and no source row is removed while the delete setting is off"
+  - id: req-session-end-settle
+    statement: A lane command that ends on its own leaves what it detached a bounded time to finish before the reap.
+    acceptance:
+      - id: AC11
+        statement: "AC11: isolated: when a lane command ends on its own, what its session-end hook detached finishes before the lane guard stops the unit -- falsifier: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_settle_omn28763.py -q"
 evidence_requirements:
   - kind: tests
     description: Run the archive and search tests.
     command: uv run --frozen pytest tests/nodes/node_ledger_day_archive_effect tests/nodes/node_ledger_archive_search_effect -q --no-cov
+  - kind: tests
+    description: The guard's settle cases pass at the pushed head.
+    command: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_settle_omn28763.py -q --no-cov -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ""
@@ -59,4 +63,21 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28763 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ledger_day_archive_effect tests/nodes/node_ledger_archive_search_effect -q --no-cov'
+        cwd: .
+  - id: dod-omn28763-guard-settle
+    description: "A detached child of a cleanly ended lane command finishes; one past the bound is killed; a tests run does not wait."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC11]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_settle_omn28763.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28763-guard-integration-proof
+    description: "On a lab host, at the pushed sha, the guard node tests (which start real guarded processes) run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28763 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect -q --no-cov -n 0 -p no:randomly
         cwd: .

@@ -10,6 +10,7 @@ does not answer, or a document that is not valid, refuses and never reads as the
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from importlib.resources import files
 from typing import TYPE_CHECKING
@@ -35,9 +36,9 @@ NODE_PACKAGE = "omnimarket.nodes.node_rsd_version_compute"
 
 
 def contract_default_settings() -> ModelRsdSettings:
-    contract = files(NODE_PACKAGE) / "contract.yaml"
-    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
-    return ModelRsdSettings.model_validate(document["config"])
+    return ModelRsdSettings.model_validate(
+        yaml.safe_load((files(NODE_PACKAGE) / "contract.yaml").read_bytes())["config"]
+    )
 
 
 def load_rsd_settings(
@@ -46,24 +47,24 @@ def load_rsd_settings(
     store: ProtocolOverlayStore | None = None,
 ) -> ModelRsdSettings:
     """The settings in force now. Read on every call, so a changed setting needs no deploy."""
-    default = contract_default_settings()
-    override = load_store_setting(
+    changed = load_store_setting(
         OVERLAY_ID,
         ModelRsdSettingsOverride,
         environ,
         store=store,
         default=ModelRsdSettingsOverride(),
-    )
+    ).model_dump(exclude_none=True)
+    if not changed:
+        logging.warning("rsd_version: no stored record was read; no job is control")
     return ModelRsdSettings.model_validate(
-        {**default.model_dump(), **override.model_dump(exclude_none=True)}
+        {**contract_default_settings().model_dump(), **changed}
     )
 
 
 def decide_rsd_version(request: ModelRsdVersionRequest) -> ModelRsdVersionResult:
     """The ticket's last digit under the digit rule; with the split off, every ticket that is not control is 1.1."""
     settings = request.settings
-    digit = int(request.ticket[-1])
-    names = settings.version_names
+    digit, names = int(request.ticket[-1]), settings.version_names
     if digit in settings.digit_rule.control:
         version = names.control
     elif settings.split_enabled and digit in settings.digit_rule.v2:

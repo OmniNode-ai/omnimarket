@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """AC3, the CLI half: one state, kept in one place and never believed when it is stale (OMN-28703).
 
-The TUI half is open: the TUI does not call these functions yet.
+The TUI half is in tests/unit/nodes/node_onex_setup_effect/test_onex_connect_tui_matches_cli_omn28703.py.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def test_onex_connect_tui_matches_cli_the_cli_reads_what_an_app_connected(
         assert "This computer is not connected to the cloud." in _status()
         run = computer.connect()
         assert (
-            "This computer is connected to cloud dev: m on mine answers the cloud tasks"
+            "This computer is connected to cloud dev and can answer with m on mine."
             in _status()
         )
         # And the other way: the CLI ends the connection the app holds.
@@ -75,7 +75,7 @@ def test_onex_connect_tui_matches_cli_a_killed_connection_is_not_believed(
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         os.killpg(window.process.pid, signal.SIGKILL)
         window.process.wait(10)
     assert '"state": "connected"' in (computer.onex / "own-computer.json").read_text()
@@ -220,7 +220,7 @@ def test_onex_connect_tui_matches_cli_when_a_paused_connection_outlives_the_sign
         held = Terminal("connect")
         assert held.reads("Connect?"), held.said
         held.types("y\n")
-        assert held.reads("answers the cloud tasks"), held.said
+        assert held.reads("can answer with"), held.said
         os.kill(held.process.pid, signal.SIGSTOP)
         window = Terminal(group="logout", terminal=False)
         assert window.ends() == 0, window.said

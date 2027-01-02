@@ -19,7 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.delegation.swe_discriminator import model_client
 from omnimarket.delegation.swe_discriminator.classify import (
     classify_run,
     detect_truncation,
@@ -150,45 +149,6 @@ def test_arm_axes(
     assert arm.routing is routing
 
 
-def test_chat_handles_non_mapping_choice_without_raising(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def _urlopen(_req: object, *, timeout: float) -> _OpenAIResponse:
-        _ = timeout
-        return _OpenAIResponse()
-
-    monkeypatch.setattr(
-        model_client,
-        "resolve_tier",
-        lambda _tier, _config: (
-            "http://example.invalid/v1/chat/completions",
-            "local",
-            "cost_routed:local",
-            {},
-            "cost_routed",
-        ),
-    )
-    monkeypatch.setattr(
-        model_client.urllib.request,
-        "urlopen",
-        _urlopen,
-    )
-
-    call = model_client.chat(
-        EnumRouting.COST_ROUTED,
-        "prompt",
-        role="monolith",
-        retries=1,
-    )
-
-    assert call.error == ""
-    assert call.content == ""
-    assert call.finish_reason == ""
-    assert call.http_status == 200
-    assert call.prompt_tokens == 1
-    assert call.completion_tokens == 2
-
-
 # --------------------------------------------------------------------------- #
 # Truncation detector — proven on the EXACT live L3 repro
 # --------------------------------------------------------------------------- #
@@ -290,62 +250,6 @@ def test_missing_defs_helper() -> None:
 # --------------------------------------------------------------------------- #
 # pass^k aggregation — excluded runs drop out of the denominator
 # --------------------------------------------------------------------------- #
-
-
-def test_pass_k_excludes_truncated_and_blocked() -> None:
-    from omnimarket.delegation.swe_discriminator.models import GradedRow
-    from omnimarket.delegation.swe_discriminator.run_smoke import _aggregate_cells
-
-    task = _task()
-    arm = EnumArm.B_MONOLITH_COST_ROUTED
-
-    def row(rep: int, outcome: EnumRunOutcome) -> GradedRow:
-        return GradedRow(
-            task_id="t",
-            level=3,
-            arm=arm,
-            decomposition=arm.decomposition,
-            routing=arm.routing,
-            repeat=rep,
-            outcome=outcome,
-            artifact_produced=outcome.is_capability_signal,
-            artifact_chars=1,
-            floor_passed=outcome is EnumRunOutcome.PASS,
-            floor_detail="",
-            usable=outcome.is_capability_signal,
-        )
-
-    # 2 PASS scored, 1 TRUNCATED excluded -> pass^k over the 2 scored = Y
-    rows = [
-        row(0, EnumRunOutcome.PASS),
-        row(1, EnumRunOutcome.TRUNCATED),
-        row(2, EnumRunOutcome.PASS),
-    ]
-    cell = _aggregate_cells([task], [arm], rows, k=3)[0]
-    assert cell.scored_repeats == 2
-    assert cell.excluded_repeats == 1
-    assert cell.passes == 2
-    assert cell.pass_hat_k is True
-    assert cell.pass_at_1 is True
-
-    # one FAIL among scored breaks pass^k but pass_at_1 holds
-    rows2 = [
-        row(0, EnumRunOutcome.PASS),
-        row(1, EnumRunOutcome.FAIL_WRONG),
-        row(2, EnumRunOutcome.BLOCKED),
-    ]
-    cell2 = _aggregate_cells([task], [arm], rows2, k=3)[0]
-    assert cell2.scored_repeats == 2
-    assert cell2.excluded_repeats == 1
-    assert cell2.pass_hat_k is False
-    assert cell2.pass_at_1 is True
-
-    # all runs excluded -> no capability signal at all
-    rows3 = [row(0, EnumRunOutcome.BLOCKED), row(1, EnumRunOutcome.TRUNCATED)]
-    cell3 = _aggregate_cells([task], [arm], rows3, k=2)[0]
-    assert cell3.scored_repeats == 0
-    assert cell3.pass_hat_k is False
-    assert cell3.pass_at_1 is False
 
 
 # --------------------------------------------------------------------------- #

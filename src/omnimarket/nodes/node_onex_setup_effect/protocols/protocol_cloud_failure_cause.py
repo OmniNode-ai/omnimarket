@@ -20,21 +20,23 @@ __all__ = ["ProtocolCloudFailureCause"]
 class ProtocolCloudFailureCause(Protocol):
     """Says why a cloud task that ran has failed."""
 
-    def handle(
-        self, request: ModelCloudFailureCauseRequest
-    ) -> ModelCloudFailureCause: ...
+    def handle(self, request: ModelCloudFailureCauseRequest) -> ModelCloudFailureCause:
+        """The cause of this request, with what onex says about it."""
 
     def of_receipt(
         self,
         receipt: ModelCloudDelegationReceipt,
         gateway: str,
         shown: ModelCloudDelegationReceipt,
-    ) -> ModelCloudFailureCause: ...
+    ) -> ModelCloudFailureCause:
+        """The cause that a receipt holds."""
 
     def of_document(
         self, document: Mapping[str, object], where: str
-    ) -> ModelCloudFailureCause: ...
+    ) -> ModelCloudFailureCause:
+        """The cause that an onex document holds."""
 
     def without_options(
         self, lines: Iterable[str], known: Collection[str]
-    ) -> list[str]: ...
+    ) -> list[str]:
+        """The lines without a sentence that names an option which is not known."""

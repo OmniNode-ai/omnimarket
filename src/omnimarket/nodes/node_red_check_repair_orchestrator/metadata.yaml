@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_red_check_repair_orchestrator
+version: "1.0.0"
+description: "Named red required check Repair Orchestrator."
+omnibase_core_compat: ">=0.47.100,<1.0.0"
+pack: red_check_repair
+display_name: "Red Check Repair Orchestrator"
+entry_points:
+  onex.nodes:
+    node_red_check_repair_orchestrator: "omnimarket.nodes.node_red_check_repair_orchestrator"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies: [omnibase-core, pyyaml, pydantic]
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["ci", "orchestrator"]
+node_role: "orchestrator"
