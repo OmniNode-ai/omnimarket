@@ -152,11 +152,15 @@ class HandlerDrainLaneStores:
             )
             overlay = request.overlay.model_copy(update={"bus": block})
             buses.append(request.open_bus(overlay, request.environ))
+        # A lane's reading must outlive the windows of the other lanes.
+        cache_seconds = settings.cache_seconds + settings.window_seconds * (
+            len(buses) - 1
+        )
         sources = [
             BusAdvertisementSource(
                 bus,
                 window_seconds=settings.window_seconds,
-                cache_seconds=settings.cache_seconds,
+                cache_seconds=cache_seconds,
             )
             for bus in buses
         ]
