@@ -29,11 +29,16 @@ def test_golden_chain_lab_disk_hygiene_effect(tmp_path: Path) -> None:
     assert "terminal_event" not in contract
     routing = contract["handler_routing"]
     assert routing["routing_strategy"] == "operation_match"
-    assert {entry["operation"] for entry in routing["handlers"]} == {
-        "run_lab_disk_hygiene"
-    }
+    operations = {entry["operation"]: entry for entry in routing["handlers"]}
+    assert set(operations) == {"run_lab_disk_hygiene", "run_registry_images"}
+    images = operations["run_registry_images"]
+    for spec in (images["input_model"], images["output_model"]):
+        module, _, model = spec.rpartition(".")
+        assert getattr(importlib.import_module(module), model)
+    module = importlib.import_module(images["handler"]["module"])
+    assert callable(getattr(module, images["handler"]["name"]).handle)
     deployment = ModelLabDiskHygieneDeployment(_census(tmp_path).name)
-    for entry in routing["handlers"]:
+    for entry in [operations["run_lab_disk_hygiene"]]:
         handler_type = getattr(
             importlib.import_module(entry["handler"]["module"]),
             entry["handler"]["name"],

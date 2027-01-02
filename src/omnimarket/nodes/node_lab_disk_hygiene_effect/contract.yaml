@@ -14,11 +14,19 @@ description: >
   Docker hygiene on a lab host, census-aware: removes exited containers
   that belong to no declared lane and to no compose project with a running container,
   prunes unused images past an age bar and caps the build cache. It removes no
-  volume. Called in process by a host scheduler; the census path comes from the
+  volume. A second operation lists what the image registries' tag keep rule would let go, and removes
+  approved old builds only where a request enables it for one registry; no schedule sends such a request.
+  Called in process by a host scheduler; the census path comes from the
   request or the deployment overlay.
 handler_routing:
   routing_strategy: operation_match
   handlers:
+  - operation: run_registry_images
+    handler:
+      name: HandlerRegistryImages
+      module: omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_registry_images
+    input_model: omnimarket.nodes.node_lab_disk_hygiene_effect.models.model_registry_images.ModelRegistryImagesRequest
+    output_model: omnimarket.nodes.node_lab_disk_hygiene_effect.models.model_registry_images.ModelRegistryImagesResult
   - operation: run_lab_disk_hygiene
     handler:
       name: HandlerLabDiskHygiene
@@ -34,6 +42,7 @@ descriptor:
     project, never one with restart always or unless-stopped
   - docker image prune of unused images older than the configured bar
   - docker builder prune down to the configured build cache cap
+  - registry manifest delete and garbage collection for approved builds, only where a request enables it
   - crictl rmi --prune of the lab cluster's unused images once its store is over the cap
 metadata:
   ticket: OMN-20712
