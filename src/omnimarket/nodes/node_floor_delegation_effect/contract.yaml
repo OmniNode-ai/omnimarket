@@ -49,7 +49,8 @@ descriptor:
     - runs the registry's onex source-control read (run-list) once per scenario workflow, and reads the ledger rows of each lab-node scenario over the bus read command, and writes the answers to the node's state file
     - reads the ticket mirror, the pull request watcher state and the factory floor record under the registry home
     - reads the delegation events table of the lab's database over ssh in a read only transaction and writes the hour counts to the node's state file
-    - writes the tracker file the publish copies to the serving host
+    - writes the tracker file
+    - publishes the tracker on its projection snapshot topic, stamped with the time it was built, when a publish overlay names the bus
 
 input_model:
   name: ModelFloorDelegationRequest
@@ -62,10 +63,30 @@ output_model:
 
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_floor_delegation_effect scenarios|routes|build|run, as a step of python -m omnimarket.nodes.node_factory_floor_publish_effect, from the registry module tick that the host installer contract declares.
+  on_demand:
+    command: python -m omnimarket.nodes.node_floor_delegation_effect run
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
   publish_topics: []
+
+externally_consumed_topics:
+  # The floor publish reads it through node_floor_projection_read_effect (OMN-23391).
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - onex.snapshot.projection.delegation-tracker.v1
+
+# The snapshot topic is published by a bus client, so it is declared here, as for the work-state projection.
+published_events:
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - topic: onex.snapshot.projection.delegation-tracker.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation-tracker.v1, operation: WRITE}
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation-tracker.v1, operation: DESCRIBE}
 
 runtime:
   home_env: OMNI_HOME
@@ -80,6 +101,15 @@ runtime:
   ticket_mirror_relpath: .onex_state/ticket-mirror
   scenario_reads_relpath: .onex_state/floor-delegation/scenario-runs.json
   output_relpath: .claude_scratch/factory-floor/delegation-tracker.json
+  # OMN-23391: the tracker is also published as the delegation_tracker floor projection, as of the time it was built, when a
+  # publish overlay names the bus. The floor publish serves the page from that projection and never from the file written here.
+  publish:
+    overlay_id: floor_delegation_projection
+    file_env: ONEX_FLOOR_DELEGATION_PROJECTION_OVERLAY
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    topic: onex.snapshot.projection.delegation-tracker.v1
+    timeout_seconds: 5
+    envelope_headroom_bytes: 65536
   # OMN-23381: the delegations per hour by route. The routes stage writes the hour counts here; the tracker's routes block shows
   # them only while the read is newer than routes_max_age_min, else it is stale (or unread) and shows no number and no share.
   # Which backend names are local and GLM, how many hours are read and where the database is are the overlay's routes block.

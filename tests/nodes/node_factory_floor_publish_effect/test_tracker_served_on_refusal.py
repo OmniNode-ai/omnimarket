@@ -29,6 +29,10 @@ from omnimarket.nodes.node_factory_floor_publish_effect.models.model_factory_flo
     ModelFactoryFloorPublishRequest,
 )
 from tests.nodes.node_factory_floor_publish_effect.limits_support import TEST_LIMITS
+from tests.nodes.node_factory_floor_publish_effect.tracker_bundle_support import (
+    BUNDLE_RELPATH,
+    write_tracker_bundle,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -87,9 +91,7 @@ def _home(tmp_path: Path, *, previous: dict[str, object] | None) -> Path:
     record = home / rt.source.relpath
     record.parent.mkdir(parents=True)
     record.write_text(json.dumps(RECORD), encoding="utf-8")
-    tracker = home / rt.delegation_tracker_data_relpath
-    tracker.parent.mkdir(parents=True, exist_ok=True)
-    tracker.write_text(json.dumps(TRACKER), encoding="utf-8")
+    write_tracker_bundle(home, TRACKER)
     if previous is not None:
         status = home / "floor-copy" / rt.names.status
         status.parent.mkdir(parents=True)
@@ -175,7 +177,7 @@ def test_control_a_refusal_with_no_previous_status_and_no_tracker_serves_nothing
     """The failing control for the old rule: with nothing to serve the refusal still publishes nothing (no ssh at all)."""
     ssh = FloorStepRefusing(refuse=True)
     home = _home(tmp_path, previous=None)
-    (home / load_runtime().delegation_tracker_data_relpath).unlink()
+    (home / BUNDLE_RELPATH).unlink()
     request = ModelFactoryFloorPublishRequest(
         home=str(home), overlay=_overlay(tmp_path)
     )

@@ -146,12 +146,22 @@ runtime:
   simple_reads_relpath: .claude_scratch/factory-floor/floor-simple-reads.json
   # OMN-23018: the running comparison against 1, 7 and 30 days ago (page/compare.html, published as compare.html).
   compare_page_relpath: page/compare.html
-  compare_data_relpath: .claude_scratch/factory-floor/floor-compare.json
+  # OMN-23391: the comparison the page draws is the floor_compare bus projection, as the projection reader's bundle holds it; no
+  # file of the compare node is read. A projection that is absent or older than its bound is served as unread.
+  compare_projection:
+    projection_id: floor_compare
+    bundle_relpath: .onex_state/floor-projection/projection-reads.json
   # OMN-23081: the delegation tracker (page/delegation.html, published as delegation.html) and what node_floor_delegation_effect
   # writes (relative to the registry home). The name delegation.json is the lab projection windows' (names.delegation), so the
   # tracker's data is delegation-tracker.json.
   delegation_tracker_page_relpath: page/delegation.html
-  delegation_tracker_data_relpath: .claude_scratch/factory-floor/delegation-tracker.json
+  # OMN-23391: the tracker the page draws is the delegation_tracker bus projection, as the projection reader's bundle holds
+  # it; no file of the delegation node is read. A projection that is absent, older than its bound or not a tracker is served
+  # as unread.
+  delegation_tracker_projection:
+    projection_id: delegation_tracker
+    bundle_relpath: .onex_state/floor-projection/projection-reads.json
+    schema_id: omnimarket.floor_delegation.v1
   # The delegation history (models, success series, experiments) the Delegation tab draws, written by node_floor_delegation_history_effect.
   delegation_history_data_relpath: .claude_scratch/factory-floor/delegation-history.json
   # The cost-and-throughput panel the simple page draws, written by node_floor_cost_throughput_effect (OMN-26211).
@@ -503,7 +513,7 @@ runtime:
     module: omnimarket.nodes.node_floor_simple_effect
     args: ["--home", "{home}", "--defer-canary"]
   # OMN-23018: the floor's numbers are kept as a dated history and compared with 1, 7 and 30 days ago. Not required: when it
-  # fails the previous floor-compare.json stays and the compare page draws its own age, red past 15 minutes.
+  # fails the floor_compare projection ages from its own data time and the compare page reads unread past its bound.
   - name: floor_compare
     kind: module
     required: false

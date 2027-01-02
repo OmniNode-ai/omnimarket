@@ -10,15 +10,28 @@ the factory floor record and those state files, and writes delegation-tracker.js
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shlex
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.floor_projection import (
+    max_record_bytes,
+    publish_with_overlay,
+    split_envelope,
+)
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_structured_overlay,
+)
+from omnimarket.models.floor_projection import (
+    ModelFloorProjectionEnvelope,
+    ModelFloorProjectionPublishOverlay,
+)
 from omnimarket.nodes.node_floor_delegation_effect.handlers.adapter_delegation_routes import (
     load_route_reads,
     read_routes,
@@ -42,6 +55,7 @@ from omnimarket.nodes.node_floor_delegation_effect.models.model_floor_delegation
     ModelDelegationInputs,
     ModelDelegationOverlay,
     ModelDelegationRuntime,
+    ModelDelegationTracker,
     ModelFloorDelegationRequest,
     ModelFloorDelegationResult,
 )
@@ -53,6 +67,17 @@ from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
 )
 
 OWN_CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
+PRODUCER = "node_floor_delegation_effect"
+
+PublishPart = Callable[
+    [
+        ModelFloorProjectionPublishOverlay,
+        Mapping[str, str],
+        str,
+        ModelFloorProjectionEnvelope,
+    ],
+    Awaitable[bool],
+]
 
 
 def load_runtime(
@@ -94,7 +119,9 @@ class HandlerFloorDelegation:
         clock: Callable[[], datetime] | None = None,
         environ: Mapping[str, str] | None = None,
         ledger: ProtocolLedgerPointRead | None = None,
+        publish: PublishPart = publish_with_overlay,
     ) -> None:
+        self._publish_part = publish
         self._rt = runtime or load_runtime()
         self._run = run
         self._environ = os.environ if environ is None else environ
@@ -153,6 +180,7 @@ class HandlerFloorDelegation:
                 wrote=built.wrote,
                 detail=f"{routes_text}{scenarios_done.detail}; {built.detail}",
                 shippable=built.shippable,
+                projection=built.projection,
             )
         return self._build(rt, home, now)
 
@@ -213,4 +241,46 @@ class HandlerFloorDelegation:
             wrote=str(target),
             detail=tracker.shippable_line,
             shippable=tracker.shippable,
+            projection=self._publish_projection(rt, tracker, now),
         )
+
+    def _publish_projection(
+        self,
+        rt: ModelDelegationRuntime,
+        tracker: ModelDelegationTracker,
+        now: datetime,
+    ) -> str:
+        """Publish the tracker as its floor projection, as of the time it was built; say what happened.
+
+        A publication that fails is a reading, not a failed stage: the projection ages and the page reads unread.
+        """
+        cfg = rt.publish
+        try:
+            overlay = load_structured_overlay(
+                cfg.overlay_id,
+                ModelFloorProjectionPublishOverlay,
+                self._environ,
+                file_env=cfg.file_env,
+            )
+        except NodeOverlayError as exc:
+            return f"not configured ({type(exc).__name__})"
+
+        async def send() -> bool:
+            envelope = ModelFloorProjectionEnvelope(
+                projection_id=overlay.projection_id,
+                as_of=now,
+                producer=PRODUCER,
+                payload=tracker.model_dump(mode="json"),
+            )
+            sent = False
+            for part in split_envelope(
+                envelope, max_record_bytes(cfg.envelope_headroom_bytes)
+            ):
+                sent = await self._publish_part(overlay, self._environ, cfg.topic, part)
+            return sent
+
+        try:
+            published = asyncio.run(asyncio.wait_for(send(), cfg.timeout_seconds))
+        except Exception as exc:
+            return f"not published ({type(exc).__name__}: {exc})"
+        return "published" if published else "not published"

@@ -35,6 +35,9 @@ from tests.nodes.node_factory_floor_publish_effect.test_compare_page import (
 from tests.nodes.node_factory_floor_publish_effect.test_factory_floor_publish import (
     _home,
 )
+from tests.nodes.node_factory_floor_publish_effect.tracker_bundle_support import (
+    write_tracker_bundle,
+)
 from tests.nodes.node_floor_delegation_effect.support import (
     NOW,
     RT,
@@ -89,9 +92,7 @@ def test_the_publisher_serves_the_delegation_page_and_the_tracker(
     tmp_path: Path,
 ) -> None:
     home = _home(tmp_path)
-    target = home / RT.output_relpath
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(_tracker(red_scenario=True))
+    write_tracker_bundle(home, json.loads(_tracker(red_scenario=True)))
     served = _publish_and_read(
         tmp_path, ("delegation.html", "delegation-tracker.json", "publish-status.json")
     )
@@ -105,7 +106,7 @@ def test_the_publisher_serves_the_delegation_page_and_the_tracker(
     )
 
 
-def test_error_no_tracker_file_means_no_data_is_published_and_the_status_says_absent(
+def test_error_no_tracker_projection_is_served_as_unread(
     tmp_path: Path,
 ) -> None:
     _home(tmp_path)
@@ -113,8 +114,9 @@ def test_error_no_tracker_file_means_no_data_is_published_and_the_status_says_ab
         tmp_path, ("delegation.html", "delegation-tracker.json", "publish-status.json")
     )
     assert served["delegation.html"]  # the page is served, and draws its own failure
-    assert served["delegation-tracker.json"] == b""
-    assert json.loads(served["publish-status.json"])["delegation_tracker"] == "absent"
+    assert json.loads(served["delegation-tracker.json"])["unread"] is True
+    status = json.loads(served["publish-status.json"])["delegation_tracker"]
+    assert status.startswith("unread: ")
 
 
 HARNESS = textwrap.dedent(
