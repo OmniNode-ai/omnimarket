@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,6 +17,8 @@ from omnimarket.handlers.bus_record_reader_kafka import KafkaBusRecordReader
 from omnimarket.handlers.floor_projection import (
     change_publication,
     fold_publications,
+    load_bundle,
+    projection_payload,
 )
 from omnimarket.handlers.floor_projection.snapshot_source import (
     BusPositionSnapshotSource,
@@ -25,6 +28,9 @@ from omnimarket.models.floor_projection import (
     ModelFloorProjectionReadOverlay,
 )
 from omnimarket.models.model_bus_record import ModelBusRecord
+from omnimarket.nodes.node_floor_projection_read_effect import (
+    runtime_floor_projection_read as entry_point,
+)
 from omnimarket.nodes.node_floor_projection_read_effect.handlers import (
     handler_floor_projection_snapshot_read as position_read,
 )
@@ -228,3 +234,143 @@ def test_changes_whose_full_copy_is_older_than_the_bound_read_the_whole_topic(
 
     assert _bounded_read(log, monkeypatch) == ["h1", "h1"]
     assert log.whole_reads == 1
+
+
+def test_the_entry_point_reads_the_topic_by_position_without_a_listener(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    broker = Broker(
+        {
+            (TOPIC, 0): (
+                7,
+                [_envelope("h1", datetime.now(UTC) - timedelta(seconds=60))],
+            )
+        }
+    )
+    bus = _Bus()
+    overlay_path = tmp_path / "overlay.yaml"
+    overlay_path.write_text(
+        "bus: kafka\n"
+        "kafka_bootstrap: broker.invalid:9092\n"
+        "read_window_s: 0.5\n"
+        "projections:\n"
+        "  overlay_store_fleet:\n"
+        f"    topic: {TOPIC}\n"
+        "    max_age_s: 315360000\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONEX_FLOOR_PROJECTION_OVERLAY", str(overlay_path))
+
+    @contextlib.asynccontextmanager
+    async def open_bus(**_: Any) -> AsyncIterator[_Bus]:
+        yield bus
+
+    monkeypatch.setattr(position_read, "open_lane_bus", open_bus)
+    monkeypatch.setattr(entry_point, "open_lane_bus", open_bus)
+    monkeypatch.setattr(
+        position_read,
+        "bind_bus_record_reader",
+        lambda _bus: KafkaBusRecordReader(broker.consumer),
+    )
+
+    assert entry_point.main(["--home", str(tmp_path)]) == 0
+    bundle = load_bundle(
+        tmp_path / ".onex_state" / "floor-projection" / "projection-reads.json"
+    )
+    assert bundle is not None
+    assert (
+        projection_payload(bundle, "overlay_store_fleet", datetime.now(UTC)).producer
+        == "h1"
+    )
+    assert bus.subscribed == []
+
+
+def test_a_read_that_never_ends_stops_at_the_overlays_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NeverEnds:
+        async def read_since(self, topic: str, since: datetime) -> list[ModelBusRecord]:
+            await asyncio.Event().wait()
+            return []
+
+        async def read_to_end(self, topic: str) -> list[ModelBusRecord]:
+            await asyncio.Event().wait()
+            return []
+
+    @contextlib.asynccontextmanager
+    async def open_bus(**_: Any) -> AsyncIterator[None]:
+        yield None
+
+    monkeypatch.setattr(position_read, "open_lane_bus", open_bus)
+    monkeypatch.setattr(
+        position_read, "bind_bus_record_reader", lambda _bus: NeverEnds()
+    )
+    overlay = ModelFloorProjectionReadOverlay.model_validate(
+        {
+            "bus": "kafka",
+            "kafka_bootstrap": "broker.invalid:9092",
+            "read_window_s": 0.2,
+            "projections": {"overlay_store_fleet": {"topic": TOPIC, "max_age_s": 900}},
+        }
+    )
+
+    async def check() -> None:
+        task = asyncio.create_task(
+            position_read.HandlerFloorProjectionSnapshotRead(
+                overlay, {}, clock=lambda: NOW
+            ).publications(TOPIC)
+        )
+        done, _ = await asyncio.wait({task}, timeout=5)
+        if not done:
+            task.cancel()
+        assert done, "the read has no limit"
+        with pytest.raises(TimeoutError):
+            task.result()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("kafka_bootstrap", "expected_lane", "expected_bootstrap"),
+    [
+        ("broker.invalid:9092", None, "broker.invalid:9092"),
+        (None, "lane-a", None),
+    ],
+)
+def test_the_read_opens_the_broker_the_overlay_names(
+    monkeypatch: pytest.MonkeyPatch,
+    kafka_bootstrap: str | None,
+    expected_lane: str | None,
+    expected_bootstrap: str | None,
+) -> None:
+    broker = Broker({(TOPIC, 0): (7, [_envelope("h1", NOW - timedelta(seconds=60))])})
+    recorded: dict[str, Any] = {}
+
+    @contextlib.asynccontextmanager
+    async def open_bus(**kwargs: Any) -> AsyncIterator[None]:
+        recorded.update(kwargs)
+        yield None
+
+    monkeypatch.setattr(position_read, "open_lane_bus", open_bus)
+    monkeypatch.setattr(
+        position_read,
+        "bind_bus_record_reader",
+        lambda _bus: KafkaBusRecordReader(broker.consumer),
+    )
+    overlay = ModelFloorProjectionReadOverlay.model_validate(
+        {
+            "bus": "kafka",
+            "bus_lane": "lane-a",
+            "kafka_bootstrap": kafka_bootstrap,
+            "read_window_s": 5.0,
+            "projections": {"overlay_store_fleet": {"topic": TOPIC, "max_age_s": 900}},
+        }
+    )
+    source = position_read.HandlerFloorProjectionSnapshotRead(
+        overlay, {}, clock=lambda: WRITTEN
+    )
+    asyncio.run(source.publications(TOPIC))
+
+    assert recorded["bus"] == "kafka"
+    assert recorded["lane"] == expected_lane
+    assert recorded["kafka_bootstrap"] == expected_bootstrap
