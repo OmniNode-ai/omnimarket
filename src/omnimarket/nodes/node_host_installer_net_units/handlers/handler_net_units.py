@@ -292,10 +292,12 @@ class HandlerNetUnits:
         self.power_limits_reader = power_limits_reader
         self.secret_store: ModelSecretStoreOverlay | None = None
         self.overlay_units: dict[str, ModelNetUnitDeclaration] = {}
+        self.changes: list[str] = []
 
     # ------------------------------------------------------------------ entry
 
     def handle(self, request: ModelNetUnitsRequest) -> ModelNetUnitsResult:
+        self.changes = []
         try:
             if self.system() != "Linux":
                 raise RefusalError(
@@ -323,7 +325,13 @@ class HandlerNetUnits:
                 error=f"{refusal}\n",
             )
         except (OSError, ValueError, yaml.YAMLError) as exc:
-            return self.result(request, 1, error=f"{exc}\n")
+            return self.result(
+                request,
+                1,
+                out="".join(f"{line}\n" for line in self.changes),
+                error=f"{exc}\n",
+                changed=bool(self.changes),
+            )
 
     # ------------------------------------------------------------------ declaration
 
@@ -1624,6 +1632,10 @@ class HandlerNetUnits:
 
     def systemctl(self, *args: str) -> subprocess.CompletedProcess[str]:
         done = self.run([*self.sudo, "systemctl", *args])
+        if args[0] in ("start", "restart"):
+            self.changes.append(f"asked systemctl {' '.join(args)}")
+        elif done.returncode == 0:
+            self.changes.append(f"ran systemctl {' '.join(args)}")
         if (
             done.returncode == COMMAND_NOT_FINISHED
             and args[0] in ("start", "restart")
@@ -1721,6 +1733,7 @@ class HandlerNetUnits:
                 raise OSError(
                     f"install {path} failed ({done.returncode}): {done.stderr.strip()}"
                 )
+            self.changes.append(f"wrote {path}")
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         staged = path.with_name(path.name + ".new")
@@ -1729,6 +1742,7 @@ class HandlerNetUnits:
         if os.geteuid() == 0:
             os.chown(staged, 0, grp.getgrnam(group).gr_gid)
         os.replace(staged, path)
+        self.changes.append(f"wrote {path}")
 
     def remove(self, path: Path) -> None:
         if self.sudo:
@@ -1737,8 +1751,10 @@ class HandlerNetUnits:
                 raise OSError(
                     f"rm {path} failed ({done.returncode}): {done.stderr.strip()}"
                 )
+            self.changes.append(f"removed {path}")
             return
         path.unlink(missing_ok=True)
+        self.changes.append(f"removed {path}")
 
     @staticmethod
     def result(
