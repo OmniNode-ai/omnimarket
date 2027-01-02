@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeMergeTestDurations
+name: "node_merge_test_durations"
+contract_name: "node_merge_test_durations"
+node_name: "node_merge_test_durations"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Orders a test shard: pytest collects the planned files in folder order, so every
+  folder keeps its conftest fixtures, and starts the tests in the plan's order,
+  longest recorded file first. Pure: no clock, no I/O.
+input_model:
+  name: "ModelTestOrderRequest"
+  module: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_request"
+  description: "The planned files in start order and the file of each collected test."
+output_model:
+  name: "ModelTestOrderResult"
+  module: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_result"
+  description: "The collection order of the files and the start order of the tests."
+handler:
+  module: "omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations"
+  class: "HandlerMergeTestDurations"
+  input_model: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_request.ModelTestOrderRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  handlers:
+    - operation: "test_shard.order"
+      handler:
+        name: "HandlerMergeTestDurations"
+        module: "omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations"
+      input_model: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_request.ModelTestOrderRequest"
+      output_model: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_result.ModelTestOrderResult"
+      description: "Order the planned files of one shard."
+event_bus:
+  subscribe_topics:
+    - "onex.cmd.omnimarket.test-shard-order.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.test-shard-ordered.v1"
+terminal_event: "onex.evt.omnimarket.test-shard-ordered.v1"
+externally_consumed_topics:
+  - "onex.evt.omnimarket.test-shard-ordered.v1"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.cmd.omnimarket.test-shard-order.v1", operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.cmd.omnimarket.test-shard-order.v1", operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.evt.omnimarket.test-shard-ordered.v1", operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.evt.omnimarket.test-shard-ordered.v1", operation: DESCRIBE}
+# A request over the bus gets the order back as the terminal event. The two
+# full-suite steps of ci.yml load the handler module as a pytest plugin (`-p`)
+# inside the test process.
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.test-shard-order.v1"
+  callers:
+    - path: ".github/workflows/ci.yml"
+  on_demand:
+    command: "uv run onex node node_merge_test_durations --input <request.json>"
+    owner: "OmniNode Platform Team"
+lab_proof_surface:
+  runs_by: command
+  reason: "The change in the test steps is observed where pytest loads the handler module as a plugin in the test process."
+  substitute_proof:
+    how: "One full-suite test group run with the plugin on a lab host at the change's exact head, against the same group on dev"
+    host_classes: [lab]
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+runtime_profiles:
+  - main
+metadata:
+  description: "Collects a shard's test files in folder order and starts them longest first."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-28"
+  transport_type: kafka
+  tags:
+    - compute
+    - ci
+    - test-shards
+    - pure

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -113,6 +114,102 @@ def test_plan_balances_longest_first() -> None:
     weights = {"tests/big.py": 10.0, **{f"tests/s{i}.py": 1.0 for i in range(10)}}
     shards = planner.plan_shards(weights, 2)
     assert planner.shard_loads(weights, shards) == [10.0, 10.0]
+
+
+def test_each_group_is_listed_longest_first() -> None:
+    """Names sort against the seconds, so a listing by name is refused."""
+    weights = {
+        "tests/test_a.py": 1.0,
+        "tests/test_b.py": 5.0,
+        "tests/test_c.py": 9.0,
+        "tests/test_d.py": 5.0,
+        "tests/test_e.py": 2.0,
+    }
+    assert planner.plan_shards(weights, 1) == [
+        [
+            "tests/test_c.py",
+            "tests/test_b.py",
+            "tests/test_d.py",
+            "tests/test_e.py",
+            "tests/test_a.py",
+        ]
+    ]
+    for shard in planner.plan_shards(weights, 2):
+        assert shard == sorted(shard, key=lambda name: (-weights[name], name))
+
+
+def test_parallel_steps_hand_files_out_longest_first() -> None:
+    """``--dist loadfile`` reorders files by test count unless told not to."""
+    parallel = [
+        run
+        for step in _workflow()["jobs"]["test"]["steps"]
+        for run in [str(step.get("run", ""))]
+        if "--dist loadfile" in run
+    ]
+    assert len(parallel) == 2
+    for run in parallel:
+        command = run.split('uv run pytest "${together[@]}"', 1)[1]
+        assert "-n 4 --dist loadfile --no-loadscope-reorder" in command
+
+
+_ORDER_PLUGIN = (
+    "omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations"
+)
+
+
+def test_longest_first_steps_load_the_order_node() -> None:
+    """Both full-suite commands name files in plan order, so both need the node."""
+    steps = _workflow()["jobs"]["test"]["steps"]
+    (run,) = [s["run"] for s in steps if s.get("name") == "Run pytest (full suite)"]
+    commands = run.split('uv run pytest "${')[1:]
+    assert len(commands) == 2
+    for command in commands:
+        assert f"-p {_ORDER_PLUGIN}" in command
+
+
+@pytest.mark.parametrize("workers", ["0", "2"])
+def test_longest_first_keeps_a_folder_conftest(tmp_path: Path, workers: str) -> None:
+    """A file named between two files of a subfolder costs them its fixtures."""
+    sub = tmp_path / "tests" / "sub"
+    sub.mkdir(parents=True)
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (sub / "conftest.py").write_text(
+        "import pytest\n\n\n@pytest.fixture\ndef port():\n    return 1\n",
+        encoding="utf-8",
+    )
+    planned = ["tests/sub/test_b.py", "tests/test_c.py", "tests/sub/test_a.py"]
+    for name in planned:
+        args = "port" if "sub" in name else ""
+        (tmp_path / name).write_text(
+            f"def test_it({args}):\n    pass\n", encoding="utf-8"
+        )
+
+    def run(*extra: str) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+        return subprocess.run(
+            [
+                *(sys.executable, "-m", "pytest", *planned, *extra, "-v", "-n"),
+                *(workers, "--dist", "loadfile", "--no-loadscope-reorder"),
+                *("-p", "no:randomly"),
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    control = run()
+    assert "fixture 'port' not found" in control.stdout, control.stdout
+    ordered = run("-p", _ORDER_PLUGIN)
+    assert ordered.returncode == 0, ordered.stdout + ordered.stderr
+    if workers == "0":
+        ran = [
+            line.split("::", 1)[0]
+            for line in ordered.stdout.splitlines()
+            if "::test_it PASSED" in line
+        ]
+        assert ran == planned
 
 
 def test_verify_names_a_collected_file_that_is_in_no_shard() -> None:

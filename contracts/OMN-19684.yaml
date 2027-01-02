@@ -4,11 +4,17 @@ ticket_id: "OMN-19684"
 title: "omnimarket full-suite test shards are planned from committed per-file durations"
 summary: "The 20 full-suite shards run only the test files scripts/ci/merge_test_durations.py plans for them from the committed config/test_file_durations.json, so each shard collects only its own files, and the typecheck job proves the 20 plans partition the files pytest collects. The live shard spread is measured on first-attempt PR runs after merge."
 is_seam_ticket: false
-delivers: ["AC10"]
+delivers: ["AC9"]
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-longest-file-starts-first-ac9:
+      - label: AC9
+        criterion_hash: "sha256:d958e86f0ef59af20402e528c1f5021fee65a4b4f6c5da461d33b3b40280c090"
+        proposed_by: lane=q-shardorder-0424
+        accepted_by: lane=q-rd9353-2312
+        accepted_at: '2026-12-29T01:06:54Z'
     dod-eighteen-groups-ac10:
       - label: AC10
         criterion_hash: "sha256:a3cad4462f74ce63bfe7f32df319a580033059d1da0c1e0e5210156cca83f5b9"
@@ -58,6 +64,13 @@ requirements:
       - id: "AC6"
         statement: |-
           AC6: a button given longer words grows to hold them, and no screen sets a button label without asking for a new layout -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py -q --no-cov -k "grows_with_its_words or without_a_new_layout", red on the four screens at the merge base
+  - id: "req-shard-plan-longest-first"
+    statement: |-
+      A group's files start in the order of their recorded seconds, longest first, so the longest file does not start late and run alone at the end of the parallel pass. The files, the tests and the groups do not change.
+    acceptance:
+      - id: "AC9"
+        statement: |-
+          AC9: each group of the shard plan is listed longest recorded file first and both parallel pytest steps hand files out in that order -- falsifier: uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov -k longest_first fails at the merge base
   - id: "req-eighteen-test-groups"
     statement: |-
       The full suite on a pull request is cut into 18 test groups, and the selector policy's seconds per group follow the recorded total over that count.
@@ -146,3 +159,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-omn19684-privacy --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/e2e/test_only_own_models_omn26620_a32.py -q --no-cov -n 0"
         cwd: "."
+  - id: "dod-longest-file-starts-first-ac9"
+    description: "A group is listed longest recorded file first, both parallel steps pass --no-loadscope-reorder, and node_merge_test_durations keeps folder conftest fixtures under that order. Red on the planner and ci.yml at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov -k longest_first"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC9"]

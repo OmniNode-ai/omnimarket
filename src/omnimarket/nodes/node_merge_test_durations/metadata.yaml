@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_merge_test_durations
+version: "0.1.0"
+description: "Collects a test shard's files in folder order and starts them longest first"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_merge_test_durations: "omnimarket.nodes.node_merge_test_durations"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+  - "pytest>=8.4.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "ci", "test-shards", "pure"]
+pack: "validation"
+display_name: "Merge Test Durations"
+node_role: "compute"
