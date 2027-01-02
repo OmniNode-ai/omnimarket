@@ -324,6 +324,13 @@ def _identity_declared(environ: Mapping[str, str]) -> Iterator[None]:
 def resolve_bus_session_config(
     route: ModelBusSessionReadRoute, environ: Mapping[str, str]
 ) -> ModelKafkaEventBusConfig:
+    """Resolve the client config without opening a ledger session."""
+    return _session_binding(route, environ)[0]
+
+
+def _session_binding(
+    route: ModelBusSessionReadRoute, environ: Mapping[str, str] | None
+) -> tuple[ModelKafkaEventBusConfig, Path]:
     """The declared lane's broker config; the SASL identity from the environment when no client store holds one.
 
     A lab host or runtime container holds the lane's identity in KAFKA_SASL_USERNAME / KAFKA_SASL_PASSWORD and has no
@@ -338,11 +345,13 @@ def resolve_bus_session_config(
         raise ValueError("Work-ledger queries are enabled for the dev lane only")
     with _config_root_declared(route.workspace_config_root):
         selection, transport = resolve_lane_binding(route.bus_lane, environ=environ)
-    with _identity_declared(environ):
+    # Infra resolves the process default. Only overlay an explicitly supplied identity.
+    identity = {} if environ is None else environ
+    with _identity_declared(identity):
         config = lane_event_bus_config(selection, transport)
     if transport is None:
         username, password = (
-            environ.get(name, "").strip() for name in _SASL_ENVIRONMENT
+            identity.get(name, "").strip() for name in _SASL_ENVIRONMENT
         )
         if username and password:
             config = config.model_copy(
@@ -351,7 +360,7 @@ def resolve_bus_session_config(
                     "sasl_plain_password": password,
                 }
             )
-    return config
+    return config, selection.declared_in
 
 
 def build_point_read(
@@ -366,22 +375,24 @@ def build_point_read(
         from omnimarket.nodes.node_work_ledger_reader_effect.adapters.bus_session_point_read import (
             BusSessionPointRead,
             ProtocolBusQueryClient,
+            open_reader_session,
         )
 
-        def factory() -> ProtocolBusQueryClient:
+        def factory(config: ModelKafkaEventBusConfig) -> ProtocolBusQueryClient:
             # Imported here so a host that never uses this route imports nothing from infra.
             from omnibase_infra.handlers.handler_work_ledger_query import (
                 HandlerWorkLedgerQuery,
             )
 
-            return HandlerWorkLedgerQuery(
-                resolve_bus_session_config(
-                    route, os.environ if environ is None else environ
-                )
-            )
+            return HandlerWorkLedgerQuery(config)
 
         return BusSessionPointRead(
-            factory,
+            lambda: open_reader_session(
+                *_session_binding(route, environ),
+                route.bus_lane,
+                route.timeout_seconds,
+                client_factory=factory,
+            ),
             route.timeout_seconds,
             stamp_deadline=route.stamp_deadline,
             sender=sender,
