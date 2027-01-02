@@ -7,6 +7,7 @@ delivers:
 - AC7
 - AC11
 - AC13
+- AC15
 is_seam_ticket: false
 interface_change: false
 requirements:
@@ -30,6 +31,11 @@ requirements:
   acceptance:
   - id: AC13
     statement: "AC13: the hand-over check runs each test check that a new or changed evidence item binds against the merge base and refuses one that passes there, so the refusal is known before the pull request is marked ready -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k merge_base_control fails at the merge base"
+- id: req-omn24650-type-check-seed-age
+  statement: A stored mypy cache seed older than the current base commit is made again by the pre-push type check.
+  acceptance:
+  - id: AC15
+    statement: "AC15: the pre-push type check on a lab host does not start from a stored cache seed that the base branch has left behind: a seed older than the current base commit is made again before it is used, when a timing on one lab host at one head shows the current seed makes the check slower than a current one -- falsifier: uv run pytest tests -q -k mypy_cache_seed, with a planted seed older than the base, failing at the merge base"
 evidence_requirements:
 - kind: tests
   description: The queue-load test over a throwaway clone that holds this repository's own pre-commit config.
@@ -129,4 +135,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'uv run --locked python -c "from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import pytest_run; assert pytest_run(''uv run --no-project python -m pytest t.py'').launcher"'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac15-mypy-seed-age
+  description: A planted seed older than the base commit is made again before the type check starts from it, and a seed no older than the base is used as it is, also with HEAD ahead of the base. Fails at the merge base, where the check starts from the older seed.
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_commit_hook_scope_omn26925.py -k mypy_cache_seed -q --no-cov --refuse-skips
     cwd: ${OMNI_HOME}/omnimarket
