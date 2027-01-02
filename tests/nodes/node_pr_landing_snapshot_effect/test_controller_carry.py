@@ -517,3 +517,112 @@ def test_error_chain_an_unreadable_sidecar_is_an_unread_controller_state_never_a
         )
         with pytest.raises(SnapshotSourceError, match=r"sidecar\.json"):
             source.read_carry()
+
+
+def _finished_copy_overlay(directory: Path, **extra: object) -> ModelSnapshotOverlay:
+    """A cutover overlay that names the finished-tick copy beside the controller's four files."""
+    return ModelSnapshotOverlay.model_validate(
+        {
+            **overlay().model_dump(exclude_unset=True),
+            "controller_facts_path": str(directory / "last-facts.json"),
+            "controller_finished_facts_path": str(directory / "finished-facts.json"),
+            "controller_ticks_path": str(directory / "ticks.jsonl"),
+            "controller_decisions_path": str(directory / "decisions.jsonl"),
+            "controller_sidecar_path": str(directory / "sidecar.json"),
+            "controller_max_age_seconds": 900,
+            "controller_tail_bytes": 65536,
+            "external_blocker_kinds": ["upstream_open"],
+            "external_blocker_unbounded_kinds": ["upstream_open"],
+            "external_gate_hours": 1.0,
+            **extra,
+        }
+    )
+
+
+def _open_tick_with_finished_copy(directory: Path) -> None:
+    """The controller's tick 6 is open (its facts written) and the copy holds finished tick 5."""
+    facts, _, _ = write_controller_state(directory)
+    (directory / "finished-facts.json").write_text(facts.read_text(), encoding="utf-8")
+    moved = ModelLandingFacts.model_validate_json(facts.read_text())
+    facts.write_text(
+        moved.model_copy(update={"tick": CONTROLLER_TICK + 1}).model_dump_json(),
+        encoding="utf-8",
+    )
+
+
+def _finished_source(cutover: ModelSnapshotOverlay) -> LandingCarryStateDirSource:
+    source = build_controller_source(cutover, now=lambda: T, facts_source=None)
+    assert isinstance(source, LandingCarryStateDirSource)
+
+    def sleep(_seconds: float) -> None:
+        raise AssertionError("the pass waited although a finished copy is named")
+
+    source._sleep = sleep
+    return source
+
+
+def test_tick_open_is_not_waited_for_when_the_finished_copy_is_named(
+    tmp_path: Path,
+) -> None:
+    """The measured window (p90 302 s) is longer than any wait the pass can have (OMN-28101)."""
+    _open_tick_with_finished_copy(tmp_path)
+    got = _finished_source(_finished_copy_overlay(tmp_path)).read_carry()
+    assert got.controller_tick == CONTROLLER_TICK
+    assert [r.subject for r in got.logged] == [f"{REPO}#714"]
+
+
+def test_tick_open_finished_copy_reads_past_newer_and_tickless_rows(
+    tmp_path: Path,
+) -> None:
+    """A later row (a newer tick's, or an UNKNOWN or DEFERRED receipt with no tick) does not hide tick 5."""
+    _open_tick_with_finished_copy(tmp_path)
+    with (tmp_path / "ticks.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write('{"ts": "2026-11-11T02:01:00Z", "tick": 6}\n')
+        fh.write('{"ts": "2026-11-11T02:02:00Z", "status": "DEFERRED"}\n')
+    got = _finished_source(_finished_copy_overlay(tmp_path)).read_carry()
+    assert got.controller_tick == CONTROLLER_TICK
+
+
+def test_tick_open_finished_copy_without_its_tick_row_is_unread(tmp_path: Path) -> None:
+    _open_tick_with_finished_copy(tmp_path)
+    (tmp_path / "ticks.jsonl").write_text(
+        '{"ts": "2026-11-11T02:00:00Z", "tick": 4}\n', encoding="utf-8"
+    )
+    with pytest.raises(SnapshotSourceError, match=r"no tick-log row for tick 5"):
+        _finished_source(_finished_copy_overlay(tmp_path)).read_carry()
+
+
+def test_tick_open_finished_copy_missing_is_unread_never_the_open_facts(
+    tmp_path: Path,
+) -> None:
+    write_controller_state(tmp_path)
+    with pytest.raises(SnapshotSourceError, match=r"finished-facts.json unreadable"):
+        _finished_source(_finished_copy_overlay(tmp_path)).read_carry()
+
+
+def test_finished_copy_refuses_a_decision_tail_that_starts_after_its_tick(
+    tmp_path: Path,
+) -> None:
+    """A tail holding only the open tick's rows would read the finished tick as having decided nothing."""
+    _open_tick_with_finished_copy(tmp_path)
+    newer = (
+        '{"ts": "2026-11-11T02:01:00Z", "tick": 6, "kind": "merge", '
+        f'"subject": "{REPO}#800", "outcome": "merged"}}\n'
+    )
+    (tmp_path / "decisions.jsonl").write_text(newer * 30, encoding="utf-8")
+    with pytest.raises(SnapshotSourceError, match=r"do not reach back before tick 5"):
+        _finished_source(
+            _finished_copy_overlay(tmp_path, controller_tail_bytes=1024)
+        ).read_carry()
+
+
+def test_the_finished_copy_key_needs_the_controller_fields() -> None:
+    with pytest.raises(
+        ValueError, match=r"controller_finished_facts_path needs the controller"
+    ):
+        ModelSnapshotOverlay.model_validate(
+            {
+                **overlay().model_dump(exclude_unset=True),
+                "controller_finished_facts_path": "$HOME/finished-facts.json",
+            }
+        )

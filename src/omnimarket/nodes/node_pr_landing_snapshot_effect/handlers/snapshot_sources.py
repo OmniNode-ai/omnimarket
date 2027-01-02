@@ -276,9 +276,11 @@ class LandingCarryStateDirSource:
         facts_source: LandingFactsFileSource | None = None,
         tick_open_wait_seconds: int = 0,
         tick_open_poll_seconds: int = 1,
+        finished_copy: bool = False,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._finished_copy = finished_copy
         self._tick_open_wait = tick_open_wait_seconds
         self._tick_open_poll = tick_open_poll_seconds
         self._sleep = sleep
@@ -333,8 +335,28 @@ class LandingCarryStateDirSource:
                     raise exc from None
                 self._sleep(self._tick_open_poll)
 
+    def _read_finished_copy(self) -> tuple[ModelLandingFacts, dict[str, Any]]:
+        """The published finished-tick copy and the tick-log row of its tick (OMN-28101).
+
+        The controller publishes the copy after it appends the tick's row, so the copy is finished by
+        construction and nothing is waited for. The row need not be the last one: a newer tick may have
+        finished between the two writes, and a refused or deferred tick appends a row that names no tick.
+        """
+        facts = self._facts.read_current()
+        ticks, _ = _jsonl_tail_rows(self._ticks, self._tail_bytes, missing_ok=False)
+        for row in reversed(ticks):
+            if row.get("tick") == facts.tick:
+                return facts, row
+        raise SnapshotSourceError(
+            f"{self._ticks} holds no tick-log row for tick {facts.tick} in its last {self._tail_bytes} bytes"
+        )
+
     def read_carry(self) -> ModelLandingControllerCarry:
-        facts, last = self._read_finished_waiting()
+        facts, last = (
+            self._read_finished_copy()
+            if self._finished_copy
+            else self._read_finished_waiting()
+        )
         try:
             at = datetime.strptime(str(last.get("ts")), _STAMP).replace(tzinfo=UTC)
         except ValueError:
@@ -352,7 +374,8 @@ class LandingCarryStateDirSource:
         if (
             not decisions_whole
             and decision_rows
-            and decision_rows[0].get("tick") == facts.tick
+            and isinstance(first_tick := decision_rows[0].get("tick"), int)
+            and first_tick >= facts.tick
         ):
             # the tail starts inside the tick's own rows: rows of the tick may lie before it
             raise SnapshotSourceError(
@@ -563,7 +586,9 @@ def build_controller_source(
         and overlay.controller_tail_bytes
     ):
         return None
-    facts_path = resolve_path(overlay.controller_facts_path)
+    facts_path = resolve_path(
+        overlay.controller_finished_facts_path or overlay.controller_facts_path
+    )
     return LandingCarryStateDirSource(
         facts_path,
         resolve_path(overlay.controller_ticks_path),
@@ -577,6 +602,7 @@ def build_controller_source(
         else None,
         tick_open_wait_seconds=overlay.controller_tick_open_wait_seconds or 0,
         tick_open_poll_seconds=overlay.controller_tick_open_poll_seconds or 1,
+        finished_copy=overlay.controller_finished_facts_path is not None,
     )
 
 
