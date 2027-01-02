@@ -16,6 +16,8 @@ only a lab reading does (``sprint_closer_lab_reading``).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from temporalio import workflow
 
 # The package __init__ imports this module inside the Temporal workflow sandbox; the proof rules module runs git.
@@ -26,20 +28,34 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     EnumRecordedRunReason,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
-    answering_checks,
-    describe_targets,
+    IGNORED_SETTINGS,
+    differing_options,
+    read_prefix,
+    run_segments,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
     judge_lab_readings,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_prefix import (
+    compare,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models.model_prefix import (
+    EnumComparison,
+    ModelPrefix,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
     EnumCloserRefusal,
     EnumCloserVerdict,
     EnumFalsifierKind,
+    ModelCheckResult,
+    ModelCriterionFalsifier,
     ModelEligibility,
+    ModelTestTarget,
     ModelTicketEvidence,
 )
+
+BEHAVIOR_PROOF_CLASS = "behavior"
 
 
 def _with_recorded_runs(ev: ModelTicketEvidence) -> ModelTicketEvidence:
@@ -179,6 +195,96 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
     )
 
 
+def _targets_run_as_asked(
+    command: str, asked: ModelPrefix | None, options: Sequence[str]
+) -> tuple[ModelTestTarget, ...]:
+    return tuple(
+        target
+        for segment in run_segments(command)
+        if segment.tests
+        and compare(asked, segment.settings, IGNORED_SETTINGS) is EnumComparison.SAME
+        and segment.options == tuple(options)
+        for target in segment.targets
+    )
+
+
+def _covers(ran: ModelTestTarget, asked: ModelTestTarget) -> bool:
+    return (
+        (ran.path == asked.path or asked.path.startswith(f"{ran.path}/"))
+        and ran.node in ("", asked.node)
+        and ran.keyword in ("", asked.keyword)
+        and ran.marker in ("", asked.marker)
+    )
+
+
+def _passing_bound_checks(
+    falsifier: ModelCriterionFalsifier, checks: Sequence[ModelCheckResult]
+) -> list[ModelCheckResult]:
+    return [
+        check
+        for check in checks
+        if check.status is EnumCheckStatus.PASS
+        and check.proof_class == BEHAVIOR_PROOF_CLASS
+        and falsifier.label in check.binds
+        and (not falsifier.repository or falsifier.repository in check.repositories)
+    ]
+
+
+def answering_checks(
+    falsifier: ModelCriterionFalsifier, checks: Sequence[ModelCheckResult]
+) -> tuple[str, ...] | None:
+    """The ids of the passing bound checks that answer the falsifier, or None when the closer cannot tell."""
+    if falsifier.kind is not EnumFalsifierKind.TEST_RUN or not falsifier.targets:
+        return None
+    asked_settings = read_prefix(falsifier.settings, ran=False)
+    ran = [
+        (check.evidence_id, target)
+        for check in _passing_bound_checks(falsifier, checks)
+        for command in check.test_commands
+        for target in _targets_run_as_asked(command, asked_settings, falsifier.options)
+    ]
+    ids: list[str] = []
+    for asked in falsifier.targets:
+        answer = next((i for i, target in ran if _covers(target, asked)), None)
+        if answer is None:
+            return None
+        if answer not in ids:
+            ids.append(answer)
+    return tuple(ids)
+
+
+def _other_options(
+    falsifier: ModelCriterionFalsifier, checks: Sequence[ModelCheckResult]
+) -> tuple[str, ...]:
+    """The options that differ on a passing bound run of an asked test, so that a refusal can name them."""
+    return tuple(
+        sorted(
+            {
+                name
+                for check in _passing_bound_checks(falsifier, checks)
+                for command in check.test_commands
+                for segment in run_segments(command)
+                if any(
+                    _covers(target, asked)
+                    for target in segment.targets
+                    for asked in falsifier.targets
+                )
+                for name in differing_options(falsifier.options, segment.options)
+            }
+        )
+    )
+
+
+def describe_targets(targets: Sequence[ModelTestTarget]) -> str:
+    return ", ".join(
+        t.path
+        + (f"::{t.node}" if t.node else "")
+        + (f" -k {t.keyword}" if t.keyword else "")
+        + (f" -m {t.marker}" if t.marker else "")
+        for t in targets
+    )
+
+
 def _falsifiers(
     ev: ModelTicketEvidence, bound: dict[str, list[str]]
 ) -> tuple[list[str], list[str]]:
@@ -203,9 +309,11 @@ def _falsifiers(
         ids = answering_checks(falsifier, ev.checks)
         if ids is None:
             where = f" in {falsifier.repository}" if falsifier.repository else ""
+            named = ", ".join(_other_options(falsifier, ev.checks))
+            other = f"; a passing run had other options: {named}" if named else ""
             unanswered.append(
                 f"{label} is open: no passing behaviour check bound to it ran "
-                f"{describe_targets(falsifier.targets)}{where}, which its falsifier names"
+                f"{describe_targets(falsifier.targets)}{where}, which its falsifier names{other}"
             )
             continue
         answered.append(f"{label} falsifier answered by {', '.join(ids)}")

@@ -9,7 +9,8 @@ undetermined falsifier leaves its criterion open.
 
 A check answers a test falsifier only when it passed, dod_verify classed it as behaviour-proving, and the commands it
 ran cover every target the falsifier names: the same path or a directory above it, with no narrower ``-k``, ``-m`` or
-node selection, and only when the settings in front of it are the settings the falsifier asked for.
+node selection, only when the settings in front of it are the settings the falsifier asked for, and only when the options of
+``uv run`` that can change which tests run or against which code are the options it asked for (OMN-28583).
 
 The rules for those settings, as frozen:
 
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections import Counter
 from collections.abc import Sequence
 from contextlib import suppress
 from typing import NamedTuple
@@ -47,14 +49,10 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_prefix import (
     ModelPrefix,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
-    EnumCheckStatus,
     EnumFalsifierKind,
-    ModelCheckResult,
     ModelCriterionFalsifier,
     ModelTestTarget,
 )
-
-BEHAVIOR_PROOF_CLASS = "behavior"
 
 _CRITERION_LINE = re.compile(
     r"^\s*[-*]\s*\[[ xX]\]\s*\**\s*(AC\d+)\b(?P<text>.*)$", re.MULTILINE
@@ -64,12 +62,85 @@ _INTEGRATED = re.compile(r"[\s*:.)\]\-\u2013\u2014]*integrated\**\s*:", re.IGNOR
 _MARKER = re.compile(r"(?is).*(?:\bfalsifier\s*:|\bfalsified by\b)")
 _LINK = re.compile(r"\[([^\]]*)\]\(<?[^)]*>?\)")
 _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!~|<>])")
-# The head of a test command: pytest, alone or behind ``uv run`` and its options, or ``python -m``.
-_HEAD = re.compile(
-    r"^(?:uv run(?: (?:--frozen|--no-sync|--locked|--isolated|--all-extras)"
-    r"| (?:--project|--extra|--group|--directory|--with|--python) [\w./-]+)* )?"
-    r"(?:python3? -m )?pytest(?= |$)"
+# Options of ``uv run`` that change nothing about which tests run or against which code, so they are not compared.
+_DROPPED_UV_FLAGS = (
+    "--frozen",
+    "--no-sync",
+    "--locked",
+    "--isolated",
+    "--offline",
+    "--quiet",
+    "--verbose",
+    "-q",
+    "-v",
 )
+# Options that can change which tests run or against which code: compared between what was asked and what ran. Any
+# option in neither set is not understood.
+_COMPARED_UV_FLAGS = (
+    "--no-project",
+    "--all-extras",
+    "--no-dev",
+    "--only-dev",
+    "--no-editable",
+)
+_COMPARED_UV_VALUES = (
+    "--with-requirements",
+    "--with-editable",
+    "--with",
+    "--python-preference",
+    "--python",
+    "-p",
+    "--project",
+    "--directory",
+    "--env-file",
+    "--extra-index-url",
+    "--extra",
+    "--group",
+    "--package",
+    "--index-url",
+    "--index",
+    "--find-links",
+    "--constraint",
+    "--override",
+    "--resolution",
+    "--prerelease",
+)
+_UV_OPTION = (
+    rf"(?P<name>{'|'.join(_COMPARED_UV_VALUES)})(?:=| )(?P<value>[\w./-]+)"
+    rf"|(?P<flag>{'|'.join(_COMPARED_UV_FLAGS + _DROPPED_UV_FLAGS)})"
+)
+_ONE_UV_OPTION = re.compile(rf" (?:{_UV_OPTION})(?= |$)")
+# The head of a test command: pytest, alone or behind ``uv run`` and its options, or ``python -m``. ``-B`` (write no
+# bytecode) and ``-u`` (unbuffered) are the options of python itself that change no test.
+_HEAD = re.compile(
+    r"^(?:uv run(?P<options>(?: (?:"
+    + _UV_OPTION.replace("?P<name>", "?:")
+    .replace("?P<value>", "?:")
+    .replace("?P<flag>", "?:")
+    + r"))*) )?"
+    r"(?:python3? (?:-[Bu] )*-m )?pytest(?= |$)"
+)
+
+
+def _head_options(head: re.Match[str]) -> tuple[str, ...]:
+    """The compared options of a test command's head, in one spelling and one order."""
+    found: list[str] = []
+    for option in _ONE_UV_OPTION.finditer(head.group("options") or ""):
+        flag = option.group("flag")
+        if flag is None:
+            name = "--python" if option.group("name") == "-p" else option.group("name")
+            found.append(f"{name}={option.group('value').removeprefix('./')}")
+        elif flag in _COMPARED_UV_FLAGS:
+            found.append(flag)
+    return tuple(sorted(found))
+
+
+def differing_options(asked: Sequence[str], ran: Sequence[str]) -> tuple[str, ...]:
+    """The names of the options one side has and the other side does not have with the same value."""
+    differing = (Counter(asked) - Counter(ran)) + (Counter(ran) - Counter(asked))
+    return tuple(sorted({option.partition("=")[0] for option in differing}))
+
+
 # Options that change what is printed or how the run is scheduled, never which tests run.
 _PLAIN_FLAGS = frozenset(
     {
@@ -91,6 +162,7 @@ _VALUE_FLAGS = frozenset({"-p", "-n"})
 # The settings the closer does not compare: they change nothing about which tests run or how they are judged.
 IGNORED_SETTINGS = frozenset({"PYTHONDONTWRITEBYTECODE"})
 NO_TEST_COMMAND = "no_test_command"
+OPTION_DIFFERS = "option_differs"
 # The one earlier step, beside an understood test call, after which a later test is still read.
 _PLAIN_CD = re.compile(r"\s*cd[ \t]+[A-Za-z0-9_./][A-Za-z0-9_./-]*[ \t]*")
 # A prefix that is written as settings, so a refusal can say that the settings are what was not read.
@@ -332,6 +404,7 @@ def parse_falsifier(label: str, falsifier: str) -> ModelCriterionFalsifier:
         targets=targets,
         repository=repository,
         settings=settings.strip(),
+        options=_head_options(head),
     )
 
 
@@ -426,6 +499,7 @@ class _Segment(NamedTuple):
     tests: bool
     settings: ModelPrefix | None
     targets: tuple[ModelTestTarget, ...]
+    options: tuple[str, ...] = ()
 
 
 def _targets_of(test_command: str) -> tuple[ModelTestTarget, ...]:
@@ -454,34 +528,67 @@ def _ran(command: str) -> list[_Segment] | None:
         if not held:
             with suppress(ValueError):  # a time limit too long to be read as a number
                 settings = read_prefix(segment[:start], ran=True)
-        found.append(_Segment(True, settings, _targets_of(segment[start:])))
+        head = _HEAD.match(segment[start:])
+        found.append(
+            _Segment(
+                True,
+                settings,
+                _targets_of(segment[start:]),
+                _head_options(head) if head else (),
+            )
+        )
         held = settings is None
     return found
 
 
-def _asked_settings(command: str) -> ModelPrefix | None:
-    """The settings an asked command puts in front of its test, or None when they are not understood."""
+def _asked_test(command: str) -> tuple[ModelPrefix | None, tuple[str, ...]]:
+    """The settings and the compared options an asked command puts around its test; no settings when not understood."""
     held = False
     for segment, starts in _segments(command) or []:
         start = _test_start(segment, starts)
         if start is None:
             held = held or not _PLAIN_CD.fullmatch(segment)
             continue
-        return None if held else read_prefix(segment[:start], ran=False)
-    return None
+        head = _HEAD.match(segment[start:])
+        if held or head is None:
+            break
+        return read_prefix(segment[:start], ran=False), _head_options(head)
+    return None, ()
 
 
 def judge_wrapping(asked: str, ran: str, ignored: frozenset[str]) -> tuple[str, ...]:
-    """One answer for each segment of the ran command, saying why it does or does not stand for the asked one."""
-    wanted = _asked_settings(asked)
+    """One answer for each segment of the ran command, saying why it does or does not stand for the asked one.
+
+    A segment whose settings agree and whose options do not is answered ``option_differs:`` and the option names.
+    """
+    wanted, options = _asked_test(asked)
     segments = _ran(ran)
     if segments is None:
         return (compare(wanted, None, ignored).value,)
-    return tuple(
-        compare(wanted, segment.settings, ignored).value
-        if segment.tests
-        else NO_TEST_COMMAND
-        for segment in segments
+    answers: list[str] = []
+    for segment in segments:
+        if not segment.tests:
+            answers.append(NO_TEST_COMMAND)
+            continue
+        answer = compare(wanted, segment.settings, ignored)
+        differing = differing_options(options, segment.options)
+        if answer is EnumComparison.SAME and differing:
+            answers.append(f"{OPTION_DIFFERS}:{','.join(differing)}")
+        else:
+            answers.append(answer.value)
+    return tuple(answers)
+
+
+def run_segments(command: str) -> list[_Segment]:
+    """What each segment of a command that ran is known to be; none when the whole is not understood."""
+    return _ran(command) or []
+
+
+def is_test_command(command: str) -> bool:
+    """Whether the closer reads a command, as it would run, as holding an understood test call."""
+    return any(
+        segment.tests and segment.settings is not None
+        for segment in run_segments(command)
     )
 
 
@@ -499,71 +606,14 @@ def command_targets(command: str) -> tuple[ModelTestTarget, ...]:
     )
 
 
-def _targets_run_as_asked(
-    command: str, asked: ModelPrefix | None
-) -> tuple[ModelTestTarget, ...]:
-    return tuple(
-        target
-        for segment in _ran(command) or []
-        if segment.tests
-        and compare(asked, segment.settings, IGNORED_SETTINGS) is EnumComparison.SAME
-        for target in segment.targets
-    )
-
-
-def _covers(ran: ModelTestTarget, asked: ModelTestTarget) -> bool:
-    return (
-        (ran.path == asked.path or asked.path.startswith(f"{ran.path}/"))
-        and ran.node in ("", asked.node)
-        and ran.keyword in ("", asked.keyword)
-        and ran.marker in ("", asked.marker)
-    )
-
-
-def answering_checks(
-    falsifier: ModelCriterionFalsifier, checks: Sequence[ModelCheckResult]
-) -> tuple[str, ...] | None:
-    """The ids of the passing bound checks that answer the falsifier, or None when the closer cannot tell."""
-    if falsifier.kind is not EnumFalsifierKind.TEST_RUN or not falsifier.targets:
-        return None
-    asked_settings = read_prefix(falsifier.settings, ran=False)
-    ran = [
-        (check.evidence_id, target)
-        for check in checks
-        if check.status is EnumCheckStatus.PASS
-        and check.proof_class == BEHAVIOR_PROOF_CLASS
-        and falsifier.label in check.binds
-        and (not falsifier.repository or falsifier.repository in check.repositories)
-        for command in check.test_commands
-        for target in _targets_run_as_asked(command, asked_settings)
-    ]
-    ids: list[str] = []
-    for asked in falsifier.targets:
-        answer = next((i for i, target in ran if _covers(target, asked)), None)
-        if answer is None:
-            return None
-        if answer not in ids:
-            ids.append(answer)
-    return tuple(ids)
-
-
-def describe_targets(targets: Sequence[ModelTestTarget]) -> str:
-    return ", ".join(
-        t.path
-        + (f"::{t.node}" if t.node else "")
-        + (f" -k {t.keyword}" if t.keyword else "")
-        + (f" -m {t.marker}" if t.marker else "")
-        for t in targets
-    )
-
-
 __all__ = [
-    "answering_checks",
     "command_targets",
     "compare",
-    "describe_targets",
+    "differing_options",
+    "is_test_command",
     "judge_wrapping",
     "parse_falsifier",
     "parse_falsifiers",
     "read_prefix",
+    "run_segments",
 ]
