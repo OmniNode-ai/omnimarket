@@ -30,3 +30,7 @@ class ModelLaneCloseoutRequest(BaseModel):
         default=True,
         description="False runs the guard and the WIP push only (a dry closeout).",
     )
+    work_preserved: bool = Field(
+        default=False,
+        description="The caller read this tree's work itself and holds a read-back copy of all of it, or found none: the guard pushes nothing and judges nothing.",
+    )

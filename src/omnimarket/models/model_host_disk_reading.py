@@ -131,6 +131,8 @@ class ModelHostDiskRead(_Frozen):
     ended_jobs: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
     #: Job names and tickets with an open claim. A folder carrying one is never taken (OMN-28167).
     open_jobs: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
+    #: The work record could not be read, so ended and open jobs above are unknown, not empty.
+    jobs_unread: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class ModelHostDiskReadFailed(_Frozen):

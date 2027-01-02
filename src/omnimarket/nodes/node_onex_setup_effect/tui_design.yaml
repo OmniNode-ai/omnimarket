@@ -2772,6 +2772,38 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.12"
+    summary: A model can read your open project, and onex hides the keys and passwords it recognizes.
+    news:
+      - "You may have to replace keys: read the Changelog"
+      - "Models read your project, known secrets hidden"
+      - "Your own server can answer Cloud tasks on DEV"
+    changes:
+      - "In onex 0.0.4 to 0.0.11 a model could open text files in the folder where onex ran and in the folders below it. Keys and passwords in them were not hidden. In 0.0.4 to 0.0.8 it could also open secret files such as .env or an SSH key. In those versions onex ran in your home folder when Claude Code passed your prompt on by itself, and when onex tested a model."
+      - "If you used 0.0.4 to 0.0.11 with a model of a cloud provider, replace the keys and passwords in the text files of those folders. If onex ran in your home folder with 0.0.4 to 0.0.8, also when you started it there yourself, replace your SSH keys, the keys in .env files there, and the keys and sign-ins that programs such as aws, npm or onex saved there as text. Do the same for keys and passwords in files that you sent with @ to OmniNode Cloud."
+      - "In these tasks onex now refuses known secret files and hides the keys and passwords it recognizes, but it cannot recognize every one."
+      - "If you gave onex an API key from a file or a pipe with more than one line, make a new key at that provider and delete the old one there. Earlier versions could write such a key into the run records on your computer and show it in the output. onex now refuses such a key."
+      - "A prompt that Claude Code hands to onex can now read the files of the open project, as onex delegate and the onex TUI already could. In all three, onex now hides the keys and passwords it recognizes in them, and refuses a file it cannot check."
+      - "What a model reads goes to that model's provider. If onex should use only models that you run yourself, choose Use only my models in [[cmd:/privacy]]. A model cannot open files by itself in Cloud tasks, in your home folder, or on an Anthropic key, unless you saved the key with --plan api. Files that you name with @ in the onex TUI go along with the task, also to the cloud."
+      - "onex cannot recognize every secret. Mail addresses and phone numbers are not hidden."
+      - "When a provider does not offer a model to your key, onex on this computer asks that model once and goes on with the next one on your list. A refused key or an empty balance still ends the task. Cloud tasks do the same on DEV."
+      - "When a model of your list gave no answer to a Cloud task on DEV, onex --dev cloud delegate says in the terminal which model answered, and which ones were asked before it and why they did not."
+      - "A Cloud task that failed now says why and what to do next, in the terminal, in the onex TUI and in Claude Code. When onex does not know the cause, it says so and names the run."
+      - "onex --dev cloud connect lets a model server on your computer answer Cloud tasks of your account. If you connect two computers, only one of them gets the tasks. onex asks first, and the server's address and key stay on your computer. Keep the command running: if the computer is switched off, Cloud tasks can fail for up to 15 minutes. It works on DEV only."
+      - "In [[cmd:/config]] the key n does the same for your own server, and disconnects it again. The server stays connected while onex is open."
+      - "onex models cloud shows which providers are on this computer, in the cloud or in both. onex models cloud add sends one tested key to the cloud after a yes. It is then used for everyone in your account and replaces an earlier key of that provider. [[cmd:/config]] asks the same after a key passes its test."
+      - "[[cmd:/config]] and onex models list also say for each provider if it is on this computer, in the cloud or in both. On DEV, onex models cloud order compares the models of a provider here and in the cloud, and asks before it changes one of the two lists. If the two lists were the same and you then change the models here, onex changes them in the cloud too, for everyone in your account, without asking."
+      - "A saved Anthropic key now works; in 0.0.11 its tasks failed unless you had saved it with --plan api. onex also follows the current documents of the ten providers in [[cmd:/config]] for requests, answers and model menus."
+      - "onex now asks Z.AI about a key also when you name its plan. A key that Z.AI marks as a Coding Plan key is not saved, and onex says when Z.AI reports that credit is missing. When Z.AI gives no clear answer, the key is saved under the plan you named."
+      - "onex no longer uses ClinePass and DevPass. If you saved a key for one of them, add another provider with onex models add. onex secret list shows the old key as llm.cline-pass.api_key or llm.llmgateway.api_key, and onex secret delete with that name removes it."
+      - "The price that OpenRouter, OpenCode and OpenCode Go publish comes before a fixed one. Run onex models refresh-prices once to load these prices. When nobody knows a cost, onex says so and books no saving."
+      - "The onex TUI follows a sign-in or sign-out made in another window and says what it means. In a terminal, onex commands show DEV or STAGING when you use one of them, and name the page where a cloud key is made."
+      - "Claude Code now gets every answer whole. A long one comes in numbered parts: the first at once, the others with your next prompts."
+      - "When a Cloud task has ended but its result does not arrive, onex now says so. In the terminal it names the command that gets the result later, and the onex TUI sends you to your dashboard. onex cloud status names the next step when the saved cloud address is damaged."
+      - "When the cloud took a task from Claude Code and its answer did not arrive, onex 0.0.11 could run it on your computer as well, and you could pay twice. onex now runs it there only when the cloud did not take it, or when the cloud reports no used tokens because it found no provider key or your team's server has no public address. Otherwise it says why the task failed or where to look."
+      - "[[key:esc]] on a Cloud task in the onex TUI now says that onex stopped waiting, and that the task may still run and cost money."
+      - "Closing Settings while it reads your account no longer ends onex."
+      - "onex now installs omnimarket 0.4.370."
   - version: "0.0.11"
     summary: More kinds of keys in a prompt stay with Claude Code.
     news:

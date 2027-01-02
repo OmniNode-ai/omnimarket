@@ -4,9 +4,13 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC908: the temp-directory retention pass keeps and reports an entry whose own name, or any name
-  inside it, holds a word of the sensitive-name list, and keeps an entry whose inside cannot be read.
-delivers: ["AC908"]
+  This change delivers AC908: the temp-directory retention pass keeps whole, and reports by kind, an entry that holds a
+  database file at any depth, a restore-like name or a word of the sensitive-name list, and keeps an entry whose inside
+  cannot be read to its end.
+  The delivery of AC122 beside it: on a host that switches it on, a lab worker or a lab work unit cannot write outside
+  its own folders and the paths declared for the host; Linux refuses the write, and the guard's end record or the unit's
+  log names it. Nothing is started while one of those paths lies on the host's system drive. It is installed on no host.
+delivers: ["AC122", "AC908"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -38,6 +42,12 @@ context:
         criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
         accepted_by: 'lane=q-rd9514-2032'
         accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-write-fence:
+      - label: AC122
+        criterion_hash: 'sha256:ca26f140a43909c01ae716829df1d7072937d371d5c58435ea561ae208b22c35'
+        proposed_by: 'lane=q-writefence28167-1630'
+        accepted_by: 'lane=q-rd9540-2320'
+        accepted_at: '2026-12-29T00:56:30Z'
     dod-omn28167-trim-consent:
       - label: AC76
         criterion_hash: 'sha256:120dc458213f86053f2bfd56790f9fa316e1b9f7d571e400d4a63d182756d692'
@@ -155,6 +165,11 @@ requirements:
     acceptance:
       - id: "AC120"
         statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends drain_readback_failed and never reads SAFE -- falsifier: `uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q`"
+  - id: "req-omn28167-write-fence"
+    statement: "A lab worker writes only where its declaration says it may."
+    acceptance:
+      - id: "AC122"
+        statement: "AC122: isolated: a lab worker unit cannot write outside the paths declared for it, a write outside is refused by the system and named in the worker end record -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q` fails at the merge base and passes on the change"
   - id: "req-omn28167-trim-consent"
     statement: "A trim class on a consented root is not refused as a plain delete."
     acceptance:
@@ -416,7 +431,8 @@ dod_evidence:
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py
-          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov
+          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py
+          tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov
         cwd: "."
   - id: "dod-omn28167-volume-walk-kept"
     description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."
@@ -465,6 +481,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-write-fence"
+    description: >-
+      The real guard program runs a command under a real kernel fence: every write outside the declared paths is refused
+      and named in the end record, and the declared paths stay writable. A real lab work unit is fenced the same way,
+      whatever HOME or host name it sets, and a declared path on the system drive starts nothing. The file fails at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC122"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-trim-consent"
     description: "A trim class on a consented root is not refused as a plain delete."
