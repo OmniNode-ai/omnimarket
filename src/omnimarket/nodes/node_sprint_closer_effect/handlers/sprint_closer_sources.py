@@ -616,10 +616,7 @@ class BusTicketCall:
             codes = cast(list[object], body.get("finding_codes") or [])
             unconfirmed = any(str(c).startswith("done_unconfirmed") for c in codes)
             error = TicketDoneUnconfirmedError if unconfirmed else RuntimeError
-            raise error(
-                f"{NODE_ID} {payload.get('operation')} failed: {body.get('reason')} "
-                f"{body.get('finding_codes')}"
-            )
+            raise error(f"{NODE_ID} {payload.get('operation')} failed: {body}")
         return cast(dict[str, object], body["result"])
 
 
