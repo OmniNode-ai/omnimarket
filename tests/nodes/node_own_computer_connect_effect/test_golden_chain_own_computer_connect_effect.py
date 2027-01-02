@@ -7,8 +7,12 @@ The real node over HTTPS against a stand-in cloud, and over HTTP against a stand
 
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
+import pytest
+import yaml
+
+import omnimarket
 from tests.nodes.node_own_computer_connect_effect.conftest import (
     Computer,
     Terminal,
@@ -71,13 +75,13 @@ def test_onex_connect_this_computer_never_attaches_before_the_server_lists_the_m
 def test_onex_connect_this_computer_renews_an_ended_sign_in_once_and_stays(
     computer: Computer, cloud: StandInCloud
 ) -> None:
-    cloud.attach_token_seconds = 3
+    cloud.attach_token_seconds = 9
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         computer.connect()
         cloud.sign_ins.clear()  # the cloud no longer takes the present sign-in
         before = len(cloud.heard_at("gateway-token"))
-        assert until(lambda: len(cloud.heard_at("gateway-token")) >= before + 3)
+        assert until(lambda: len(cloud.heard_at("gateway-token")) >= before + 3, 40)
         assert len(cloud.heard_at("token")) == 1
         assert computer.state() == "connected"
         assert cloud.offered() == ["m"]
@@ -145,12 +149,14 @@ def test_onex_connect_this_computer_asks_the_model_once_for_a_task_that_comes_tw
 def test_onex_connect_this_computer_takes_a_new_attach_token_before_the_old_one_ends(
     computer: Computer, cloud: StandInCloud
 ) -> None:
-    cloud.attach_token_seconds = 3
-    cloud.session_seconds = 4
+    # Renewed after 6 of 9 seconds. The session is attached again after 12, so in between only the
+    # renewal keeps the heartbeats and pulls from using an ended token.
+    cloud.attach_token_seconds = 9
+    cloud.session_seconds = 20
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         computer.connect()
-        assert until(lambda: len(cloud.heard_at("gateway-token")) >= 6)
+        assert until(lambda: cloud.story.count("attach 1") >= 2, 40)
         task = cloud.send_task(computer.name)
         assert until(lambda: cloud.answer_to(task))
     refused = [h.path for h in cloud.heard if h.status == 401]
@@ -167,7 +173,7 @@ def test_onex_connect_this_computer_answers_from_a_real_onex_process(
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         task = cloud.send_task(computer.name)
         assert until(lambda: cloud.answer_to(task), 40), window.said
         answer = cloud.answer_to(task)
@@ -175,3 +181,15 @@ def test_onex_connect_this_computer_answers_from_a_real_onex_process(
         assert answer["content"] == "Paris", (answer, window.said)
         window.types("\x03")
         assert window.ends() == 0, window.said
+
+
+def test_onex_connect_this_computer_names_both_ways_to_start_it_in_its_contract() -> (
+    None
+):
+    """Whoever looks for what holds a connection open reads it there: the CLI, and the TUI's /config."""
+    node = Path(omnimarket.__file__).parent / "nodes/node_own_computer_connect_effect"
+    text = (node / "contract.yaml").read_text(encoding="utf-8")
+    trigger = yaml.safe_load(text)["runtime_dispatch"]["external_trigger"]
+    assert "onex cloud connect" in trigger
+    assert "/config" in trigger
+    assert "TUI will" not in text

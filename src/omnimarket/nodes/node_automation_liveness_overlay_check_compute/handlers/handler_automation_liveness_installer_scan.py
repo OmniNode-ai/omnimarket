@@ -202,11 +202,12 @@ def _unit_path_names(statements: list[str]) -> set[str]:
 # joined literal does, so the components are joined before the unit directories are looked for.
 _PATH_COMPONENT_JOIN = re.compile(r"""["']\s*/\s*f?["']""")
 # A concrete unit file in a table (a plist or a unit under a unit directory) is a declaration of
-# something the code installs; a bare directory is also what a reader names.
+# something the code installs; a bare directory is also what a reader names, and so is a unit's
+# drop-in directory (``x.service.d``), which carries the unit's name without being its file.
 _DECLARED_UNIT_FILE = re.compile(
     "(?:"
     + "|".join(runtime_path_list("automation_liveness.unit_directory_patterns"))
-    + r")/[\w.@-]+\.(?:plist|service|timer)\b"
+    + r")/[\w.@-]+\.(?:plist|service|timer)\b(?!\.d\b)"
 )
 # ``["systemctl", "--user", *args]``: the verb is not a literal, so the call is read as a unit
 # change only where the code also names a unit directory.

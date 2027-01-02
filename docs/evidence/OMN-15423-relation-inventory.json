@@ -7645,6 +7645,7 @@
     {
       "accessor_nodes": [
         "node_hook_event_capture",
+        "node_projection_dlq_redrive_effect",
         "node_projection_hook_ledger",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -7663,6 +7664,7 @@
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_hook_event_capture/contract.yaml",
+        "src/omnimarket/nodes/node_projection_dlq_redrive_effect/contract.yaml",
         "src/omnimarket/nodes/node_projection_hook_ledger/contract.yaml"
       ],
       "current_schema": [
@@ -7705,12 +7707,14 @@
         "node_hook_events_by_correlation_read_effect",
         "node_lab_job_check_effect",
         "node_lane_liveness_compute",
+        "node_projection_dlq_redrive_effect",
         "node_projection_hook_ledger",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
         "node_hook_event_capture",
+        "node_projection_dlq_redrive_effect",
         "node_projection_hook_ledger",
         "service:omnimarket_projection_migration_runner"
       ]
@@ -9877,6 +9881,7 @@
         "node_test_selector_nightly_sender_scheduled_effect",
         "node_ticket_closer_scheduled_effect",
         "node_ticket_hand_edit_alarm_effect",
+        "node_work_drive_scheduled_effect",
         "node_work_ledger_reader_effect",
         "node_work_ledger_reducer_scheduled_effect",
         "node_work_state_projection_scheduled_effect",
@@ -10615,7 +10620,8 @@
         "node_remote_lane_prepare_compute",
         "node_rsd_arm_outcomes_compute",
         "node_sprint_closer_effect",
-        "node_wip_admission_compute"
+        "node_wip_admission_compute",
+        "node_work_drive_scheduled_effect"
       ],
       "target_schema": "omninode_internal",
       "writers": [
@@ -12829,6 +12835,7 @@
       "readers": [
         "node_beacon_trace_capture_effect",
         "node_build_loop_orchestrator",
+        "node_delegated_code_edit_orchestrator",
         "node_delegation_check_probe_effect",
         "node_generation_consumer",
         "node_jarvis_turn_capture_effect",

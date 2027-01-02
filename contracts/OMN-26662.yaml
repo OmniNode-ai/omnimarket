@@ -3,7 +3,7 @@ ticket_id: OMN-26662
 title: 'The factory floor page works: why it stopped is measured, and it serves the live floor record again with its own freshness shown'
 summary: "The factory_floor record step spent its time in the compute node, which scanned every ledger row once per line twice (the stop scan and the task map). On a lab host with the live ledger, 1,139 lines took 240 s in the stop scan and 66 s in the task map; the same run took 18.7 s once the ledger is indexed once per request. The step limit is unchanged. The December recurrence was in the optional running projection. Bound it independently, carry its evidence with the count, resolve the process health series at its configured path and distinguish a failed publication from the previous success. Live adoption and alarm operation require separate checks."
 is_seam_ticket: false
-delivers: [AC1, AC2]
+delivers: [AC1]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -31,6 +31,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26662-ac1-publisher-had-no-lab-unit
+  description: 'One cause of AC1: the publisher was declared for launchd only, so no Linux lab host could run it once the Mac job stopped. The test fails before the change and passes after it. The other causes are readings, not code.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_factory_floor_publish_systemd_unit.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26662-ac1-ledger-read-once-per-request
   description: 'tests/nodes/node_factory_floor_compute/test_ledger_reads_per_line.py fails on the code before the change (33,292 row-cell reads for 4 lines, 169,400 for 32) and passes at the pushed head with the same test code and no skip. This covers one measured cause of AC1, the per-line ledger scan in the compute step; the publisher-side readings of AC1 were unreadable from the lab host.'
   source: manual
@@ -65,4 +74,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_factory_floor_effect/test_running_snapshot.py tests/nodes/node_merged_running_count_effect/test_snapshot_cli.py tests/nodes/node_factory_floor_publish_effect/test_process_health_source.py tests/nodes/node_factory_floor_publish_effect/test_publisher_notice.py tests/nodes/node_overlay_setting_set_effect/test_factory_floor_cost_setting.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26662-ac1-front-page-step-reads-in-batches
+  description: 'One cause of AC1: the front page step read one ledger window after another and passed its cycle deadline on a Linux lab host. The test fails before the change, where a read waits alone, and passes after it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_floor_simple_effect/test_ledger_batch_read_omn26662.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26662-ac1-stopped-publisher-was-unseen
+  description: 'One cause of AC1: nothing watched the age of the front page, so a stopped publisher was unseen. The alarm tick now raises on a published copy older than 15 minutes. The test fails before the change and passes after it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_front_page_stale_omn26662.py -q --no-cov -n 0 -p no:randomly
     cwd: .

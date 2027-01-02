@@ -79,7 +79,7 @@ class FakeDocker:
         elif argv[1:3] == ["builder", "prune"]:
             self.free += 50
             out = "Total:\t50GB\n"
-        elif argv[1] == "rm" or argv[1:3] in (["image", "prune"], ["volume", "prune"]):
+        elif argv[1] == "rm" or argv[1:3] == ["image", "prune"]:
             self.free += 1
             out = "Total reclaimed space: 1GB\n"
         return subprocess.CompletedProcess(argv, 0, out, "")
@@ -139,19 +139,18 @@ def test_exited_containers_of_no_lane_go_and_lane_or_running_projects_stay(
     assert "-f" not in rm
 
 
-def test_prunes_cap_the_build_cache_and_spare_named_volumes(tmp_path: Path) -> None:
+def test_prunes_cap_the_build_cache_and_spare_every_volume(tmp_path: Path) -> None:
     docker = FakeDocker(CONTAINERS)
     result = _handle(tmp_path, docker, build_cache_max_gb=10, image_unused_hours=48)
     calls = [" ".join(c[1:]) for c in docker.calls]
     assert "builder prune -af --max-used-space 10gb" in calls
     assert "image prune -af --filter until=48h" in calls
-    assert "volume prune -f" in calls  # anonymous only on Docker 23 and later
-    assert not any("volume prune -a" in c or "system prune" in c for c in calls)
-    assert result.freed_bytes == 53
+    assert not any(c.startswith("volume") or "system prune" in c for c in calls)
+    assert result.freed_bytes == 52
     assert "docker_freed=" in result.line()
 
 
-def test_an_old_engine_keeps_named_volumes_and_uses_keep_storage(
+def test_an_old_engine_uses_keep_storage(
     tmp_path: Path,
 ) -> None:
     docker = FakeDocker([], version="20.10.24")
@@ -178,7 +177,6 @@ def test_an_old_engine_keeps_named_volumes_and_uses_keep_storage(
     )
     calls = [" ".join(c[1:]) for c in docker.calls]
     assert "builder prune -af --keep-storage 10gb" in calls
-    assert not any(c.startswith("volume prune") for c in calls)
 
 
 def test_an_unreadable_census_removes_no_container(tmp_path: Path) -> None:

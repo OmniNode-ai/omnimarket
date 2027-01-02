@@ -41,6 +41,11 @@ io_operations:
   - operation_type: llm_call
     timeout_seconds: 120
 
+# What starts this node.
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_adr_canary_orchestrator/contract.yaml
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.adr-decision-extraction-requested.v1

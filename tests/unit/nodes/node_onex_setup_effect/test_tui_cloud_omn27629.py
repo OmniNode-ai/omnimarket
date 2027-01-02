@@ -521,6 +521,23 @@ _NO_ANSWERS = [
         "DEV stopped answering, but your task may still finish: look for it on your "
         "dashboard before you send it again.",
     ),
+    # Amendment 24: the gateway said that the task ended, and its result did not come
+    pytest.param(
+        "Your task has ended, but DEV did not send its result: get it later with "
+        "onex --dev cloud receipt 7f3c9a11-0000-4000-8000-000000000001.",
+        "Your task has ended, but DEV did not send its result: look for it on your "
+        "dashboard.",
+        id="ended_task",
+    ),
+    pytest.param(
+        "Your task has ended, but the gateway at the address you typed (not shown) did "
+        "not send its result: get it later with onex --dev cloud receipt "
+        "7f3c9a11-0000-4000-8000-000000000001 --api-key-file key, and add the same "
+        "--base-url.",
+        "Your task has ended, but DEV did not send its result: look for it on your "
+        "dashboard.",
+        id="ended_task_typed_address",
+    ),
 ]
 
 
@@ -539,6 +556,7 @@ async def test_cloud_error_lines_plain_the_tui_says_what_is_known(
         shown = " ".join(_log_text(app).split())
         assert tui_line in shown, shown
         assert "onex --dev" not in shown
+        assert "cloud receipt" not in shown
         assert "could not start" not in shown
         assert _status_line(app).startswith("Cloud (DEV)")  # an outage is not a refusal
 

@@ -34,9 +34,9 @@ handler:
 config:
   split_enabled: false
   digit_rule:
-    control: [0, 5]
-    v11: [3, 4, 8, 9]
-    v2: [1, 2, 6, 7]
+    control: []
+    v11: [0, 3, 4, 8, 9]
+    v2: [1, 2, 5, 6, 7]
   version_names:
     control: "control"
     v11: "1.1"
