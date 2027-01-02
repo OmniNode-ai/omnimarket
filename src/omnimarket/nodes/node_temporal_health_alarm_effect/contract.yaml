@@ -15,7 +15,9 @@ description: >-
   Reads three facts of the self-hosted Temporal server on a lab host: the server answers, a worker is polling its task
   queue, and the newest workflow task poll is under poll_stale_after_s (600 s) old. When any is false it appends one
   alarm row per episode, and when all three hold again it appends one recovery row. A row that cannot be appended is
-  reported in the result and tried again on the next tick; nothing is raised. The unit's worker supervisor also raises one alarm row for a
+  reported in the result and tried again on the next tick; nothing is raised. An episode is saved, its row marked unsent,
+  before the row is appended, so a tick cut during the append is finished by the next one. A task queue that cannot be
+  read while the server answers raises no alarm until the next tick cannot read it either. The unit's worker supervisor also raises one alarm row for a
   worker unconfigured (exit 78) for more than one hour, and one recovery row when it is served. A declared schedule
   whose two newest closed runs did not complete raises one alarm row naming it (reason run-not-completed), and one
   recovery row when a run completes.
