@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Settings records product code reads and no settable_settings row declares (OMN-28283).
 
-Both readers that ask the settings store first are watched: load_store_setting and load_structured_overlay.
+Both readers that ask the settings store first are watched: load_store_setting and load_structured_overlay. So is a
+direct `store.read_current(name)` whose name resolves to a string; store plumbing passes a variable and is left out.
+omnimarket and the installed omnibase_infra are both parsed, so an omnibase_infra reader with no row is refused when
+omnimarket takes that version, not by omnibase_infra's own checks.
 
 Exemplar followed: test_p0_checks_setting_omn28115.py (the contract rows are read through the same support).
 """
@@ -13,8 +16,10 @@ import ast
 import os
 import subprocess
 from collections import defaultdict
+from functools import cache
 from pathlib import Path
 
+import omnibase_infra
 import pytest
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
@@ -25,9 +30,14 @@ from tests.unit.nodes.node_overlay_setting_set.support import contract
 pytestmark = pytest.mark.unit
 
 PACKAGE = Path(omnimarket.__file__).parent
+INFRA = Path(omnibase_infra.__file__).parent
+# The packages the comparison over the real tree parses.
+SCANNED = (PACKAGE, INFRA)
+ADJACENCY = PACKAGE.parents[1] / "scripts" / "ci" / "test_selection_adjacency.yaml"
 YAML_PATH = Path(__file__).parent / "unsettable_records.yaml"
 
 READERS = frozenset({"load_store_setting", "load_structured_overlay"})
+STORE_READ = "read_current"
 
 # The fixed words of a `decides` line that needs no sentence: no row has been written; the record is read to reach the
 # settings store itself (a store=None read is no finding at all); only a deploy may change the record.
@@ -79,11 +89,12 @@ def _constant(name, tree, package, seen=frozenset()):
                 return _constant(value.id, tree, package, seen)
     module, original = _imports(tree).get(name, (None, None))
     if module:
-        base = package.parent / module.replace(".", "/")
-        for path in (base.with_suffix(".py"), base / "__init__.py"):
-            if path.is_file():
-                other = ast.parse(path.read_text(encoding="utf-8"))
-                return _constant(original, other, package, seen)
+        for root in (package.parent, INFRA.parent):
+            base = root / module.replace(".", "/")
+            for path in (base.with_suffix(".py"), base / "__init__.py"):
+                if path.is_file():
+                    other = ast.parse(path.read_text(encoding="utf-8"))
+                    return _constant(original, other, package, seen)
     return None
 
 
@@ -188,29 +199,106 @@ def _calls_of_readers(tree):
             yield None, call
 
 
-def read_records(package):
+@cache
+def _classes(package):
+    return tuple(
+        node
+        for file in sorted(package.rglob("*.py"))
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ClassDef)
+    )
+
+
+def _class_strings(owner, attr, package):
+    """The strings `attr` holds in the body of `owner` and of every class of the package deriving from it."""
+    family, grew = {owner}, True
+    while grew:
+        more = {
+            c.name
+            for c in _classes(package)
+            if c.name not in family
+            and any(
+                ast.unparse(b).split("[")[0].split(".")[-1] in family for b in c.bases
+            )
+        }
+        family |= more
+        grew = bool(more)
+    return sorted(
+        {
+            value.value
+            for c in _classes(package)
+            if c.name in family
+            for target, value in _assignments(ast.Module(body=c.body, type_ignores=[]))
+            if isinstance(target, ast.Name)
+            and target.id == attr
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+        }
+    )
+
+
+def _record_name(expr, tree, file, package):
+    if isinstance(expr, ast.Call) and ast.unparse(expr.func) == "str":
+        expr = expr.args[0]
+    if isinstance(expr, ast.Constant):
+        return expr.value
+    if isinstance(expr, ast.Name):
+        return _constant(expr.id, tree, package)
+    return _contract_value(expr, file, package)
+
+
+def _store_reads(tree, file, package):
+    """The record names a direct `x.read_current(name)` asks for, where the name resolves to a string."""
+    owners = {
+        id(node): c.name
+        for c in ast.walk(tree)
+        if isinstance(c, ast.ClassDef)
+        for node in ast.walk(c)
+    }
+    for call in ast.walk(tree):
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == STORE_READ
+        ):
+            continue
+        arg = call.args[0] if call.args else _keyword(call, "overlay_id")
+        if (
+            isinstance(arg, ast.Attribute)
+            and isinstance(arg.value, ast.Name)
+            and arg.value.id in {"cls", "self"}
+            and id(call) in owners
+        ):
+            yield from _class_strings(owners[id(call)], arg.attr, package)
+        elif arg is not None and (name := _record_name(arg, tree, file, package)):
+            yield name
+
+
+def read_records(package, *others):
+    """Records by name and the unresolved reads; a file of `others` is named with its package in front."""
+    # The class list is kept per folder path; a path can hold other files on a later read.
+    _classes.cache_clear()
     found, unresolved = defaultdict(list), []
-    for file in sorted(package.rglob("*.py")):
-        if "tests" in file.relative_to(package).parts:
-            continue
-        text = file.read_text(encoding="utf-8")
-        if not any(r in text for r in READERS):
-            continue
-        tree = ast.parse(text)
-        for arg, call in _calls_of_readers(tree):
-            value = arg
-            if isinstance(value, ast.Call) and ast.unparse(value.func) == "str":
-                value = value.args[0]
-            if isinstance(value, ast.Constant):
-                name = value.value
-            elif isinstance(value, ast.Name):
-                name = _constant(value.id, tree, package)
-            else:
-                name = _contract_value(value, file, package)
-            if name:
-                found[name].append(file)
-            else:
-                unresolved.append((file, ast.unparse(arg if arg is not None else call)))
+    for root in (package, *others):
+        for file in sorted(root.rglob("*.py")):
+            rel = file.relative_to(root)
+            if "tests" in rel.parts:
+                continue
+            text = file.read_text(encoding="utf-8")
+            if not any(r in text for r in (*READERS, STORE_READ)):
+                continue
+            where = str(rel) if root == package else f"{root.name}/{rel}"
+            tree = ast.parse(text)
+            for name in _store_reads(tree, file, root):
+                found[name].append(where)
+            for arg, call in _calls_of_readers(tree):
+                name = None if arg is None else _record_name(arg, tree, file, root)
+                if name:
+                    found[name].append(where)
+                else:
+                    unresolved.append(
+                        (where, ast.unparse(arg if arg is not None else call))
+                    )
     return found, unresolved
 
 
@@ -266,18 +354,15 @@ def _list_at_merge_base():
         return None
 
 
-def problems(
-    found, unresolved, rows, listed_records, listed_unresolved, package
-) -> list[str]:
+def problems(found, unresolved, rows, listed_records, listed_unresolved) -> list[str]:
     msgs = []
     listed_rec_names = {r["record"] for r in listed_records}
     listed_unres_pairs = {(u["read_by"], u["argument"]) for u in listed_unresolved}
 
     for record, files in found.items():
         if record not in rows and record not in listed_rec_names:
-            rel = [str(f.relative_to(package)) for f in files]
             msgs.append(
-                f"Record '{record}' read in {', '.join(rel)} is not in settable_settings rows and not listed in unsettable_records.yaml"
+                f"Record '{record}' read in {', '.join(sorted(set(files)))} is not in settable_settings rows and not listed in unsettable_records.yaml"
             )
 
     for entry in listed_records:
@@ -291,7 +376,7 @@ def problems(
         if record in listed_rec_names:
             entry = next(e for e in listed_records if e["record"] == record)
             listed_path = entry["read_by"]
-            actual_paths = {str(f.relative_to(package)) for f in files}
+            actual_paths = set(files)
             if listed_path not in actual_paths:
                 msgs.append(
                     f"Listed record '{record}' has read_by '{listed_path}' but is read in {', '.join(sorted(actual_paths))}"
@@ -304,8 +389,7 @@ def problems(
                 f"Listed record '{record}' is no longer read (listed as read in {entry['read_by']}) and should be removed from unsettable_records.yaml"
             )
 
-    for file, arg_expr in unresolved:
-        rel = str(file.relative_to(package))
+    for rel, arg_expr in unresolved:
         if (rel, arg_expr) not in listed_unres_pairs:
             msgs.append(
                 f"Unresolved call '{arg_expr}' in {rel} is not listed in unsettable_records.yaml"
@@ -313,7 +397,7 @@ def problems(
 
     for entry in listed_unresolved:
         pair = (entry["read_by"], entry["argument"])
-        if pair not in {(str(f.relative_to(package)), a) for f, a in unresolved}:
+        if pair not in set(unresolved):
             msgs.append(
                 f"Listed unresolved entry '{entry['argument']}' in {entry['read_by']} is no longer present in product code"
             )
@@ -335,8 +419,8 @@ def test_unsettable_record_problems_over_real_package_is_empty():
     listed_records = data.get("records", [])
     listed_unresolved = data.get("unresolved", [])
     rows = _get_rows()
-    found, unresolved = read_records(PACKAGE)
-    msgs = problems(found, unresolved, rows, listed_records, listed_unresolved, PACKAGE)
+    found, unresolved = read_records(*SCANNED)
+    msgs = problems(found, unresolved, rows, listed_records, listed_unresolved)
     assert msgs == [], "\n".join(msgs)
 
 
@@ -360,7 +444,7 @@ def test_unsettable_record_planted_literal(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     found, unresolved = read_records(pkg)
-    msgs = problems(found, unresolved, set(), [], [], pkg)
+    msgs = problems(found, unresolved, set(), [], [])
     assert len(msgs) == 1
     assert "planted_record" in msgs[0]
     assert "planted.py" in msgs[0]
@@ -375,7 +459,7 @@ def test_unsettable_record_planted_imported_constant(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     found, unresolved = read_records(pkg)
-    msgs = problems(found, unresolved, set(), [], [], pkg)
+    msgs = problems(found, unresolved, set(), [], [])
     assert len(msgs) == 1
     assert "planted_record" in msgs[0]
     assert "planted.py" in msgs[0]
@@ -389,7 +473,7 @@ def test_unsettable_record_planted_unresolved_call(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     found, unresolved = read_records(pkg)
-    msgs = problems(found, unresolved, set(), [], [], pkg)
+    msgs = problems(found, unresolved, set(), [], [])
     assert len(msgs) == 1
     assert "cfg.overlay_id" in msgs[0]
     assert "planted.py" in msgs[0]
@@ -412,7 +496,7 @@ def test_unsettable_record_handmade_listed_with_row_and_no_longer_read(
     ]
     rows = {"record_a"}
 
-    msgs = problems(found, unresolved, rows, listed_records, [], pkg)
+    msgs = problems(found, unresolved, rows, listed_records, [])
     assert any("record_a" in m and "row" in m for m in msgs), (
         f"Expected row message for record_a, got: {msgs}"
     )
@@ -427,7 +511,7 @@ def _plant(tmp_path: Path, source: str, extra: dict[str, str] | None = None):
         (pkg / rel).parent.mkdir(parents=True, exist_ok=True)
         (pkg / rel).write_text(text, encoding="utf-8")
     found, unresolved = read_records(pkg)
-    return problems(found, unresolved, set(), [], [], pkg)
+    return problems(found, unresolved, set(), [], [])
 
 
 def _assert_one_finding(msgs: list[str]) -> None:
@@ -589,3 +673,113 @@ def test_unsettable_record_growth_word_outside_the_closed_set_is_refused() -> No
     msgs = growth_problems(data, None, 1, 0)
     assert len(msgs) == 1, msgs
     assert "later" in msgs[0]
+
+
+_DIRECT_READS = {
+    "literal": 'async def f(store):\n    await store.read_current("planted_record")\n',
+    "constant": 'NODE = "planted_record"\nasync def f(store):\n    await store.read_current(NODE)\n',
+    "imported_constant": "from second.names import NODE\nasync def f(store):\n    await store.read_current(NODE)\n",
+    "keyword": 'async def f(store):\n    await store.read_current(overlay_id="planted_record")\n',
+    "class_attribute_of_subclass": (
+        "class Base:\n    overlay_id: str\n    @classmethod\n    async def read(cls, store):\n"
+        "        await store.read_current(cls.overlay_id)\n"
+        'class Sub(Base):\n    overlay_id: ClassVar[str] = "planted_record"\n'
+    ),
+    "class_attribute_through_self": (
+        'class A:\n    overlay_id = "planted_record"\n'
+        "    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+    ),
+    "class_attribute_of_generic_subclass": (
+        "class Base:\n    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+        'class Sub(Base[str]):\n    overlay_id = "planted_record"\n'
+    ),
+    "class_attribute_of_dotted_subclass": (
+        "class Base:\n    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+        'class Sub(module.Base):\n    overlay_id = "planted_record"\n'
+    ),
+    "class_attribute_beside_an_unrelated_class": (
+        'class A:\n    overlay_id = "planted_record"\n'
+        "    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+        'class Unrelated:\n    overlay_id = "not_read"\n'
+    ),
+    "class_attribute_unset_in_base": (
+        "class Base:\n    overlay_id = None\n    async def f(self, store):\n"
+        "        await store.read_current(self.overlay_id)\n"
+        'class Sub(Base):\n    overlay_id = "planted_record"\n'
+    ),
+}
+
+
+def _plant_second(tmp_path: Path, source: str) -> list[str]:
+    first, second = tmp_path / "omnimarket", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    (second / "names.py").write_text('NODE = "planted_record"\n', encoding="utf-8")
+    (second / "planted.py").write_text(source, encoding="utf-8")
+    found, unresolved = read_records(first, second)
+    return problems(found, unresolved, set(), [], [])
+
+
+@pytest.mark.parametrize("way", sorted(_DIRECT_READS))
+def test_unsettable_record_planted_direct_read_in_a_second_package(
+    tmp_path: Path, way: str
+) -> None:
+    msgs = _plant_second(tmp_path, _DIRECT_READS[way])
+    _assert_one_finding(msgs)
+    assert "second/planted.py" in msgs[0]
+
+
+def test_unsettable_record_second_read_of_a_folder_sees_its_new_classes(
+    tmp_path: Path,
+) -> None:
+    source = _DIRECT_READS["class_attribute_through_self"]
+    planted = tmp_path / "planted.py"
+    for record in ("first_record", "second_record"):
+        planted.write_text(source.replace("planted_record", record), encoding="utf-8")
+        found, _ = read_records(tmp_path)
+        assert sorted(found) == [record]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "async def f(store, overlay_id):\n    await store.read_current(overlay_id)\n",
+        "async def f(store, request):\n    await store.read_current(request.overlay_id)\n",
+        "class A:\n    async def f(self):\n        await self.store.read_current(self.overlay_id)\n",
+        "async def f(self, store):\n    await store.read_current(self.overlay_id)\n",
+    ],
+    ids=["parameter", "attribute", "set_on_the_instance", "self_outside_a_class"],
+)
+def test_unsettable_record_planted_plumbing_read_is_no_finding(
+    tmp_path: Path, source: str
+) -> None:
+    assert _plant_second(tmp_path, source) == []
+
+
+def test_unsettable_record_reads_the_installed_omnibase_infra() -> None:
+    found, _ = read_records(*SCANNED)
+    assert (
+        "omnibase_infra/handlers/handler_consume_bound.py"
+        in found["runtime_consume_concurrency"]
+    )
+
+
+def test_unsettable_record_planted_constant_imported_from_omnibase_infra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A root of its own, as the installed package has: not a sibling of the planted package.
+    infra = tmp_path / "installed" / "omnibase_infra"
+    infra.mkdir(parents=True)
+    (infra / "names.py").write_text('NODE = "planted_record"\n', encoding="utf-8")
+    monkeypatch.setitem(globals(), "INFRA", infra)
+    source = (
+        "from omnibase_infra.names import NODE\n"
+        "async def f(store):\n    await store.read_current(NODE)\n"
+    )
+    _assert_one_finding(_plant(tmp_path, source))
+
+
+def test_unsettable_record_file_is_run_on_every_change() -> None:
+    selection = yaml.safe_load(ADJACENCY.read_text(encoding="utf-8"))
+    this_file = Path(__file__).relative_to(PACKAGE.parents[1]).as_posix()
+    assert this_file in selection["always_selected_paths"]

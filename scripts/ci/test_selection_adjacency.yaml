@@ -44,6 +44,9 @@ always_selected_paths:
   - tests/gates/
   - tests/test_no_cross_node_reach_in.py
   - tests/ci/test_repo_evidence_caller_workflow.py
+  # OMN-28283: the settings-read comparison parses every file of omnimarket and of the installed omnibase_infra, which
+  # the import graph cannot show: a handler change in another node narrowed past it.
+  - tests/nodes/node_overlay_setting_set_effect/test_unsettable_record_omn28283.py
 
 # The node inventory test (tests/test_market_node_runtime_dogfood.py) walks every
 # node directory, contract.yaml and onex.nodes entry point. A node contract change

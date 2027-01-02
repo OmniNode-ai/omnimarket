@@ -177,6 +177,15 @@ settable_settings:
     path: question_max_bytes
     document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
     first_document: {}
+  # OMN-28283: where the Concord row publisher's store and read position are and which bus it uses. The node's contract
+  # holds the bus defaults; the store record is merged over them, so it holds only what differs or has no default.
+  - overlay_id: node_concord_row_publish_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_concord_row_publish_overlay:ModelConcordRowPublishOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28612: whether the lander writes the goal binding of a winning dispatch. Read by
   # node_pr_landing_orchestrator; unset reads as off.
   - overlay_id: node_pr_landing_orchestrator_goal_binding
@@ -271,6 +280,14 @@ settable_settings:
     key: idle_seconds
     path: idle_seconds
     document_model: "omnimarket.models.overlay_documents.model_runtime_consumer_idle_bound_overlay:ModelRuntimeConsumerIdleBoundOverlay"
+    first_document: {}
+  # OMN-28283: how many failed sends in a row on one topic mark publishing as degraded. The event bus reads the record,
+  # and with none it keeps the default of its own model.
+  - overlay_id: runtime_publish_failure_limit
+    loader_asserted: false
+    key: degraded_after
+    path: degraded_after
+    document_model: "omnimarket.models.overlay_documents.model_runtime_publish_failure_limit_overlay:ModelRuntimePublishFailureLimitOverlay"
     first_document: {}
   # OMN-19415: the connection limit of each pool that opens the shared database, one entry per service. A pool reads the
   # record when it opens and refuses with none. The first record is set as the whole ``document``, which is also how a new
