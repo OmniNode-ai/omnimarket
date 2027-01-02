@@ -5,7 +5,7 @@
 One delegation run has one saving (OMN-20303). The run emits two terminals --
 the delegate-skill terminal and the canonical delegation terminal -- and each
 carries its own time, so the identity key
-``(session_id, event_timestamp, model_local, model_cloud_baseline)`` differed
+``(session_id, event_timestamp, model_local, model_cloud_baseline)`` of one tenant differed
 between them and one run became two rows. The fold answers with the run's
 stored identity when the run already has a row, and with the incoming
 terminal's own identity otherwise. Among several stored rows (written before

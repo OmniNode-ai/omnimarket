@@ -120,7 +120,7 @@ class SavingsProjectionRunner(BaseProjectionRunner):
     """Projects savings-estimated events into savings_estimates table.
 
     SQL: INSERT ... ON CONFLICT
-    (session_id, event_timestamp, model_local, model_cloud_baseline) DO UPDATE.
+    (session_id, event_timestamp, model_local, model_cloud_baseline, tenant_id).
     """
 
     def __init__(
@@ -781,10 +781,10 @@ class SavingsProjectionRunner(BaseProjectionRunner):
         stored = await self.db_for(self._table_estimates, operation="read").execute(
             f"""
             SELECT event_timestamp, model_local, model_cloud_baseline
-            FROM {self._table_estimates}
-            WHERE session_id = $1
+            FROM {self._table_estimates} WHERE session_id = $1 AND tenant_id = $2
             """,
             session_id,
+            write_tenant,
             tenant=write_tenant,
         )
         identity = HandlerSavingsRunIdentityFold().handle(
@@ -934,7 +934,7 @@ class SavingsProjectionRunner(BaseProjectionRunner):
         # ruled a writer must stop relying on.
         #
         # INSERT-only, because ``savings_estimates`` upserts on
-        # (session_id, event_timestamp, model_local, model_cloud_baseline): a
+        # (session_id, event_timestamp, model_local, model_cloud_baseline, tenant_id): a
         # later event for the same key must be able to refine the costs it
         # measured without ever RE-ATTRIBUTING a row some earlier event already
         # placed under a tenant. Same rule, same reason, as ``tenant_id`` on
@@ -964,7 +964,7 @@ class SavingsProjectionRunner(BaseProjectionRunner):
               $16
             )
             ON CONFLICT (
-              session_id, event_timestamp, model_local, model_cloud_baseline
+              session_id, event_timestamp, model_local, model_cloud_baseline, tenant_id
             ) DO UPDATE SET
               local_cost_usd = EXCLUDED.local_cost_usd,
               cloud_cost_usd = EXCLUDED.cloud_cost_usd,
