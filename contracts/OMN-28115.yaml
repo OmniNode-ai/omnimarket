@@ -14,20 +14,20 @@ interface_change: false
 interfaces_touched: []
 requirements:
   - id: "req-omn28115-ac1"
-    statement: "a p0_checks list validates through the overlay model and a check that cannot be read is refused"
+    statement: "a p0_checks list validates through the overlay model and a check that cannot be read is refused with nothing written"
     acceptance:
       - id: "AC1"
-        statement: "AC1: a standup_milestone document holding p0_checks validates through ModelStandupMilestoneOverlay, and a check that lacks covers or its kind's field is refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_p0_checks_setting_omn28115.py"
+        statement: "AC1: a standup_milestone document holding p0_checks validates through ModelStandupMilestoneOverlay, and a check that lacks covers or its kind's field is refused with nothing written -- falsifier: uv run pytest tests/nodes/node_standup_milestone_effect -k p0_checks_model"
   - id: "req-omn28115-ac2"
-    statement: "the setting node declares the p0_checks key and admits a set of it"
+    statement: "the setting node accepts the p0_checks key and refuses an undeclared key"
     acceptance:
       - id: "AC2"
-        statement: "AC2: node_overlay_setting_set_effect declares key p0_checks for overlay standup_milestone and admits a set of it as the overlay's first record -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_p0_checks_setting_omn28115.py"
+        statement: "AC2: node_overlay_setting_set_effect accepts key p0_checks for overlay standup_milestone and refuses an undeclared key -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -k p0_checks"
   - id: "req-omn28115-ac3"
     statement: "a P0 item takes its state from the p0_checks entry it names and the milestone's own state is unchanged"
     acceptance:
       - id: "AC3"
-        statement: "AC3: a P0 item whose check_ids name a p0_checks entry takes its state and reason from that check's reading, and the milestone's overall state is unchanged by it -- falsifier: uv run pytest tests/nodes/node_standup_milestone_effect/test_standup_milestone.py -k p0"
+        statement: "AC3: a P0 item whose check_ids name a p0_checks entry takes its state and reason from that check's reading (works, fails, not_built, error), red first, and the milestone's overall state is unchanged by it -- falsifier: uv run pytest tests/nodes/node_standup_milestone_effect -k p0_checks_state"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -56,6 +56,24 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect/test_standup_milestone.py -k p0_check -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28115-ac1-falsifier"
+    description: "The ticket's AC1 falsifier as written: each kind validates, and a check lacking covers or its kind's field publishes nothing."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect -k p0_checks_model -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28115-ac3-falsifier"
+    description: "The ticket's AC3 falsifier as written: works, fails, not_built and error each reach the item, the milestone state unchanged."
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect -k p0_checks_state -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28115-integration-proof"
     description: >-
