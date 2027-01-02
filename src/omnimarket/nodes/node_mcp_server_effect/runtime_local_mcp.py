@@ -41,6 +41,7 @@ from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list imp
     HandlerMcpToolsList,
 )
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
+    ModelMcpGrant,
     ModelMcpOverlay,
     ModelMcpToolCallRequest,
     ModelMcpToolsListRequest,
@@ -188,11 +189,14 @@ class LocalToolAdmission:
 
     def __init__(self, reader: Any, handlers: dict[str, Any], allowed_tools: set[str]):
         self.overlay = ModelMcpOverlay(allowed_tools=frozenset(allowed_tools))
+        # On a local stdio server the host's named allowance is also the caller's
+        # grant; without one, write tools are neither listed nor admitted.
+        self.grant = ModelMcpGrant(tool_names=self.overlay.allowed_tools)
         self._routes: dict[str, Route] = {}
         self._listing = HandlerMcpToolsList(reader)
         self._admission = HandlerMcpToolCallAdmission(self._listing)
         for tool in self._listing.handle(
-            ModelMcpToolsListRequest(overlay=self.overlay)
+            ModelMcpToolsListRequest(overlay=self.overlay, grant=self.grant)
         ).tools:
             self._routes[tool.tool_name] = Route(
                 tool.tool_name,
@@ -225,7 +229,9 @@ class LocalToolAdmission:
 
     def admit(self, name: str) -> Route:
         self._admission.handle(
-            ModelMcpToolCallRequest(tool_name=name, overlay=self.overlay)
+            ModelMcpToolCallRequest(
+                tool_name=name, overlay=self.overlay, grant=self.grant
+            )
         )
         return self._routes[name]
 

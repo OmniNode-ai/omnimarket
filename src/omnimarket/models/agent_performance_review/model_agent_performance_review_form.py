@@ -105,3 +105,7 @@ class ModelAgentPerformanceReviewStoreOverlay(BaseModel):
         if not value.is_absolute():
             raise ValueError("Expected an absolute data directory.")
         return value
+
+    #: State root `onex delegate` writes receipts under. Unset falls back to
+    #: ONEX_STATE_DIR, then ONEX_STATE_ROOT.
+    delegation_state_root: Path | None = None

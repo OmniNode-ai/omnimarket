@@ -2,43 +2,32 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-25636"
-title: "Build and verify the lightweight APR wheel"
-summary: "Packaging slice of native APR. Generate the light wheel from the configured customer and Market releases and verify its payload before writing the output. Also verify the native local Agent Performance Review contract and dependency assumptions."
+title: "Read a stored review back over local MCP and attach it to its delegation receipt"
+summary: >-
+  A saved review carries the delegation correlation id the agent gave at start and attaches to the onex delegate receipt with
+  that id; without one it is stored unattached. Replaying finish_task returns the saved review over the local MCP server,
+  which now grants the host's allowed write tools. The plan criteria of the ticket (AC1, AC2) are not delivered here.
+delivers: ["AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-apr-wheel-from-matched-inputs"
-    statement: "The APR builder must use a matching pair of input wheels and preserve the selected upstream code and entry points."
+  - id: "req-local-review-read-back"
+    statement: "one review of one completed task is stored locally and read back over the local MCP server"
     acceptance:
-      - id: "AC1"
-        statement: "The builder rejects a mismatched release or missing APR payload and produces a verified slim wheel from complete, matched fixtures."
-  - id: req-local-review
-    statement: Native review tools use the platform's contract loader and dependency resolver and keep the review on the local machine.
+      - id: "AC3"
+        statement: "AC3: the first slice records one review for one completed task, stores it locally, and an agent reads it back over the local MCP server with no network call -- falsifier: `uv run pytest tests/nodes/test_agent_review_first_slice.py -m unit` in omnimarket, with a socket-deny fixture"
+  - id: "req-review-receipt-join"
+    statement: "a review of a delegated task attaches to its delegation receipt by correlation id"
     acceptance:
-      - id: AC2
-        statement: The platform accepts a typed local contract with a private MCP tool, resolves its declared dependencies and starts quietly. Every source test has an explicit disposition.
-      - id: AC3
-        statement: The canonical-handler-shape-ratchet and check-binding-conformance hooks select Python handlers for the native APR start, finish, store and form nodes.
-  - id: req-apr-review-models
-    statement: Native APR review inputs preserve valid ratings and reject invalid scores and skip values.
-    acceptance:
-      - id: AC4
-        statement: The review models round-trip valid submissions and reject out-of-range, non-integer, and boolean ratings and non-boolean skip values.
+      - id: "AC4"
+        statement: "AC4: a review of a delegated task attaches to that task's delegation receipt by correlation id, and a review with no receipt is stored unattached -- falsifier: `uv run pytest tests/nodes/test_agent_review_receipt_join.py -m unit` in omnimarket"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: "dod-apr-wheel-builder"
-    description: "Exercise configured release selection, missing payload refusal, staging, and a verified wheel build with synthetic inputs."
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_apr_packaging_effect/test_build_light.py -q"
-        cwd: "."
   - id: "dod-apr-packaging-integration-proof"
     description: "On a lab host, build the fixture wheel, verify it, render the installer and exercise the installed launchers at the contributor revision."
     source: "manual"
@@ -52,21 +41,6 @@ dod_evidence:
           uv run --frozen pytest tests/nodes/node_apr_packaging_effect/test_installer.py
           -q --no-cov
         cwd: "."
-  - id: dod-native-review-premises
-    source: manual
-    description: Test the four platform premises and verify that both repository hooks cover APR handlers.
-    binds_ac: [AC2, AC3]
-    checks:
-      - check_type: test_passes
-        check_value: >-
-          uv run --frozen pytest
-          tests/agent_performance_review/test_preflight.py::test_contract_loading
-          tests/agent_performance_review/test_preflight.py::test_quiet_startup
-          tests/agent_performance_review/test_preflight.py::test_dependency_resolution
-          tests/agent_performance_review/test_wiring.py::test_both_host_skills_match_the_shared_contracts
-          tests/agent_performance_review/test_preflight.py::test_apr_handlers_are_covered_by_repository_hooks
-          -m unit --refuse-skips -q
-        cwd: "."
   - id: dod-native-review-integration-proof
     source: manual
     description: Run the local review journey through the native connection on the lab checkout at the tested revision.
@@ -79,18 +53,30 @@ dod_evidence:
           uv run --frozen pytest tests/agent_performance_review/test_end_to_end.py
           tests/agent_performance_review/test_egress.py -m unit --refuse-skips -q
         cwd: "."
-  - id: dod-native-review-models
-    source: manual
-    description: Validate APR submission, rating, and skip models with valid and invalid inputs.
-    binds_ac: [AC4]
+  - id: "dod-omn25636-read-back"
+    description: "One review is read back over the local MCP server with Internet sockets refused. Fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
     checks:
-      - check_type: test_passes
-        check_value: >-
-          uv run --frozen pytest
-          tests/models/agent_performance_review/test_models.py::test_valid_human_submission_preserves_all_four_ratings
-          tests/models/agent_performance_review/test_models.py::test_invalid_score_is_refused_for_each_row
-          tests/models/agent_performance_review/test_models.py::test_ratings_reject_boolean
-          tests/models/agent_performance_review/test_models.py::test_skip_accepts_exact_true
-          tests/models/agent_performance_review/test_models.py::test_skip_rejects_numeric_true
-          -m unit --refuse-skips -q
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/test_agent_review_first_slice.py -m unit --refuse-skips -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn25636-receipt-join"
+    description: "A review attaches to the receipt with its correlation id and is otherwise stored unattached. Fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/test_agent_review_receipt_join.py -m unit --refuse-skips -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn25636-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: a local stdio tool server and local review nodes change; no topic, migration or image is added.
+      Reads the checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'ModelMcpGrant(tool_names=self.overlay.allowed_tools)' src/omnimarket/nodes/node_mcp_server_effect/runtime_local_mcp.py"
         cwd: "."

@@ -183,7 +183,12 @@ def load_settings_if_present(path: Path) -> Settings | None:
     return load_settings(path)
 
 
-def initialize(path: Path | None = None, *, data_dir: Path | None = None) -> Path:
+def initialize(
+    path: Path | None = None,
+    *,
+    data_dir: Path | None = None,
+    delegation_state_root: Path | None = None,
+) -> Path:
     path = (path or default_settings_path()).expanduser().absolute()
     data_dir = (
         data_dir or Path("~/.local/share/omnimarket/apr").expanduser()
@@ -214,7 +219,7 @@ def initialize(path: Path | None = None, *, data_dir: Path | None = None) -> Pat
         settings = Settings(
             store=ModelAgentPerformanceReviewStoreOverlay(
                 data_dir=data_dir, sqlite_busy_timeout_ms=3000
-            ),
+            ).model_copy(update={"delegation_state_root": delegation_state_root}),
             form=ModelAgentPerformanceReviewFormOverlay(
                 bind_host="127.0.0.1",
                 port=port,
