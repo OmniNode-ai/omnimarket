@@ -609,9 +609,6 @@ records:
   - record: node_pytest_full_suite_host_guard
     read_by: nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
     decides: no-row-yet
-  - record: node_reading_writer_effect
-    read_by: nodes/node_reading_writer_effect/overlay.py
-    decides: no-row-yet
   - record: node_red_main_alarm_effect
     read_by: nodes/node_red_main_alarm_effect/ports.py
     decides: no-row-yet

@@ -2364,6 +2364,15 @@ settable_settings:
     document_model: "omnimarket.nodes.node_overlay_drift_effect.overlay:ModelOverlayDriftOverlay"
     first_document: {}
     whole_document: true
+  # OMN-22662: the whole settings record of the reading writer; it names commands and unit environment that a lab host runs,
+  # so a set of it can change what runs there; no value is a secret.
+  - overlay_id: node_reading_writer_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_reading_writer_effect.overlay:ModelReadingOverlay"
+    first_document: {}
+    whole_document: true
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
