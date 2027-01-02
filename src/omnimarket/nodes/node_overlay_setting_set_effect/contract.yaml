@@ -1909,6 +1909,12 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28918: the GiB a lane's volumes must keep free on one host before lane placement admits it. Taken back by removing
+  # the field from the row or by setting the old number. Store it only after every reader of the table declares the field.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.min_free_disk_gb
+    path: hosts/[name={name}]/min_free_disk_gb
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28167: the lab units one serve of a host runs at once (``serve --max-units``), 1 to 64 by the host row's model. It is
   # raised one measured step at a time and taken back by setting the old number. A serve reads it when it starts, through
   # the environment file node_host_installer_serve_units writes, so a set alone changes no running serve.

@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28918
+title: "A lab host row can declare the free disk its volumes must keep"
+summary: >-
+  The lab host row model declares min_free_disk_gb and the setting setter declares hosts.{name}.min_free_disk_gb, so the
+  value can be stored without the table being refused. AC1, the stored value, stays open: it is written only after every
+  reader of the table runs a build that declares the field.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28918-disk-bar-field
+    statement: A lab host row can declare the free disk its volumes must keep.
+    acceptance:
+      - id: AC2
+        statement: >-
+          AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is run and its
+          output is read back
+evidence_requirements:
+  - kind: tests
+    description: Run the tests of the disk bar field and setting.
+    command: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_disk_bar_omn28918.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28918-disk-bar-tests
+    description: >-
+      A host row with a disk bar is read, the setting is declared and lands on that row only, and a value that is not a
+      positive number is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_disk_bar_omn28918.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28918-integration-proof
+    description: Run the same test file at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28918 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_disk_bar_omn28918.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
