@@ -1035,6 +1035,55 @@ def test_rsd_arm_outcomes_intake_end_a_later_job_changes_nothing_of_the_comparis
     assert with_late.unassigned == recorded.unassigned
 
 
+@pytest.mark.parametrize("ticket", ["OMN-28006", "OMN-28010"])
+def test_rsd_arm_outcomes_intake_end_a_later_version_2_job_removes_no_recorded_ticket(
+    ticket: str,
+) -> None:
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    reading = intake_end + timedelta(days=25)
+    recorded = _handler().handle(_request(_recorded_pair(), [], [], now=reading))
+    late = _claim(intake_end, "lane-late", ticket, "rsd") + " | rsd=2"
+    result = _handler().handle(_request([*_recorded_pair(), late], [], [], now=reading))
+    assert result.version2_excluded == 0
+    assert result.arms == recorded.arms
+    assert result.comparison == recorded.comparison
+
+
+def test_rsd_arm_outcomes_intake_end_an_earlier_version_2_job_still_excludes() -> None:
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    early = _claim(D1, "lane-two", "OMN-28006", "rsd") + " | rsd=2"
+    result = _handler().handle(
+        _request(
+            [*_recorded_pair(), early], [], [], now=intake_end + timedelta(days=25)
+        )
+    )
+    assert result.version2_excluded == 1
+    assert _arm(result, EnumRsdArm.RSD).n_tickets == 0
+
+
+def test_rsd_arm_outcomes_intake_end_a_recorded_job_closed_after_its_lane_name_is_reused() -> (
+    None
+):
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    start = intake_end - timedelta(hours=1)
+    rows = [
+        _claim(start, "lane-x", "OMN-28006", "rsd"),
+        _claim(intake_end, "lane-x", "OMN-28900", "rsd"),
+        _terminal(
+            start + timedelta(hours=3),
+            "lane-x",
+            "OMN-28006",
+            start,
+            extra=" | rsd-check=READY",
+        ),
+    ]
+    arm = _arm(
+        _handler().handle(_request(rows, [], [], now=intake_end + timedelta(days=25))),
+        EnumRsdArm.RSD,
+    )
+    assert (arm.n_tickets, arm.lane_hours) == (1, 3.0)
+
+
 def test_rsd_arm_outcomes_intake_end_a_recorded_job_that_ends_later_keeps_its_hours() -> (
     None
 ):

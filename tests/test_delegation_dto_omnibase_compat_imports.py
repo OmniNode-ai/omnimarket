@@ -53,6 +53,7 @@ DTO_IMPORTS = {
 }
 OMNIMARKET_OWNED_DTO_IMPORTS = {
     "omnimarket.nodes.node_delegation_quality_gate_reducer.models.ModelQualityGateResult": "omnimarket.models.delegation.wire.model_quality_gate.ModelQualityGateResult",
+    "omnimarket.models.delegation.model_claude_backend_first_request.ModelClaudeBackendFirstRequest": "omnimarket.models.delegation.model_claude_backend_first_request.ModelClaudeBackendFirstRequest",
 }
 
 DELEGATION_CONTRACTS = [
@@ -161,3 +162,18 @@ def test_quality_gate_result_is_omnimarket_owned_until_core_evidence_promotion()
 
     assert market_model is local_model
     assert market_model.__module__.startswith("omnimarket.models.delegation.wire.")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("market_ref", "owned_ref"), OMNIMARKET_OWNED_DTO_IMPORTS.items()
+)
+def test_omnimarket_owned_dto_refs_are_defined_in_omnimarket(
+    market_ref: str, owned_ref: str
+) -> None:
+    """Omnimarket-owned DTO refs resolve to the same class defined in omnimarket."""
+    market_model = _resolve(market_ref)
+    owned_model = _resolve(owned_ref)
+
+    assert market_model is owned_model
+    assert market_model.__module__.startswith("omnimarket.models.delegation.")

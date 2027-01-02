@@ -16,6 +16,17 @@ evidence_requirements:
   - kind: "tests"
     description: "The work-state publication, the lane list read from the projection with the work-state file absent, and a lane list older than its bound read as a cause."
     command: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
+requirements:
+  - id: "req-omn23391-ac1"
+    statement: "the floor's inputs are inventoried"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: an inventory names every input the floor reads, whether it comes from a bus projection or a local file, and the node and topic that would replace each file -- falsifier: the inventory omits an input the publisher's step list reads"
+  - id: "req-omn23391-ac2"
+    statement: "three inputs come from projections with their own freshness"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -59,5 +70,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn23391-read-by-position"
+    description: "AC2, the read the projection inputs go through: each snapshot topic is read by position back to the projection's own bound, so a publication older than the bound is not taken and a recent one is read without a listen window; the whole topic is read only when a change in that tail has no full copy there."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_floor_projection_read_effect/test_read_by_position.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]

@@ -60,6 +60,15 @@ CONTRACT = (
 # timestamp below is an OFFSET from this anchor, which is what the assertions
 # are actually about.
 NOW = datetime.now(tz=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _times_of_this_test() -> None:
+    """Take the time when the test runs: one taken at load ages past the limit."""
+    global NOW
+    NOW = datetime.now(tz=UTC)
+
+
 LAB_HOST = "lab-host"
 
 

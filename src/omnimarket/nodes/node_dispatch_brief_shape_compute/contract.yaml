@@ -46,6 +46,16 @@
         "input_model": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_dispatch_brief_shape.ModelContextPackCheckRequest",
         "output_model": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_dispatch_brief_shape.ModelContextPackCheckResult",
         "topic": "onex.cmd.omnimarket.dispatch-brief-shape-requested.v1"
+      },
+      {
+        "operation": "check_rsd_job_line",
+        "handler": {
+          "name": "HandlerRsdJobLine",
+          "module": "omnimarket.nodes.node_dispatch_brief_shape_compute.handlers.handler_rsd_job_line"
+        },
+        "input_model": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_rsd_job_line.ModelRsdJobLineRequest",
+        "output_model": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_rsd_job_line.ModelRsdJobLineResult",
+        "topic": "onex.cmd.omnimarket.dispatch-brief-shape-requested.v1"
       }
     ]
   },
@@ -83,7 +93,15 @@
     ]
   },
   "runtime_dispatch": {
-    "command_topic": "onex.cmd.omnimarket.dispatch-brief-shape-requested.v1"
+    "command_topic": "onex.cmd.omnimarket.dispatch-brief-shape-requested.v1",
+    "on_demand": {
+      "command": "onex run-node node_dispatch_brief_shape_compute --input '<request json>' --timeout <seconds>",
+      "owner": "OmniNode Platform Team"
+    }
+  },
+  "caller_owed": {
+    "ticket": "OMN-28363",
+    "criterion": "AC1"
   },
   "descriptor": {
     "node_archetype": "compute",

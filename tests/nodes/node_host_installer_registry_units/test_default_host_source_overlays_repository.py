@@ -38,6 +38,15 @@ OVERLAYS_REPO = "OmniNode-ai/overlays"
 RETIRED_PARTS = ("config", "onex", "overlays")
 
 
+@pytest.fixture(autouse=True)
+def mac_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of the launchd job, and the unit they use also declares a Linux timer (OMN-26662)."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 def write_table(root: Path, clones: list[dict[str, str]]) -> Path:
     """``<root>/lab_hosts/overlay.yaml`` with an h200 row declaring ``clones``; returns ``root``."""
     path = root / "lab_hosts" / "overlay.yaml"

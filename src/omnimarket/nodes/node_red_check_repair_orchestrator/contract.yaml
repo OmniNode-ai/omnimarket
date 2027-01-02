@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_red_check_repair_orchestrator
+lifecycle: experimental
+node_type: ORCHESTRATOR_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: Run one named red required check repair; the reducer decides each next step and each model step is one delegation request.
+input_model:
+  name: ModelRedCheckRepairRequest
+  module: omnimarket.models.red_check_repair.model_red_check_repair_request
+output_model:
+  name: ModelRedCheckState
+  module: omnimarket.models.red_check_repair.model_red_check_reducer
+handler:
+  module: omnimarket.nodes.node_red_check_repair_orchestrator.handlers.handler_red_check_repair_orchestrator
+  class: HandlerRedCheckRepairOrchestrator
+  input_model: omnimarket.models.red_check_repair.model_red_check_repair_request.ModelRedCheckRepairRequest
+  output_model: omnimarket.models.red_check_repair.model_red_check_reducer.ModelRedCheckState
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_red_check_repair_orchestrator.handlers.handler_red_check_repair_orchestrator:HandlerRedCheckRepairOrchestrator
+  handlers:
+    - operation: run_red_check_repair
+      handler:
+        name: HandlerRedCheckRepairOrchestrator
+        module: omnimarket.nodes.node_red_check_repair_orchestrator.handlers.handler_red_check_repair_orchestrator
+descriptor:
+  node_archetype: orchestrator
+  purity: impure
+  idempotent: false
+  timeout_ms: 7200000
+  runtime_profiles: []
+dependencies:
+  - name: omnimarket.nodes.node_red_check_repair_reducer
+    dependency_type: internal
+    required: true
+    description: Holds the state of one repair.
+  - name: omnimarket.nodes.node_red_check_repair_step_effect
+    dependency_type: internal
+    required: true
+    description: Bound to the step protocol by this node's container module; executes each step.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: local
+runtime_dispatch:
+  external_trigger: Direct invocation of the orchestrator with one request; nothing on the bus starts it.
+  on_demand:
+    command: uv run onex node node_red_check_repair_orchestrator --input <request.json>
+    owner: OmniNode Platform Team
+replay:
+  deterministic: false
+
+workflow_coordination:
+  execution_mode: sequential
+  state_persistence_enabled: false
+  workflow_definition:
+    workflow_metadata:
+      workflow_name: red_check_repair
+      workflow_version: {major: 1, minor: 0, patch: 0}
+      description: Fold the observations, take the one step the state names, observe, repeat.
+    execution_graph:
+      nodes:
+        - node_id: repair_state
+          node_type: REDUCER_GENERIC
+          description: Hold the state of one repair.
+          step_config:
+            node: node_red_check_repair_reducer
+            operation: reduce_red_check_repair
+    coordination_rules:
+      execution_mode: sequential
+      parallel_execution_allowed: false
+      failure_recovery_strategy: fail_fast
+      recovery_enabled: false
+
+edit_policy:
+  turns: 8
+  task_chars: 18000
+  step_bound: 32
+
+next_actions:
+  reading_failure: {step: read_failure, kind: code}
+  picking_files: {step: pick_files, kind: code}
+  editing: {step: send_code_edit, kind: delegation}
+  testing: {step: run_test, kind: code}
+  pushing: {step: push_draft, kind: code}
+  second_reading: {step: send_reading, kind: delegation}
+  recording: {step: record, kind: code}

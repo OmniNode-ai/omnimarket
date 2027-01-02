@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC72"]
+delivers: ["DoD1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -394,6 +394,13 @@ requirements:
       - id: "AC72"
         statement: |-
           AC72: isolated: the number check of the delegation quality gate accepts a count that the headings of the input prove and refuses a count they do not prove -- falsifier: uv run pytest tests/unit/delegation/test_numbers_grounded_counts_headings_omn18925.py -q fails at the merge base and passes on the change
+  - id: "req-server-unit-asks-for-its-card"
+    statement: |-
+      A server unit that names a GPU does not start while that GPU does not answer.
+    acceptance:
+      - id: "DoD1"
+        statement: |-
+          DoD1: the installed unit asks for each card named in CUDA_VISIBLE_DEVICES before it starts, and a unit naming no card is installed as written.
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -1104,3 +1111,21 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-headings-count-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_numbers_grounded_counts_headings_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-card-guard"
+    description: "An installed server unit that names a GPU asks for it before every start; a unit naming none is unchanged."
+    source: "manual"
+    binds_ac: ["DoD1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_card_guard_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-card-guard-deploy"
+    description: "Deploy-gate evidence: the installer handler and its contract, at the checked-out head, write a unit file that carries the card start check. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["DoD1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_card_guard_omn18925.py -q --no-cov -n 0 -p no:randomly -k names_a_card"
+        cwd: "."
