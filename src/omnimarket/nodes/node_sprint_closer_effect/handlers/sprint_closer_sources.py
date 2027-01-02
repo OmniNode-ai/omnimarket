@@ -614,11 +614,15 @@ class BusTicketCall:
         body = cast(dict[str, object], terminal.payload)
         if terminal.failed or body.get("outcome") != "completed":
             codes = cast(list[object], body.get("finding_codes") or [])
-            unconfirmed = any(str(c).startswith("done_unconfirmed") for c in codes)
-            error = TicketDoneUnconfirmedError if unconfirmed else RuntimeError
+            error = (
+                TicketDoneUnconfirmedError
+                if any(str(c).startswith("done_unconfirmed") for c in codes)
+                else RuntimeError
+            )
+            # The cause is last because callers cut the row at 500.
             raise error(
                 f"{NODE_ID} {payload.get('operation')} failed: {body.get('reason')} "
-                f"{body.get('finding_codes')}"
+                f"{codes} {body.get('terminal_failure_cause')}"
             )
         return cast(dict[str, object], body["result"])
 
