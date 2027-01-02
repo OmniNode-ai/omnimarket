@@ -1,0 +1,205 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_red_check_repair_reducer
+lifecycle: experimental
+node_type: REDUCER_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: Fold the observed steps of one red required check repair and hold its state.
+input_model:
+  name: ModelRedCheckReducerRequest
+  module: omnimarket.models.red_check_repair.model_red_check_reducer
+output_model:
+  name: ModelRedCheckState
+  module: omnimarket.models.red_check_repair.model_red_check_reducer
+handler:
+  module: omnimarket.nodes.node_red_check_repair_reducer.handlers.handler_red_check_repair_reducer
+  class: HandlerRedCheckRepairReducer
+  input_model: omnimarket.models.red_check_repair.model_red_check_reducer.ModelRedCheckReducerRequest
+  output_model: omnimarket.models.red_check_repair.model_red_check_reducer.ModelRedCheckState
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_red_check_repair_reducer.handlers.handler_red_check_repair_reducer:HandlerRedCheckRepairReducer
+  handlers:
+    - operation: reduce_red_check_repair
+      handler:
+        name: HandlerRedCheckRepairReducer
+        module: omnimarket.nodes.node_red_check_repair_reducer.handlers.handler_red_check_repair_reducer
+descriptor:
+  node_archetype: reducer
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+  runtime_profiles: []
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: local
+runtime_dispatch:
+  external_trigger: Direct Python invocation of the reducer with one request; nothing on the bus starts it.
+  on_demand:
+    command: uv run onex node node_red_check_repair_reducer --input <request.json>
+    owner: OmniNode Platform Team
+replay:
+  deterministic: true
+
+try_policy:
+  lab_tries: 2
+  sonnet_tries: 1
+
+state_machine:
+  version: {major: 1, minor: 0, patch: 0}
+  state_machine_name: red_check_repair
+  state_machine_version: {major: 1, minor: 0, patch: 0}
+  description: One named red required check from its failure to a recorded outcome.
+  initial_state: reading_failure
+  terminal_states: [recorded]
+  error_states: []
+  persistence_enabled: false
+  states:
+    - state_name: reading_failure
+      state_type: operational
+      description: reading failure
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: picking_files
+      state_type: operational
+      description: picking files
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: editing
+      state_type: operational
+      description: editing
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: testing
+      state_type: operational
+      description: testing
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: pushing
+      state_type: operational
+      description: pushing
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: second_reading
+      state_type: operational
+      description: second reading
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: recording
+      state_type: operational
+      description: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: recorded
+      state_type: terminal
+      description: recorded
+      version: {major: 1, minor: 0, patch: 0}
+      is_terminal: true
+      is_recoverable: false
+  transitions:
+    - transition_name: reading_failure_on_failure_read
+      from_state: reading_failure
+      trigger: failure_read
+      to_state: picking_files
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: reading_failure_on_failure_absent
+      from_state: reading_failure
+      trigger: failure_absent
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: picking_files_on_files_picked
+      from_state: picking_files
+      trigger: files_picked
+      to_state: editing
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: picking_files_on_no_files
+      from_state: picking_files
+      trigger: no_files
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: editing_on_edit_applied
+      from_state: editing
+      trigger: edit_applied
+      to_state: testing
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: editing_on_edit_failed
+      from_state: editing
+      trigger: edit_failed
+      to_state: editing
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: editing_on_edit_failed_last
+      from_state: editing
+      trigger: edit_failed_last
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: editing_on_route_missing
+      from_state: editing
+      trigger: route_missing
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: testing_on_test_passed
+      from_state: testing
+      trigger: test_passed
+      to_state: pushing
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: testing_on_test_failed
+      from_state: testing
+      trigger: test_failed
+      to_state: editing
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: testing_on_test_failed_last
+      from_state: testing
+      trigger: test_failed_last
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: pushing_on_pushed
+      from_state: pushing
+      trigger: pushed
+      to_state: second_reading
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: pushing_on_push_failed
+      from_state: pushing
+      trigger: push_failed
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: second_reading_on_reading_accepted
+      from_state: second_reading
+      trigger: reading_accepted
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: second_reading_on_reading_refused
+      from_state: second_reading
+      trigger: reading_refused
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: reading_failure_on_step_failed
+      from_state: reading_failure
+      trigger: step_failed
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: picking_files_on_step_failed
+      from_state: picking_files
+      trigger: step_failed
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: editing_on_step_failed
+      from_state: editing
+      trigger: step_failed
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: testing_on_step_failed
+      from_state: testing
+      trigger: step_failed
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: pushing_on_step_failed
+      from_state: pushing
+      trigger: step_failed
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: second_reading_on_step_failed
+      from_state: second_reading
+      trigger: step_failed
+      to_state: recording
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: recording_on_recorded
+      from_state: recording
+      trigger: recorded
+      to_state: recorded
+      version: {major: 1, minor: 0, patch: 0}
