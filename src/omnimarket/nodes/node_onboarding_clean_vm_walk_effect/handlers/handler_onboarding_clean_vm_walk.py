@@ -65,20 +65,6 @@ _OPERATION_ERRORS = (
     subprocess.SubprocessError,
     yaml.YAMLError,
 )
-# What Tart says when a VM of that name is not on the host.
-_VM_ABSENT = re.compile(r"(?i)does not exist|not found|no such")
-# Exit codes that carry no Tart verdict: a transport timeout (124) or a signal or
-# SSH failure (128 and up). The clone may have completed on the host.
-_LOST_REPLY_FLOOR = 128
-_TRANSPORT_TIMEOUT_EXIT = 124
-
-
-def _clone_reply_lost(result: ModelRunnerResult) -> bool:
-    """A failed clone with no verdict from Tart: the VM may exist, and the walk made it."""
-    return (
-        result.exit_code == _TRANSPORT_TIMEOUT_EXIT
-        or result.exit_code >= _LOST_REPLY_FLOOR
-    )
 
 
 class _TartDefaults(BaseModel):
@@ -154,6 +140,7 @@ def _documented_argv(
             "resolve the request from the contract before building commands"
         )
     host_commands = {
+        EnumWalkStepKind.TART_LIST: (tart, "list", "--source", "local", "--quiet"),
         EnumWalkStepKind.TART_CLONE: (tart, "clone", request.image, vm),
         EnumWalkStepKind.TART_SET_SPEC: (
             tart,
@@ -281,12 +268,13 @@ class HandlerOnboardingCleanVmWalk:
         refused: list[str] = []
         failures: list[str] = []
         log = ""
-        # The walk owns the VM only when its clone succeeded or its reply was lost.
-        # A clone Tart refused (the name already exists) or the step guard refused
-        # before it started created nothing, so cleanup must leave that VM alone.
+        # No clone is sent when the reading before it shows the name. The walk owns
+        # the VM only when its clone then exited 0. After any other answer nothing
+        # says who created a VM of that name, so cleanup leaves it alone.
         vm_owned = False
-        clone_confirmed = False
-        clone_refused = False
+        preexisting = False
+        clone_issued = False
+        clone_exit: int | None = None
         deleted = False
         dashboard_started = False
         dashboard = ModelDashboardResult(
@@ -361,20 +349,23 @@ class HandlerOnboardingCleanVmWalk:
                 raise RuntimeError(
                     f"tart not found at {request.tart_path} on {request.tart_host}"
                 )
+            listed = run(EnumWalkStepKind.TART_LIST)
+            preexisting = request.vm_name in listed.stdout.split()
+            if preexisting:
+                raise RuntimeError(
+                    f"VM {request.vm_name} is already listed, so no clone was sent"
+                )
             try:
                 clone = issue(EnumWalkStepKind.TART_CLONE)
             except StepNotDocumentedError:
                 raise
             except _OPERATION_ERRORS:
                 # The command reached the transport and no reply came back.
-                vm_owned = True
+                clone_issued = True
                 raise
-            if clone.exit_code == 0:
-                vm_owned = clone_confirmed = True
-            elif _clone_reply_lost(clone):
-                vm_owned = True
-            else:
-                clone_refused = True
+            clone_issued = True
+            clone_exit = clone.exit_code
+            vm_owned = clone_exit == 0
             _require_success(clone, EnumWalkStepKind.TART_CLONE)
             run(EnumWalkStepKind.TART_SET_SPEC)
             run(EnumWalkStepKind.TART_RUN)
@@ -450,16 +441,7 @@ class HandlerOnboardingCleanVmWalk:
                 )
             for kind in cleanup:
                 try:
-                    result = issue(kind)
-                    # An unconfirmed clone that left no VM behind is clean, not a failure.
-                    absent = (
-                        result.exit_code != 0
-                        and not clone_confirmed
-                        and kind != EnumWalkStepKind.GUEST_DASHBOARD_STOP
-                        and _VM_ABSENT.search(result.stderr + result.stdout) is not None
-                    )
-                    if not absent:
-                        _require_success(result, kind)
+                    _require_success(issue(kind), kind)
                     if kind == EnumWalkStepKind.TART_DELETE:
                         deleted = True
                 except _OPERATION_ERRORS as exc:
@@ -468,10 +450,17 @@ class HandlerOnboardingCleanVmWalk:
                 failures.append(
                     f"VM {request.vm_name} left undeleted on {request.tart_host}"
                 )
-            if clone_refused:
+            if preexisting:
                 failures.append(
                     f"VM {request.vm_name} was not created by this walk and was "
                     f"left untouched on {request.tart_host}"
+                )
+            elif clone_issued and not vm_owned:
+                answer = "gave no reply" if clone_exit is None else f"exit {clone_exit}"
+                failures.append(
+                    f"It is not known who created VM {request.vm_name}: the clone "
+                    f"command ended without success ({answer}), so the walk did not "
+                    f"delete it on {request.tart_host}"
                 )
 
         # Redact the whole log before parsing and before the tail is cut, so a secret

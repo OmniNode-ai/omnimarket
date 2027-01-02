@@ -290,10 +290,11 @@ def test_failed_phase_returns_receipt_not_exception() -> None:
     assert receipt.outcome == EnumWalkOutcome.FAILED
     assert (receipt.failure_text or "").startswith("tart_clone: exit 1: clone refused")
     assert receipt.terminal_failure_cause == receipt.failure_text
-    # A refused clone created nothing: the VM under that name is not this walk's.
+    # A failed clone leaves unknown who created a VM of that name: nothing is deleted.
     assert not receipt.vm_deleted
-    assert "was not created by this walk" in (receipt.failure_text or "")
+    assert "It is not known who created VM" in (receipt.failure_text or "")
     assert [runner.kind(argv) for argv in runner.calls[1:]] == [
+        EnumWalkStepKind.TART_LIST,
         EnumWalkStepKind.TART_CLONE,
     ]
     runner = StubTartRunner()

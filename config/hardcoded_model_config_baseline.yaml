@@ -11514,9 +11514,6 @@ entries:
   - path: src/omnimarket/nodes/node_onboarding_clean_vm_walk_effect/handlers/handler_onboarding_clean_vm_walk.py
     family: O
     content_sha1: a42b800066b87f5ef7a66fda49c6fa890e58c014
-  - path: src/omnimarket/nodes/node_onboarding_clean_vm_walk_effect/handlers/handler_onboarding_clean_vm_walk.py
-    family: O
-    content_sha1: f22aec0feea4e562cd049343581324d73042d7eb
   - path: src/omnimarket/nodes/node_onboarding_clean_vm_walk_effect/handlers/ssh_tart_runner.py
     family: A
     content_sha1: 07c81109979be38a6831d960154ec8078155d858

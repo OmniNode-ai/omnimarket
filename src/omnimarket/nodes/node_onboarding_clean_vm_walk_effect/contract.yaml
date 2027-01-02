@@ -56,6 +56,10 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.onboarding-clean-vm-walk-completed.v1
     failure: onex.evt.omnimarket.onboarding-clean-vm-walk-failed.v1
+  # An operator starts a walk; no unit or workflow publishes the command.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_onboarding_clean_vm_walk_effect --input '<walk request json>'
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
   - onex.cmd.omnimarket.onboarding-clean-vm-walk-requested.v1
@@ -80,6 +84,8 @@ metadata:
   - onboarding
   - operator_tooling
 documented_steps:
+- kind: tart_list
+  description: Read the local VM names before the clone; when the name is listed, send no clone and leave that VM alone.
 - kind: tart_clone
   description: Clone the stock image into a fresh walk VM.
 - kind: tart_set_spec

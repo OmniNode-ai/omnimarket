@@ -273,8 +273,14 @@ def assert_error(scenario: Scenario, done: Carried) -> None:
         assert records
         assert all(r.exit_code != 0 for r in records), records
     kinds = issued_kinds(done.runner)
-    if scenario.leg == str(EnumWalkStepKind.TART_CLONE):
-        # A refused clone created nothing, so there is nothing of this walk to delete.
+    if scenario.leg == str(EnumWalkStepKind.TART_LIST):
+        # The VM names could not be read, so nothing is cloned and nothing is deleted.
+        assert not receipt.vm_deleted
+        assert EnumWalkStepKind.TART_CLONE not in kinds
+        assert EnumWalkStepKind.TART_DELETE not in kinds
+    elif scenario.leg == str(EnumWalkStepKind.TART_CLONE):
+        # After a failed clone the creator of the VM is not known, so it is not deleted.
+        assert "It is not known who created VM" in (receipt.failure_text or "")
         assert not receipt.vm_deleted
         assert EnumWalkStepKind.TART_DELETE not in kinds
     elif scenario.leg == str(EnumWalkStepKind.TART_DELETE):
