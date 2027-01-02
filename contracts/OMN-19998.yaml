@@ -5,7 +5,7 @@ summary: Ledger append requests omit optional fields whose value is None, so an 
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
-delivers: [AC1]
+delivers: [AC1, AC4]
 requirements:
   - id: req-omn19998-host-reconcile-abbreviated-hash
     statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
@@ -194,6 +194,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: 'AC2: of two hosts that read one request exactly one serves the tick and the other writes nothing; a tick whose host died is retaken after its lease deadline and not before; the next tick on another host decides from the state the first recorded on the bus; a holder past its deadline cannot record state over the tick that replaced it -- falsifier: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly -m "not kafka"'
+  - id: req-omn19998-review-request-effect
+    statement: An open PR that needs a person, with the landing hand-off, gets one review or approval request to the CODEOWNERS or standing reviewer with the via-agent footer and one SENT-ON-BEHALF row naming the PR and head; a second send for the same head, a draft, a held PR and a shared conversation are refused.
+    acceptance:
+      - id: AC4
+        statement: 'AC4: a known-good PR is asked once with the via-agent footer and one SENT-ON-BEHALF row naming the PR and head; a second send for the same head, a draft, a PR with no hand-off, a held PR, a short head, no reviewer and a shared conversation are refused with nothing sent -- falsifier: uv run --frozen pytest tests/nodes/node_review_request_effect tests/ci/test_review_request_wired_omn19998.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-workflow-lane-orphan-claim
     statement: A workflow lane whose agent ended with error authentication_failed leaves a TERMINAL row and a requeue request when its CLAIM is still open, and no other agent does.
     acceptance:
@@ -2031,6 +2036,14 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-landbus --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov
+        cwd: .
+  - id: dod-omn19998-review-request-effect
+    description: Run the review request effect's known-bad and known-good samples, its handler tests and its wiring test. The required lint job and the pre-commit hook run the same command.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_review_request_effect tests/ci/test_review_request_wired_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn19998-workflow-lane-orphan-claim
     description: The workflow lane orphan-CLAIM judge returns 6 TERMINAL rows and 6 requeues for the recorded 9-agent sample (6 authentication_failed errors, 3 done), none for another error, a closed claim or a completed agent, and its rows fed back close the claims. The tests fail to collect at the merge base, where the node does not exist.
