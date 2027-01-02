@@ -65,6 +65,8 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="--seconds is the reset the limit notice itself names: it replaces the label's stamp, even an earlier one",
     )
+    # --hold: --seconds is a reset named while the login still answers; the mark is held until then.
+    mark.add_argument("--hold", action="store_true")
     usage = verbs.add_parser(
         "record-usage",
         help="store the usage a lane's stream reported for --label",

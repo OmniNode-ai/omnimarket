@@ -625,6 +625,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
                 "fingerprint": entry.fingerprint,
                 "until": _instant(entry.until),
                 "last_probe_at": _instant(entry.probed_at) if entry.probed_at else None,
+                "held_until": _instant(entry.held_until) if entry.held_until else None,
                 "now": self._now(),
                 "policy": settings.policy,
             }

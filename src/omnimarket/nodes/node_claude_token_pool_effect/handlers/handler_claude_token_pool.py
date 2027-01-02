@@ -289,6 +289,7 @@ class HandlerClaudeTokenPool:
                                 "revoked_at": e.revoked_at,
                                 "limited_at": e.limited_at,
                                 "probed_at": e.probed_at,
+                                "held_until": e.held_until,
                                 "revoke_cause": e.revoke_cause,
                             }
                             for e in result.tokens
@@ -320,6 +321,11 @@ class HandlerClaudeTokenPool:
             for t in pool["tokens"]
         }
 
+    def _held(self, entry: dict[str, Any]) -> str | None:
+        """The reset this entry's mark is held until, while it is still ahead."""
+        held = entry.get("held_until")
+        return held if held and held > _stamp(self._now()) else None
+
     def _events_of(
         self,
         request: ModelClaudeTokenPoolRequest,
@@ -329,6 +335,8 @@ class HandlerClaudeTokenPool:
         """One event per mark the operation changed: who asked, when, which verb, on which host, and why."""
         if request.operation == "mark_limited":
             cause = "limit_notice_exact" if request.exact else "limit_estimate"
+            if request.hold:
+                cause = "held_until_named_reset"
         elif request.operation == "mark_revoked":
             cause = request.cause
         else:
@@ -456,6 +464,7 @@ class HandlerClaudeTokenPool:
             "limited_at": None,
             "revoke_cause": None,
             "revoked_here": False,
+            "held_until": None,
             # a replaced token may be another login: the old one's reading is not its own
             "usage": {},
         }
@@ -480,6 +489,9 @@ class HandlerClaudeTokenPool:
         entry["until"] = (
             until if request.exact else max(until, entry.get("until") or "")
         )
+        if request.hold:
+            entry["held_until"] = until
+        entry["until"] = max(entry["until"], self._held(entry) or "")
         entry["limited_at"] = _stamp(self._now())
         if request.exact:
             entry["probed_at"] = None
@@ -672,6 +684,10 @@ class HandlerClaudeTokenPool:
             )
             if local_limit_newer:
                 until = max(until or "", was_until or "") or None
+            if mark.held_until and mark.held_until > now:
+                entry["held_until"] = mark.held_until
+            # A held mark outlasts a source snapshot that does not carry it.
+            until = max(until or "", self._held(entry) or "") or None
             if mark.revoked:
                 entry.pop("revoked_here", None)
             local_revoke_kept = local_revoke_newer or (
@@ -759,7 +775,9 @@ class HandlerClaudeTokenPool:
             ):
                 continue
             entry["probed_at"] = _stamp(command.probed_at)
-            if command.action == "clear":
+            if self._held(entry):
+                kept.append(command.label)
+            elif command.action == "clear":
                 entry["until"] = None
                 entry["limited_at"] = None
                 cleared.append(command.label)
@@ -799,7 +817,9 @@ class HandlerClaudeTokenPool:
                 entry.pop("revoked_here", None)
                 if command.new_until is not None:
                     # the probe answered ok but found the account limited: out until that reset
-                    entry["until"] = _stamp(command.new_until)
+                    entry["until"] = max(
+                        _stamp(command.new_until), self._held(entry) or ""
+                    )
                     entry["limited_at"] = _stamp(command.probed_at)
                 cleared.append(command.label)
             elif command.action == "confirm":
@@ -1002,6 +1022,7 @@ class HandlerClaudeTokenPool:
                 revoked_here=bool(t.get("revoked_at") and t.get("revoked_here")),
                 limited_at=t.get("limited_at"),
                 probed_at=t.get("probed_at"),
+                held_until=self._held(t),
                 # an entry without a cause, from before the field, reads as revoked
                 revoke_cause=(t.get("revoke_cause") or "revoked")
                 if t.get("revoked_at")

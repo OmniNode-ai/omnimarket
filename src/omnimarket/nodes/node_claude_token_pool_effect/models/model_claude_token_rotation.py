@@ -51,8 +51,10 @@ class ModelRotationMark(BaseModel):
     revoke_cause: Literal["revoked", "challenged"] | None = None
     #: When the pool last got an answer from a probe of this label; an instant like ``revoked_at``.
     probed_at: str | None = None
+    #: The reset the source's mark is held until; an instant like ``until``.
+    held_until: str | None = None
 
-    @field_validator("until", "revoked_at", "limited_at", "probed_at")
+    @field_validator("until", "revoked_at", "limited_at", "probed_at", "held_until")
     @classmethod
     def _until_is_a_utc_instant(cls, value: str | None) -> str | None:
         if value is None:

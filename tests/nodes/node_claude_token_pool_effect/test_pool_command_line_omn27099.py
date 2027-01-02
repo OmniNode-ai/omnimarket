@@ -45,7 +45,23 @@ STATUS_DEFAULTS = {
         (("export", "--label", "l", "--name", "N"), {"label": "l", "name": "N"}),
         (
             ("mark-limited", "--label", "l", "--seconds", "5"),
-            {"label": "l", "actor": None, "seconds": 5.0, "exact": False},
+            {
+                "label": "l",
+                "actor": None,
+                "seconds": 5.0,
+                "exact": False,
+                "hold": False,
+            },
+        ),
+        (
+            ("mark-limited", "--label", "l", "--seconds", "5", "--hold"),
+            {
+                "label": "l",
+                "actor": None,
+                "seconds": 5.0,
+                "exact": False,
+                "hold": True,
+            },
         ),
         (
             (
@@ -58,7 +74,13 @@ STATUS_DEFAULTS = {
                 "who",
                 "--exact",
             ),
-            {"label": "l", "actor": "who", "seconds": 5.0, "exact": True},
+            {
+                "label": "l",
+                "actor": "who",
+                "seconds": 5.0,
+                "exact": True,
+                "hold": False,
+            },
         ),
         (
             ("record-usage", "--label", "l", "--window", "five_hour"),

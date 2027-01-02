@@ -147,6 +147,9 @@ class ModelClaudeTokenPoolRequest(BaseModel):
     #: ``mark_limited``: ``seconds`` comes from the reset a limit notice itself names, not from a backoff estimate.
     #: An exact notice replaces the label's stamp (a newer notice wins even when earlier); an estimate never shortens one.
     exact: bool = False
+    #: ``mark_limited``: ``seconds`` is a reset the caller names while the login still answers (its weekly share
+    #: is nearly used up). The mark is held until then: no re-test lifts it and no later notice shortens it.
+    hold: bool = False
     force: bool = False
     #: ``resolve``: labels the usage verdict asks NEW lane starts to stay off. The name and the element
     #: type are the verdict node's result field (``ModelPoolUsageResult.drain_labels``); a seam test pins both.
@@ -173,6 +176,8 @@ class ModelClaudeTokenPoolEntry(BaseModel):
     last_used_at: str | None = None
     revoked_at: str | None = None
     limited_at: str | None = None
+    #: The reset a held mark (``mark_limited`` with ``hold``) stays until; ``None`` when nothing is held.
+    held_until: str | None = None
     #: This host saw the refusal itself and the marks source does not hold it: the sync keeps the mark, and
     #: this host's tick re-tests it.
     revoked_here: bool = False

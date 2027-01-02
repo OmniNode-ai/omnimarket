@@ -664,7 +664,6 @@ def main(
             'refusing to write a token to a terminal; capture it: export X="$(... resolve)"\n'
         )
         return EXIT_REFUSED
-    operation = args.verb.replace("-", "_")
     try:
         cause = "revoked"
         if args.verb == "mark-revoked" and args.evidence_stdin:
@@ -682,7 +681,7 @@ def main(
                 .cause
             )
         request = ModelClaudeTokenPoolRequest(
-            operation=operation,
+            operation=args.verb.replace("-", "_"),
             label=getattr(args, "label", None),
             cause=cause,
             setup_token_output=SecretStr(_pasted()) if args.verb == "add" else None,
@@ -690,8 +689,9 @@ def main(
             seconds=getattr(args, "seconds", None),
             force=getattr(args, "force", False),
             exact=getattr(args, "exact", False),
+            hold=getattr(args, "hold", False),
             drain_labels=tuple(
-                filter(None, (getattr(args, "drain_labels", "") or "").split(","))
+                filter(None, getattr(args, "drain_labels", "").split(","))
             ),
             lane_counts=parse_lane_counts(getattr(args, "lanes", None)),
             actor=getattr(args, "actor", None),

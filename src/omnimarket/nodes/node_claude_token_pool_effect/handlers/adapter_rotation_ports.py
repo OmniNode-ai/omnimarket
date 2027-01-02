@@ -148,15 +148,9 @@ class MirrorMarksSource:
             body = json.loads(text)
             at = datetime.strptime(body["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
             marks = tuple(
-                ModelRotationMark(
-                    label=row["label"],
-                    until=row.get("until"),
-                    revoked=bool(row.get("revoked")),
-                    fingerprint=row.get("fingerprint"),
-                    revoked_at=row.get("revoked_at"),
-                    limited_at=row.get("limited_at"),
-                    revoke_cause=row.get("revoke_cause"),
-                    probed_at=row.get("probed_at"),
+                ModelRotationMark.model_validate(
+                    {key: row.get(key) for key in ModelRotationMark.model_fields}
+                    | {"label": row["label"], "revoked": bool(row.get("revoked"))}
                 )
                 for row in body["tokens"]
             )
