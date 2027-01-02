@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-22501
 title: Ticket contracts merge by entry and new umbrella appends are refused
 summary: A three-way merge of ticket contracts by entry that refuses duplicates and divergence, and a prerequisite that refuses a new append to an umbrella contract so each pull request carries its own.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
@@ -32,6 +33,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_merge_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn22501-mapping-merge-by-key
+    description: Three texts adding different keys under context.ac_binding_provenance merge by key keeping the current side's bytes; one key changed differently or removed and changed is refused.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_merge_compute -q --no-cov -n 0 -p no:randomly -k mapping
         cwd: .
   - id: dod-omn22501-umbrella-append-refused
     description: A real repository at a new append is refused with the fix named, and its own contract, a merge of the base and an evidence line are each admitted.

@@ -10,8 +10,9 @@ that way, #5071, #5112, #5123 and #5127 still carried it. The result parsed and 
 ``check-yaml`` could not see it.
 
 This merge works on parsed entries and copies text only for whole entries. A top-level list merges
-entry by entry, keyed by ``id`` when every entry has one and by value otherwise; anything else
-merges as one field. The result keeps ``current``'s bytes, gaining only ``incoming``'s changes.
+entry by entry, keyed by ``id`` when every entry has one and by value otherwise. A mapping merges by
+key, recursively, so two sides that add different keys keep both; a list or scalar under a mapping,
+and anything else, merges as one value. The result keeps ``current``'s bytes, gaining only ``incoming``'s changes.
 It is refused, never guessed, when an id repeats within a side, when both sides changed one thing
 differently, or when the rendered text does not parse back to exactly the structure computed from
 the three sides, which is the check a line union cannot make.
@@ -74,6 +75,10 @@ class _Section:
             and not self.node.flow_style
             and bool(self.node.value)
         )
+
+
+def _is_mapping(value: object) -> bool:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 def _sections(text: str) -> dict[str, _Section]:
@@ -172,6 +177,124 @@ def _three_way(base: object, current: object, incoming: object) -> tuple[object,
     return _ABSENT, False
 
 
+def _merge_mapping(
+    base: dict[str, object],
+    current: dict[str, object],
+    incoming: dict[str, object],
+    path: str,
+    taken: list[str],
+    conflicts: list[tuple[EnumTicketContractMergeRefusal, str]],
+) -> dict[str, object]:
+    """Merge two mappings key by key, recording taken and conflicting dotted paths."""
+    merged: dict[str, object] = {}
+    for key in [*current, *(k for k in incoming if k not in current)]:
+        dotted = f"{path}.{key}" if path else key
+        was = base.get(key, _ABSENT)
+        ours = current.get(key, _ABSENT)
+        theirs = incoming.get(key, _ABSENT)
+        value, decidable = _three_way(was, ours, theirs)
+        if decidable:
+            if value != ours:
+                taken.append(dotted)
+        elif (
+            isinstance(ours, dict)
+            and isinstance(theirs, dict)
+            and _is_mapping(ours)
+            and _is_mapping(theirs)
+            and (was is _ABSENT or was is None or _is_mapping(was))
+        ):
+            under = was if isinstance(was, dict) else {}
+            value = _merge_mapping(under, ours, theirs, dotted, taken, conflicts)
+        else:
+            removed = ours is _ABSENT or theirs is _ABSENT
+            code = _Refusal.REMOVED_AND_CHANGED if removed else _Refusal.DIVERGENT_FIELD
+            conflicts.append((code, dotted))
+        if value is not _ABSENT:
+            merged[key] = value
+    return merged
+
+
+@dataclass(frozen=True)
+class _Block:
+    """One side's mapping in its text: the lines, the node and the parsed value."""
+
+    lines: list[str]
+    start: int
+    end: int
+    node: yaml.Node
+    value: object
+
+    @property
+    def is_block_mapping(self) -> bool:
+        return (
+            isinstance(self.node, yaml.MappingNode)
+            and not self.node.flow_style
+            and bool(self.node.value)
+        )
+
+    def children(self) -> dict[str, _Block]:
+        """Each key's own block; the last one stops before trailing blank and comment lines."""
+        if not isinstance(self.value, dict) or not self.is_block_mapping:
+            return {}
+        pairs = self.node.value
+        starts = [key.start_mark.line for key, _ in pairs]
+        ends = [*starts[1:], _trim_trailing(self.lines, starts[-1], self.end)]
+        return {
+            str(key.value): _Block(
+                self.lines, start, end, value, self.value[str(key.value)]
+            )
+            for (key, value), start, end in zip(pairs, starts, ends, strict=True)
+        }
+
+
+def _render_mapping(
+    current: _Block, incoming: _Block, merged: dict[str, object]
+) -> list[str]:
+    """``current``'s lines for one block mapping, changed only at the keys that changed."""
+    ours = current.children()
+    theirs = incoming.children()
+    indent = int(current.node.start_mark.column)
+
+    def taken(key: str) -> list[str]:
+        block = theirs.get(key)
+        if block is None:
+            return _dump_block({key: merged[key]}, indent)
+        source_line = block.lines[block.start] if block.start < len(block.lines) else ""
+        source_indent = len(source_line) - len(source_line.lstrip(" "))
+        return _reindent(block.lines[block.start : block.end], indent - source_indent)
+
+    body: list[str] = []
+    for key, block in ours.items():
+        if key not in merged:
+            continue
+        value = merged[key]
+        other = theirs.get(key)
+        if value == block.value:
+            body += block.lines[block.start : block.end]
+        elif other is not None and value == other.value:
+            body += taken(key)
+        elif (
+            other is not None
+            and isinstance(value, dict)
+            and block.is_block_mapping
+            and other.is_block_mapping
+        ):
+            body += _render_mapping(block, other, value)
+        else:
+            body += _dump_block({key: value}, indent)
+    for key in merged:
+        if key not in ours:
+            body += taken(key)
+    first = current.node.value[0][0].start_mark.line
+    last_key = current.node.value[-1][0].start_mark.line
+    tail = _trim_trailing(current.lines, last_key, current.end)
+    return [
+        *current.lines[current.start : first],
+        *body,
+        *current.lines[tail : current.end],
+    ]
+
+
 class _Merge:
     """One merge: the expected structure and the edits that render it onto ``current``."""
 
@@ -199,8 +322,60 @@ class _Merge:
                 self._merge_list(
                     name, base if isinstance(base, list) else [], current, incoming
                 )
+            elif (
+                isinstance(current, dict)
+                and isinstance(incoming, dict)
+                and _is_mapping(current)
+                and _is_mapping(incoming)
+                and (base is _ABSENT or base is None or _is_mapping(base))
+            ):
+                self._merge_keys(
+                    name, base if isinstance(base, dict) else {}, current, incoming
+                )
             else:
                 self._merge_field(name, base, current, incoming)
+
+    def _merge_keys(
+        self,
+        name: str,
+        base: dict[str, object],
+        current: dict[str, object],
+        incoming: dict[str, object],
+    ) -> None:
+        taken: list[str] = []
+        conflicts: list[tuple[EnumTicketContractMergeRefusal, str]] = []
+        merged = _merge_mapping(base, current, incoming, "", taken, conflicts)
+        for code, path in conflicts:
+            self.refusals.append(
+                _refuse(code, name, path, "both sides changed this key differently")
+            )
+        self.expected[name] = merged
+        if conflicts or not taken:
+            return
+        self.from_incoming += [f"{name}:{path}" for path in taken]
+        self.section_lines[name] = self._render_keys(name, merged)
+
+    def _render_keys(self, name: str, merged: dict[str, object]) -> list[str]:
+        sides = self.sides
+        target = sides.current_sections[name]
+        source = sides.incoming_sections[name]
+        current = _Block(
+            sides.current_lines,
+            target.start,
+            target.end,
+            target.node,
+            sides.current[name],
+        )
+        if not current.is_block_mapping:
+            return _dump_block({name: merged}, 0)
+        incoming = _Block(
+            sides.incoming_lines,
+            source.start,
+            source.end,
+            source.node,
+            sides.incoming[name],
+        )
+        return _render_mapping(current, incoming, merged)
 
     def _merge_field(
         self, name: str, base: object, current: object, incoming: object
