@@ -30,8 +30,9 @@ A lane does GitHub work through this command and no ``gh`` verb:
   command: the effect runs elsewhere and cannot read that directory. The
   runner verbs name the organization as the repo argument's owner part, and
   the effect serves only the overlay's runner_removals entries.
-- **merge, arm, rerun, update-branch** have no node operation and are refused,
-  naming the landing controller that does them.
+- **merge, pr-merge and enqueue** first ask the merged-tree gate, then are refused
+  naming the landing controller that does them; **arm, rerun, update-branch** have
+  no node operation and are refused, naming the landing controller that does them.
 
 Every bus-answered verb prints one JSON answer carrying the terminal event's
 topic, partition, offset and envelope ids. Exit codes: 0 completed, 1 the node
@@ -136,6 +137,9 @@ from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_io i
     EnumRepoWriteOperation,
     ModelRepoWriteClaim,
     ModelRepoWriteRequest,
+)
+from omnimarket.nodes.node_hand_merge_gate_effect.handlers.handler_hand_merge_gate import (
+    HandlerHandMergeGate,
 )
 from omnimarket.nodes.node_lane_github_budget_effect import track_gateway_dispatch
 
@@ -1443,24 +1447,6 @@ def _watcher_head(repo: str, number: int | None, watcher_state: str | None) -> s
     return head
 
 
-def _refused_command(verb_name: str, handled_by: str) -> click.Command:
-    @click.command(
-        verb_name,
-        hidden=True,
-        help=f"Not served here; it is done by {handled_by}.",
-        context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
-    )
-    def command() -> None:
-        click.echo(
-            f"onex scm {verb_name}: no source-control node operation serves this "
-            f"verb. It is done by {handled_by}.",
-            err=True,
-        )
-        sys.exit(EXIT_USAGE)
-
-    return command
-
-
 def cached_job_log_command(
     factory: Callable[[ModelScmVerb], click.Command],
 ) -> click.Command:
@@ -1499,7 +1485,11 @@ scm_group.add_command(rerun_request_command(_open_bus, _watcher_head))
 scm_group.add_command(git_credential_command)
 scm_group.add_command(cached_job_log_command(_read_command))
 for _refused in SCM_REFUSED_VERBS:
-    scm_group.add_command(_refused_command(_refused.verb, _refused.handled_by))
+    scm_group.add_command(
+        HandlerHandMergeGate().command(
+            _refused.verb, _refused.handled_by, _watcher_head, default_clone_path
+        )
+    )
 
 
 __all__: list[str] = [
