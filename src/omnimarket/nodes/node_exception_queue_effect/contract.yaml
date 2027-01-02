@@ -79,6 +79,17 @@ handler_routing:
         module: omnimarket.nodes.node_exception_queue_effect.handlers.handler_andon_ledger_holds
         input_model: omnimarket.models.model_andon_ledger_holds.ModelAndonLedgerHoldsRequest
 terminal_event: onex.evt.omnimarket.exception-queued.v1
+# OMN-28092: how an emit with no runner of its own finds the remote-lane runner. ``env`` overrides it for one
+# process. Else ``script`` is looked for under the plugin root ``plugin_root_env`` names, then under
+# ``plugin_root_default``. With none found the class is recorded unsent and the record names these settings.
+runner_setting:
+  env: ONEX_EXCEPTION_RUNNER
+  plugin_root_env: OMNI_PLUGIN_ROOT
+  plugin_root_default: ~/.claude/plugins/marketplaces/omninode-internal/plugins/omni
+  script: skills/remote-lane/scripts/onex_remote_lane.py
+# OMN-28092: a class unsent for longer than this gets one decision row (class mechanize-unsent).
+unsent_alarm:
+  after_minutes: 60
 # OMN-28213 AC1 adds the caller this command topic lacks.
 caller_owed:
   ticket: OMN-28213

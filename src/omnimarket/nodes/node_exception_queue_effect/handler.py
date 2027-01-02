@@ -10,6 +10,9 @@ A case is its class and key: the same open case reported again is one row, so a 
 tick never counts it twice; a case that recurs after it was resolved is a new occurrence. On a class's second
 occurrence the emit writes a byte-bounded mechanize brief (verbatim history when it fits) and starts it detached through the
 remote-lane runner, once per class; a refused start is recorded unsent and the class's next emit retries it.
+The runner is found through the contract's ``runner_setting``. A class still unsent after the contract's
+``unsent_alarm.after_minutes`` gets one decision row, raised by the next emit of any class and resolved when
+the class's lane starts (OMN-28092).
 """
 
 from __future__ import annotations
@@ -23,13 +26,17 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import yaml
+
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.model_andon_ledger_holds import (
     ModelAndonLedgerHoldsRequest,
     ModelAndonLedgerHoldsResult,
@@ -70,8 +77,8 @@ if TYPE_CHECKING:
 QUEUE_FILE = "exception-queue.jsonl"
 MECHANIZE_FILE = "exception-queue.mechanize.json"
 AUDIENCES = ("operator", "orchestrator")
-# The remote-lane runner is the file ONEX_EXCEPTION_RUNNER names; with none set the queue starts no dispatch.
-RUNNER: Path | None = None
+# The one alarm row per class that stayed unsent. It is appended directly, so it never starts a lane of its own.
+UNSENT_ALARM_CLASS = "mechanize-unsent"
 # A mechanize brief once pasted every row of its class verbatim and reached 455 KB. The brief now pastes the newest
 # rows that fit this bound, and names the queue file that holds the rest. Fields are cut only when the full
 # history exceeds the byte bound; a history that fits keeps every field verbatim.
@@ -133,6 +140,87 @@ def _append(state_dir: Path, row: dict[str, Any]) -> None:
 def _mechanize_records(state_dir: Path) -> dict[str, Any]:
     path = state_dir / MECHANIZE_FILE
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _contract_section(name: str) -> dict[str, Any]:
+    """One section of this node's packaged contract, read as ``rules_stop_gate`` reads the reducer's."""
+    contract = yaml.safe_load(
+        files("omnimarket.nodes.node_exception_queue_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    section: dict[str, Any] = contract[name]
+    return section
+
+
+def resolve_runner(environment: Mapping[str, str]) -> tuple[Path | None, str]:
+    """The runner the contract's ``runner_setting`` leads to, else None and what is missing.
+
+    The environment override comes first and is never replaced by another path. Then the plugin root the
+    environment names, then the contract's default install: an install named by the root variable can be
+    older than the runner (OMN-23280)."""
+    setting = _contract_section("runner_setting")
+    env, root_env = str(setting["env"]), str(setting["plugin_root_env"])
+    override = environment.get(env)
+    if override:
+        if Path(override).is_file():
+            return Path(override), ""
+        return None, f"no-runner: {env} names {override}, which is not a file"
+    roots = [
+        Path(root).expanduser()
+        for root in (environment.get(root_env), str(setting["plugin_root_default"]))
+        if root
+    ]
+    for root in roots:
+        if (root / str(setting["script"])).is_file():
+            return root / str(setting["script"]), ""
+    looked = ", ".join(str(root) for root in roots)
+    return None, (
+        f"no-runner: set {env} to the runner, or {root_env} to a plugin root that holds "
+        f"{setting['script']} (looked under {looked})"
+    )
+
+
+def _alarm_unsent(state_dir: Path, now: str) -> None:
+    """One decision row for each class unsent for longer than the contract's bound. The caller holds the lock."""
+    records = _mechanize_records(state_dir)
+    bound = int(_contract_section("unsent_alarm")["after_minutes"]) * 60
+    raised = False
+    for cls, record in records.items():
+        if record.get("sent") or record.get("alarm_id") or cls == UNSENT_ALARM_CLASS:
+            continue
+        since = str(record.get("unsent_since") or record.get("at") or "")
+        if (
+            not since
+            or (_parse_time(now) - _parse_time(since)).total_seconds() <= bound
+        ):
+            continue
+        row_id = f"{now}-{UNSENT_ALARM_CLASS}-{hashlib.sha1(cls.encode('utf-8')).hexdigest()[:8]}"
+        _append(
+            state_dir,
+            {
+                "id": row_id,
+                "at": now,
+                **asdict(
+                    ModelExceptionRow(
+                        cls=UNSENT_ALARM_CLASS,
+                        key=cls,
+                        source="node_exception_queue_effect",
+                        evidence=f"class {cls} has no mechanize lane since {since}: {record.get('detail', '')}",
+                        tried="each further emit of the class retried the start",
+                        proposed_fix="supply what the evidence names, then the class's next emit starts its lane",
+                        decision=True,
+                        ticket=str(record.get("ticket") or ""),
+                    )
+                ),
+            },
+        )
+        record["alarm_id"] = row_id
+        raised = True
+    if raised:
+        (state_dir / MECHANIZE_FILE).write_text(
+            json.dumps(records) + "\n", encoding="utf-8"
+        )
 
 
 def _single_line(value: object) -> str:
@@ -252,6 +340,13 @@ def _bounded_rows(
     ]
 
 
+def _unsent_state(previous: dict[str, Any], now: str) -> dict[str, str]:
+    """What an unsent record keeps across retries: when the class first went unsent and the alarm it raised."""
+    since = str(previous.get("unsent_since") or previous.get("at") or now)
+    alarm = previous.get("alarm_id")
+    return {"unsent_since": since, **({"alarm_id": str(alarm)} if alarm else {})}
+
+
 def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -> str:
     records = _mechanize_records(request.state_dir)
     previous = records.get(request.row.cls, {})
@@ -259,6 +354,10 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         return f"already:{previous['lane']}"
     lane = "mechanize-" + request.row.cls[:48].rstrip("-")
     model = require_lane_model(lane_kind="mechanize")
+    missing = "no-runner"
+    if request.dispatch and request.runner is None:
+        runner, missing = resolve_runner(process_environment())
+        request = replace(request, runner=runner)
     ticket = _class_ticket(rows, previous)
     if not ticket and request.runner is not None:
         records[request.row.cls] = {
@@ -267,6 +366,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
             "at": request.now,
             "sent": False,
             "detail": "no-ticket",
+            **_unsent_state(previous, request.now),
         }
         (request.state_dir / MECHANIZE_FILE).write_text(
             json.dumps(records) + "\n", encoding="utf-8"
@@ -277,7 +377,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         )
     brief = _brief(request, lane, rows, model, ticket or "none")
     repo = next((row["repo"] for row in reversed(rows) if row.get("repo")), "")
-    sent, detail = False, "no-runner"
+    sent, detail = False, missing
     if request.runner is not None:
         command = [
             sys.executable,
@@ -325,12 +425,23 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
             detail = output.strip()[-200:] or "runner timeout"
         except OSError as exc:
             detail = _single_line(exc)[-200:]
+    if sent and previous.get("alarm_id"):
+        _append(
+            request.state_dir,
+            {
+                "resolves": previous["alarm_id"],
+                "at": request.now,
+                "by": "node_exception_queue_effect",
+                "how": f"sent:{lane}",
+            },
+        )
     records[request.row.cls] = {
         "ticket": ticket,
         "lane": lane,
         "at": request.now,
         "sent": sent,
         "detail": detail,
+        **({} if sent else _unsent_state(previous, request.now)),
     }
     (request.state_dir / MECHANIZE_FILE).write_text(
         json.dumps(records) + "\n", encoding="utf-8"
@@ -472,6 +583,7 @@ class HandlerExceptionEmit:
                 status = "appended"
             occurrence = len(same_class)
             mechanize = _mechanize(request, same_class) if occurrence >= 2 else ""
+            _alarm_unsent(request.state_dir, request.now)
             return ModelExceptionEmitResult(
                 status, row_id, occurrence, mechanize, "", stop_note
             )
@@ -675,7 +787,7 @@ class HandlerExceptionQueue:
         if not operator:
             for cls, count in counts.items():
                 record = records.get(cls, {})
-                if count >= 2 and not record.get("sent"):
+                if count >= 2 and cls != UNSENT_ALARM_CLASS and not record.get("sent"):
                     detail = record.get("detail", "no mechanize attempt recorded")
                     lines.append(
                         f"MISSING mechanize:{_single_line(cls)} | occurrence={count} | {_single_line(detail)}"
@@ -775,7 +887,7 @@ class HandlerExceptionQueueRead:
 
 class HandlerExceptionCli:
     """``queue_status.py --exception emit|list|resolve``: parse, run the handler, print, and return the exit code.
-    The runner is ``ONEX_EXCEPTION_RUNNER`` when set; ``--no-dispatch`` starts none."""
+    The emit finds the runner through the contract's ``runner_setting``; ``--no-dispatch`` starts none."""
 
     def __init__(
         self,
@@ -833,12 +945,6 @@ class HandlerExceptionCli:
         where = args.state_dir or state_dir()
         now = args.now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         if args.verb == "emit":
-            env_runner = os.environ.get("ONEX_EXCEPTION_RUNNER")
-            runner = (
-                None
-                if args.no_dispatch
-                else (Path(env_runner) if env_runner else RUNNER)
-            )
             row = ModelExceptionRow(
                 args.cls,
                 args.key,
@@ -866,10 +972,11 @@ class HandlerExceptionCli:
                     where,
                     row,
                     now,
-                    runner,
+                    None,
                     args.parent,
                     args.role,
                     ticket_text=ticket_text,
+                    dispatch=not args.no_dispatch,
                 )
             )
             detail = f" | {result.detail}" if result.detail else ""

@@ -305,7 +305,9 @@ def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts a real repair lane through the host's configured exception runner (OMN-27505)."""
-    monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
+    # OMN-28092: with the variable unset the queue finds the runner under the host's plugin install, so it
+    # names a file that does not exist. The override is never replaced, and a child process inherits it.
+    monkeypatch.setenv("ONEX_EXCEPTION_RUNNER", "/nonexistent/onex_remote_lane.py")
 
 
 @pytest.fixture(autouse=True)
