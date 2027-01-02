@@ -25,9 +25,16 @@ from uuid import UUID
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from omnimarket.models.model_code_job import ModelCodeInterface
+from omnimarket.models.model_generation_budget import ModelGenerationBudget
 
 #: The tool_use rubric's turn budget (delegation_class_rubrics.v1.yaml).
 MAX_TURNS_CEILING = 100
@@ -254,6 +261,10 @@ class ModelDelegatedCodeEditRequest(BaseModel):
         return next((c for c in self.checks if c.name == name), None)
 
 
+class ModelInheritedCodeEditRequest(ModelDelegatedCodeEditRequest):
+    """CLI request with no explicit wall limit. Only the builder selects this type."""
+
+
 class ModelCodeEditAction(BaseModel):
     """One action of one turn, as the reply parser validated it."""
 
@@ -368,6 +379,7 @@ class ModelCodeEditResult(BaseModel):
     local_tokens_in: int = 0
     local_tokens_out: int = 0
     wall_ms: int = 0
+    generation_budget: ModelGenerationBudget | None = None
     #: The one model revision every answering turn reported; empty when a turn reported none or two differed (OMN-24173).
     model_revision: str = ""
     summary: str = Field(default="", max_length=1000)

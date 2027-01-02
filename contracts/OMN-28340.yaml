@@ -6,12 +6,18 @@ title: The limits of the ticket closer and of the local Done gate live in the se
 summary: 'The closer reads its nine limits from the sprint_closer_limits record at each run, the local Done gate reads
   its three bounds from dod_verify_gate_limits, and unread records stop the run naming the keys. A committed list holds
   the numbers the factory nodes still write and only shrinks. AC6 is integrated: no check of this contract answers it.'
-delivers: [AC1, AC2, AC3, AC4, AC5, AC8, AC10, AC11]
+delivers: [AC21]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
 - events
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn28340-code-job-names-limits:
+    - label: AC21
+      criterion_hash: "sha256:339c686e667c847db2827449446573459adf799019b4750105169b689b6a7d85"
+      proposed_by: lane=q-rsd-budgetpush-0133
 requirements:
 - id: req-omn28340-limits
   statement: Operating limits of the closer and the local Done gate are settings store records.
@@ -38,6 +44,11 @@ requirements:
     statement: 'AC10: isolated: the database sweep, asked for record_keys, answers for each of the two declared ledger record
       keys whether its unique index is present and valid and how many rows have an empty second key, on a read-only session
       and with no row value in the answer'
+- id: req-omn28340-code-job-time-limits
+  statement: A code job says which time limits it runs under and where they come from.
+  acceptance:
+  - id: AC21
+    statement: 'AC21: isolated: a code job names in its result, for one model call and for the whole loop, the seconds the caller asked for, the seconds the settings store declares, the seconds in force and the field they come from; a store that cannot be read or holds an invalid value ends the job before its first model call; and the time already used counts on when the job is resumed -- falsifier: `uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_generation_budget.py -q` fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
@@ -166,4 +177,14 @@ dod_evidence:
       "$(git rev-parse HEAD)" --lane dod-integration-proof-28340-record-key --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
       run --frozen pytest tests/nodes/node_database_sweep/test_record_keys_omn28340.py tests/integration/node_database_sweep/test_record_keys_real_postgres_omn28340.py
       -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28340-code-job-names-limits
+  description: The generation budget tests of a code job pass.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC21
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_generation_budget.py -q --no-cov -n 0 -p no:randomly
     cwd: .

@@ -38,5 +38,5 @@ class ModelCodeEditLoopOverlay(BaseModel):
     max_turns: int = Field(ge=1, le=MAX_TURNS_CEILING)
     check_timeout_seconds: int = Field(ge=1, le=1800)
     max_no_change_finishes: int = Field(ge=1, le=10)
-    wall_budget_seconds: int | None = Field(default=None, ge=1, le=7200)
+    wall_budget_seconds: int | None = Field(default=None, ge=1, le=7200, strict=True)
     event_bus: ModelNodeEventBus | None = None

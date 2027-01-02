@@ -12,6 +12,7 @@ import pytest
 
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.model_code_job import ModelCodeInterface, ModelCodeName
+from omnimarket.models.model_code_limit_record import CODE_ANSWER_LIMITS_OVERLAY_ID
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     EnumCodeEditStatus,
     HandlerDelegatedCodeEditOrchestrator,
@@ -56,6 +57,8 @@ def hold_limit(
     store = InMemoryOverlayStore()
 
     async def read_current(overlay_id: str) -> Mapping[str, object] | None:
+        if overlay_id != CODE_ANSWER_LIMITS_OVERLAY_ID:
+            return None
         if seen is not None:
             seen.append("measured")
         if limit is None:

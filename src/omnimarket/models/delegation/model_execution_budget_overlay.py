@@ -7,6 +7,9 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.inference.task_class_authority import ModelTaskClassExecutionBudget
+from omnimarket.models.delegation.model_delegate_skill_time_budget import (
+    ModelDelegateSkillTimeBudget,
+)
 
 
 class ModelExecutionBudgetOverride(BaseModel):
@@ -37,6 +40,11 @@ class ModelResolvedExecutionBudget(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     budget: ModelTaskClassExecutionBudget
+    # The code-edit node uses the original typed fields without repeating the store read.
+    override: ModelExecutionBudgetOverride | None = Field(default=None, exclude=True)
+    stored_total: ModelDelegateSkillTimeBudget | None = Field(
+        default=None, exclude=True
+    )
     source: str = Field(
         min_length=1,
         description=(
