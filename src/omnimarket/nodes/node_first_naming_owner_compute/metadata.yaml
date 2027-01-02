@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_first_naming_owner_compute
+version: 1.0.0
+description: Decide which version owns a merged change, the one whose job named it first.
+pack: operator_tooling
+node_role: compute
+display_name: First Naming Owner Compute
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_first_naming_owner_compute: omnimarket.nodes.node_first_naming_owner_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- compute
+- rsd-arm-outcomes
+- OMN-28682

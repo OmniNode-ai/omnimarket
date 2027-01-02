@@ -323,6 +323,7 @@ class ModelRsdArmOutcomesResult(BaseModel):
     version2_excluded: int
     versions: tuple[ModelRsdVersionReport, ...]
     version_verdict: EnumRsdVersionVerdict
+    merged_without_owner: int | None = None  # None when no watcher state was read
     #: closing rows that closed the start they name, and that took the newest open start of their lane and ticket
     closed_by_name: int
     closed_unnamed: int

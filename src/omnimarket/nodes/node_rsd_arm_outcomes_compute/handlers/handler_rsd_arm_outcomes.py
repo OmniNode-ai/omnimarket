@@ -24,6 +24,20 @@ from datetime import UTC, date, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.models.model_first_naming import (
+    ModelFirstNamingOwnerComputeRequest,
+    ModelNamingFacts,
+)
+from omnimarket.models.model_ownerless_merge_count import (
+    ModelNamedMerge,
+    ModelOwnerlessMergeCountComputeRequest,
+)
+from omnimarket.nodes.node_first_naming_owner_compute import (
+    HandlerFirstNamingOwnerCompute,
+)
+from omnimarket.nodes.node_ownerless_merge_count_compute import (
+    HandlerOwnerlessMergeCountCompute,
+)
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
     decide_closing_row,
 )
@@ -44,6 +58,9 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcome
     ModelRsdArmOutcomesResult,
     ModelRsdVersionReport,
     ModelUnmatchedClosingRow,
+)
+from omnimarket.protocols.protocol_ownerless_merge_count import (
+    ProtocolOwnerlessMergeCount,
 )
 
 PRIMARY_OUTCOME = (
@@ -300,7 +317,11 @@ def _jobs(rows: Sequence[_Row], recipient: str, binding: _Binding) -> list[_Job]
             job = by_row[binding.ends[index]]
             job.ended_at, job.end = row.at, row.cells
         elif row.kind == "MSG" and row.cells.get("to") == recipient and by_lane[lane]:
-            job = by_lane[lane][-1]
+            # a lane launched twice has two claims; a hand-off is the newest one still open, else the newest
+            of_lane = by_lane[lane]
+            job = next(
+                (j for j in reversed(of_lane) if j.ended_at is None), of_lane[-1]
+            )
             job.handed_off = True
             for key in _prs_named(row.cells.get("pr", "")):
                 job.handoffs.setdefault(key, row.at)
@@ -340,7 +361,7 @@ def _version_reports(
     unsent: dict[tuple[str, str], str],
     request: ModelRsdArmOutcomesRequest,
     cfg: ModelRsdArmOutcomesConfig,
-) -> tuple[ModelRsdVersionReport, ...]:
+) -> tuple[tuple[ModelRsdVersionReport, ...], int | None]:
     """One report per RSD version. The standing and rollout tickets' jobs are in none, as in the arms."""
     excluded = {*cfg.standing_tickets, *cfg.rollout_tickets}
     mine = [j for j in jobs if j.version() in _VERSIONS and j.ticket not in excluded]
@@ -355,10 +376,43 @@ def _version_reports(
         for key, at in _ready(job).items():
             if key not in ready or at < ready[key][0]:
                 ready[key] = (at, job)
-    owner: dict[_PrKey, str] = {}
+    namings: dict[_PrKey, list[ModelNamingFacts]] = defaultdict(list)
     for job in mine:
+        claim_keys = _prs_named(job.claim.get("pr", ""))
+        end_keys = _prs_named(job.end.get("pr", ""))
         for key in job.named():
-            owner.setdefault(key, job.version())
+            namings[key].append(
+                ModelNamingFacts(
+                    version=job.version(),
+                    claim_names_it=key in claim_keys,
+                    claimed_at=job.claimed_at,
+                    handed_at=job.handoffs.get(key),
+                    end_names_it=key in end_keys,
+                    ended_at=job.ended_at,
+                )
+            )
+    first_naming = HandlerFirstNamingOwnerCompute()
+    owner = {
+        key: first_naming.handle(
+            ModelFirstNamingOwnerComputeRequest(facts=tuple(of_key))
+        ).first_owner
+        for key, of_key in namings.items()
+    }
+    # every named change with what was read of it; the node holds the rule of the count
+    ownerless: ProtocolOwnerlessMergeCount = HandlerOwnerlessMergeCountCompute()
+    without_owner = ownerless.handle(
+        ModelOwnerlessMergeCountComputeRequest(
+            state_read=source is not None,
+            now=request.now,
+            changes=tuple(
+                ModelNamedMerge(
+                    merged_at=facts[key].merged_at if key in facts else None,
+                    first_owner=holder,
+                )
+                for key, holder in owner.items()
+            ),
+        )
+    ).ownerless_merges
     window = timedelta(hours=cfg.version_return_window_hours)
     # a later job on the same pull request is a fix, whatever its version; a review job is not
     later: dict[_PrKey, list[_Job]] = defaultdict(list)
@@ -439,7 +493,7 @@ def _version_reports(
             line="",
         )
         reports.append(report.model_copy(update={"line": _version_line(report, cfg)}))
-    return tuple(reports)
+    return tuple(reports), without_owner
 
 
 def _version_line(r: ModelRsdVersionReport, cfg: ModelRsdArmOutcomesConfig) -> str:
@@ -518,8 +572,14 @@ class HandlerRsdArmOutcomes:
             cfg,
             request.rows.covers_from,
         )
-        versions = _version_reports(jobs, _ended_before_sending(rows), request, cfg)
+        versions, without_owner = _version_reports(
+            jobs, _ended_before_sending(rows), request, cfg
+        )
         verdict, verdict_line = _version_verdict(versions, cfg)
+        verdict_line = (
+            f"{verdict_line} | merged_without_owner="
+            f"{_UNREAD if without_owner is None else without_owner}"
+        )
         prs = self._pr_index(request)
         arm_of = {name: arm for arm, names in groups.items() for name in names}
         reports = tuple(
@@ -588,6 +648,7 @@ class HandlerRsdArmOutcomes:
             version2_excluded=len(version2),
             versions=versions,
             version_verdict=verdict,
+            merged_without_owner=without_owner,
             closed_by_name=binding.named,
             closed_unnamed=closed_unnamed,
             closing_refusals=refusals,
