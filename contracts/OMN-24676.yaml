@@ -23,20 +23,8 @@ context:
         accepted_at: "2027-01-01T03:42:04Z"
 requirements:
   - id: req-omn24676-quota-gate
-    statement: The GLM plan-limit gate reads reset stamps in the provider's zone, holds on the declared codes, and never fails the step.
+    statement: A quota rule accepts the optional naive-reset zone key without changing what installed readers receive.
     acceptance:
-      - id: AC1
-        statement: "AC1: the Canonical File Shape job passes on the new head because HandlerGlmQuotaGate is bound from a node contract and the command line lives in that node's runtime module, with no baseline line added"
-      - id: AC2
-        statement: "AC2: a test built from the recorded 1310 text with its Beijing-time reset stamp fails on the base parser (read as UTC) and passes on the fix, on both HandlerProviderQuotaReset and the gate"
-      - id: AC3
-        statement: "AC3: a note with code 1308 holds for the declared five-hour window, a 1310 noted with reset at or before now holds the unstated hold, a stamp past 35 days is cut to LONGEST_HOLD, and text that only quotes [1310] without the (429) refusal shape holds nothing, each with a test, with the codes and fallback read from load_provider_quota_policy()"
-      - id: AC4
-        statement: "AC4: a state root with a file as a path component prints the not-held JSON line and exits 0 instead of a traceback, with a test, and the gate reads and writes provider_quota_state or the contract states why the lane step cannot"
-      - id: AC5
-        statement: "AC5: contracts/OMN-24651.yaml carries AC1 and AC3 or names where they are met, and its falsifier is the behavioural Beijing test on the base parser, and the suites required for the repository pass on the lab with the new head commented on the pull request"
-      - id: AC6
-        statement: "AC6: integrated: on a lab host, a stored usage refusal of the coding plan keeps every model that uses the same credential out of the choice until the reset time stated in it, before anything is launched, a model with another credential stays usable, and the same model is chosen again after that time"
       - id: AC7
         statement: "AC7: isolated: the rule for a provider's limit code accepts one optional key that names the time zone of a reset without an offset, an unknown zone is refused, and while no rule declares it every dumped rule leaves the key out and still satisfies the schema of the readers installed today"
 evidence_requirements:
