@@ -312,6 +312,8 @@ class ModelTurnReply(BaseModel):
     model_revision: str = ""
     #: The routing backend the turn's receipt names; empty when it named none.
     backend_id: str = ""
+    #: The correlation id of this call, the name the work ledger gives it; empty when the delegate printed none.
+    correlation_id: str = ""
     #: This turn's call was cut off by time, so it carries no answer (OMN-28279).
     cut_off: bool = False
     #: The quality checks the run records as refusing the answer (OMN-28661).

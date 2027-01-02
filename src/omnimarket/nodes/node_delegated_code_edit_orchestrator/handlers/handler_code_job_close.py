@@ -99,6 +99,7 @@ class HandlerCodeJobClose:
                         attempt=index + 1,
                         turn=turn,
                         run_id=call.run_id,
+                        correlation_id=call.correlation_id,
                         model=call.model,
                         tokens_in=call.tokens_in,
                         tokens_out=call.tokens_out,

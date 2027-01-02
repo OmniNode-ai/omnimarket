@@ -497,7 +497,7 @@ class WorkLedgerAppendHost:
         self, message: ProtocolBusMessage, topic: str
     ) -> None:
         payload = unwrap_envelope(message.value)
-        raw = payload.get("_envelope", {}) if payload is not None else {}
+        raw = (payload or {}).get("_envelope", {})
         if not isinstance(raw, dict):
             raw = {}
         command_id = _uuid_or_none(raw.get("envelope_id"))
@@ -507,7 +507,7 @@ class WorkLedgerAppendHost:
             if (
                 not any(
                     payload.get(key) is not None
-                    for key in ("emitted_at", "emittedAt", "timestamp")
+                    for key in ("emitted_at", "emittedAt", "timestamp", "observed_at")
                 )
                 and raw.get("envelope_timestamp") is None
             ):
