@@ -508,6 +508,15 @@ def group_steps(steps: Sequence[ModelPublishStep]) -> list[list[ModelPublishStep
     return groups
 
 
+class ModelCompareProjection(BaseModel):
+    """The comparison's bus projection and the reader's bundle it is read from (OMN-23391)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    projection_id: str = Field(min_length=1)
+    bundle_relpath: str = Field(min_length=1)
+
+
 class ModelFactoryFloorPublishRuntime(BaseModel):
     """The ``runtime`` block of contract.yaml."""
 
@@ -523,7 +532,7 @@ class ModelFactoryFloorPublishRuntime(BaseModel):
     simple_reads_relpath: str = Field(min_length=1)
     # OMN-23018: the running comparison page and what node_floor_compare_effect writes (relative to the registry home).
     compare_page_relpath: str = Field(min_length=1)
-    compare_data_relpath: str = Field(min_length=1)
+    compare_projection: ModelCompareProjection
     # OMN-23081: the delegation tracker page and what node_floor_delegation_effect writes (relative to the registry home).
     delegation_tracker_page_relpath: str = Field(min_length=1)
     delegation_tracker_data_relpath: str = Field(min_length=1)

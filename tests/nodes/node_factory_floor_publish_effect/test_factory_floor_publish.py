@@ -200,6 +200,7 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
         "favicon-32.png",
         "favicon.svg",
         "floor",
+        "floor-compare.json",
         "index.html",
         "onex.theme.dark.css",
         "onex.theme.light.css",
@@ -237,6 +238,7 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
         "compare.html",
         "delegation.html",
         "publish-status.json",
+        "floor-compare.json",
         "factory-floor.json",
     )
     # The snapshot goes first and the live record last of the copies; the listing for pruning follows, and the final
@@ -244,6 +246,7 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
     assert [
         c[0][-1].count("factory-floor.json") > 0 for c in ssh.calls if c[0][0] == "ssh"
     ] == [
+        False,
         False,
         False,
         False,
@@ -684,6 +687,7 @@ def test_process_health_is_published_beside_the_record_when_it_is_a_series(
         "compare.html",
         "delegation.html",
         "publish-status.json",
+        "floor-compare.json",
         "process-health.json",
         "factory-floor.json",
     )

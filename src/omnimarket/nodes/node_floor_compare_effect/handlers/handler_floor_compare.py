@@ -9,9 +9,10 @@ comparison, and emit a start and then a success or a typed failure under the flo
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,9 +25,18 @@ from omnimarket.handlers.emission_sink import (
     JsonlEmissionSink,
     ProtocolEmissionSink,
 )
+from omnimarket.handlers.floor_projection import (
+    max_record_bytes,
+    publish_with_overlay,
+    split_envelope,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
+)
+from omnimarket.models.floor_projection import (
+    ModelFloorProjectionEnvelope,
+    ModelFloorProjectionPublishOverlay,
 )
 from omnimarket.nodes.node_floor_compare_effect.handlers.adapter_floor_categories import (
     category_of,
@@ -80,6 +90,17 @@ NODE_DIR = Path(__file__).resolve().parents[1]
 OWN_CONTRACT = NODE_DIR / "contract.yaml"
 BACKFILL_MARKER = "backfill-done.json"
 DRILL_PAYLOAD = b"{ not json"
+PRODUCER = "node_floor_compare_effect"
+
+PublishPart = Callable[
+    [
+        ModelFloorProjectionPublishOverlay,
+        Mapping[str, str],
+        str,
+        ModelFloorProjectionEnvelope,
+    ],
+    Awaitable[bool],
+]
 
 
 def load_runtime(contract_path: Path = OWN_CONTRACT) -> ModelFloorCompareRuntime:
@@ -251,8 +272,10 @@ class HandlerFloorCompare:
         self,
         sink: ProtocolEmissionSink | None = None,
         clock: Callable[[], datetime] | None = None,
+        publish: PublishPart = publish_with_overlay,
     ) -> None:
         self._sink = sink
+        self._publish_part = publish
         self._clock = clock or (lambda: datetime.now(UTC))
 
     def handle(self, request: ModelFloorCompareRequest) -> ModelFloorCompareResult:
@@ -407,6 +430,7 @@ class HandlerFloorCompare:
         notes = (*notes, *more)
         out = home / rt.output_relpath
         _write_atomic(out, comparison.model_dump_json(indent=1).encode("utf-8"))
+        projection = self._publish_projection(comparison, rt, env)
         chain.success(
             {
                 "history_points": len(snapshots),
@@ -430,7 +454,49 @@ class HandlerFloorCompare:
             history_written=written,
             source_notes=notes,
             categories_error=categories_error,
+            projection=projection,
         )
+
+    def _publish_projection(
+        self,
+        comparison: ModelFloorComparison,
+        rt: ModelFloorCompareRuntime,
+        env: Mapping[str, str],
+    ) -> str:
+        """Publish the comparison as the ``floor_compare`` projection, stamped with the time of its data; say what happened.
+
+        A publication that fails is a reading, not a failed cycle: the projection ages and the page reads unread.
+        """
+        cfg = rt.publish
+        try:
+            overlay = load_structured_overlay(
+                cfg.overlay_id,
+                ModelFloorProjectionPublishOverlay,
+                env,
+                file_env=cfg.file_env,
+            )
+        except NodeOverlayError as exc:
+            return f"not configured ({type(exc).__name__})"
+
+        async def send() -> bool:
+            envelope = ModelFloorProjectionEnvelope(
+                projection_id=overlay.projection_id,
+                as_of=comparison.generated_at,
+                producer=PRODUCER,
+                payload=comparison.model_dump(mode="json"),
+            )
+            sent = False
+            for part in split_envelope(
+                envelope, max_record_bytes(cfg.envelope_headroom_bytes)
+            ):
+                sent = await self._publish_part(overlay, env, cfg.topic, part)
+            return sent
+
+        try:
+            published = asyncio.run(asyncio.wait_for(send(), cfg.timeout_seconds))
+        except Exception as exc:
+            return f"not published ({type(exc).__name__}: {exc})"
+        return "published" if published else "not published"
 
     @staticmethod
     def _canonical_names(
