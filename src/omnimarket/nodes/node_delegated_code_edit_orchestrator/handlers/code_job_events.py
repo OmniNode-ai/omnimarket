@@ -4,8 +4,8 @@
 
 A publish that fails never costs the job its result: the failure is kept in
 ``record``, which the loop receipt carries. A second delivery of a request never
-gets here, because ``claim_loop_receipt`` refuses it first, and a resumed loop
-announces nothing, so one correlation id has at most one set of three events.
+gets here, because ``claim_loop_receipt`` refuses it first. A resumed loop sends
+one more traced event, of its own calls only, and neither of the two others.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.final_tests
     final_tests_of_suite,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_code_job_close import (
+    ChecksWithTurn,
     ModelCodeJobClose,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_code_job_record import (
@@ -44,19 +45,6 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
     ProtocolCodeJobEventPublisher,
 )
-
-
-def ended_status(
-    status: EnumCodeEditStatus, replies: Sequence[ModelTurnReply]
-) -> EnumCodeEditStatus:
-    """``cut_off`` when the last model call the job needed was cut off by time.
-
-    A passed job stays passed, and a fault of the environment stays one.
-    """
-    kept = (EnumCodeEditStatus.ACCEPTED, EnumCodeEditStatus.INFRA_ERROR)
-    if status in kept or not replies or not replies[-1].cut_off:
-        return status
-    return EnumCodeEditStatus.CUT_OFF
 
 
 class CodeJobAnnouncer:
@@ -95,16 +83,17 @@ class CodeJobAnnouncer:
         build: Callable[
             [], ModelCodeJobPlanned | ModelCodeJobEnded | ModelCodeJobTraced
         ],
+        key: str = "",
     ) -> None:
+        said = "published"
         try:
             # Built in here: a fault in measuring must not cost the job either.
             self._publisher.publish(code_job_topic(role), build())
         except CodeJobEventsNotConfiguredError:
-            self.record[role] = "not_configured"
+            said = "not_configured"
         except Exception as exc:
-            self.record[role] = f"failed: {type(exc).__name__}: {exc}"[:300]
-        else:
-            self.record[role] = "published"
+            said = f"failed: {type(exc).__name__}: {exc}"[:300]
+        self.record[key or role] = said
 
     def planned(self) -> None:
         self._publish(
@@ -117,10 +106,15 @@ class CodeJobAnnouncer:
         replies: Sequence[ModelTurnReply],
         checks: Sequence[ModelCheckResult],
         kept_suite: Sequence[ModelCheckResult] | None,
+        *,
+        segment: int,
+        first_turn: int,
+        other_checks: ChecksWithTurn,
     ) -> None:
         """``checks`` are the last run of the parent tests, not the one at the join.
 
         ``kept_suite`` is the last whole suite that still belongs to the code, or None.
+        ``replies`` are the calls of this ``segment``, the first of them in ``first_turn``.
         """
 
         def request() -> ModelCodeJobClose:
@@ -133,10 +127,17 @@ class CodeJobAnnouncer:
                 replies=tuple(replies),
                 checks=tuple(checks),
                 final_tests=final_tests_of_suite(kept_suite),
+                segment=segment,
+                first_turn=first_turn,
+                other_checks=other_checks,
             )
 
-        self._publish("ended", lambda: CODE_JOB_CLOSE.handle(request()).ended)
-        self._publish("traced", lambda: CODE_JOB_CLOSE.handle(request()).traced)
+        key = ""
+        if segment == 1:
+            self._publish("ended", lambda: CODE_JOB_CLOSE.handle(request()).ended)
+        else:
+            key = f"traced-{segment}"
+        self._publish("traced", lambda: CODE_JOB_CLOSE.handle(request()).traced, key)
 
 
-__all__ = ["CodeJobAnnouncer", "ended_status"]
+__all__ = ["CodeJobAnnouncer"]

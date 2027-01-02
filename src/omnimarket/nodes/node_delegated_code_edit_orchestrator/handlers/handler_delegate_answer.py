@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any, Literal, cast
 
 from omnibase_core.models.delegation.wire import EnumQualityScoreComparison
@@ -36,6 +37,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
     bound_error,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
+    DelegateCallLostError,
     DelegatePinViolationError,
 )
 
@@ -153,6 +155,42 @@ def left_the_pin(
         retried=earlier,
     )
     return error
+
+
+def asked_call(
+    attempt: Callable[[], tuple[ModelTurnReply, str]],
+    earlier: ModelTurnReply | None = None,
+) -> tuple[ModelTurnReply, str]:
+    """One started call and its retry cause; an error in it becomes a lost call, which keeps its place (OMN-28875)."""
+    try:
+        return attempt()
+    except DelegatePinViolationError:
+        raise
+    except Exception as exc:
+        lost = DelegateCallLostError(str(exc))
+        lost.reply = ModelTurnReply(
+            run_id="",
+            ok=False,
+            invalid_reason=bound_error(f"{type(exc).__name__}: {exc}"),
+            retried=earlier,
+        )
+        raise lost from exc
+
+
+def retried_reply(
+    attempt: Callable[[], tuple[ModelTurnReply, str]],
+    earlier: ModelTurnReply,
+    retry_cause: str,
+) -> ModelTurnReply:
+    """The in-process retry of a deployed-lane call, holding the call it repeats."""
+    retry = asked_call(attempt, earlier)[0].after(earlier)
+    if retry.ok:
+        return retry
+    reason = (
+        f"deployed-lane {retry_cause} (run {earlier.run_id or '?'}); "
+        f"in-process retry: {retry.invalid_reason}"
+    )
+    return retry.model_copy(update={"invalid_reason": bound_error(reason)})
 
 
 def judge_delegate_answer(

@@ -49,22 +49,22 @@ import click
 from omnimarket.delegated_code_edit.loop_ports import (
     IN_PROCESS_DELEGATE_FLAGS,
     DelegatedCodeEditPorts,
-    DelegatePinUnresolvedError,
     deployed_lane_delegate_flags,
 )
 from omnimarket.handlers.code_edit_loop_options import loop_limit_options
 from omnimarket.handlers.code_edit_request_builder import (
-    announced_delegate_pin,
     build_code_edit_request,
     request_from_file,
     request_from_receipt,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
+    DelegatePinUnresolvedError,
     EnumCodeEditStatus,
     HandlerDelegatedCodeEditOrchestrator,
     LoopReceiptExistsError,
     ModelDeclaredCheck,
     ResumeRefusedError,
+    announced_delegate_pin,
 )
 
 EXIT_NOT_ACCEPTED = 3

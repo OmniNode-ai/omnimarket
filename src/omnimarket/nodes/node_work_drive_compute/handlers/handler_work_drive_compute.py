@@ -23,8 +23,16 @@ def step_owner(reason: str) -> str:
     """Name who acts next for one reason word of the step."""
     if reason in ("reader_due", "claimed", "reading_unclear", "head_moved"):
         return "reader"
-    if reason in ("no_head", "writer_unseen", "writer_not_finished", "refused"):
+    if reason in (
+        "no_head",
+        "writer_unseen",
+        "writer_not_finished",
+        "refused",
+        "check_red",
+    ):
         return "writer"
+    if reason == "writer_blocked":
+        return "orchestrator"
     if reason == "held":
         return "holder"
     if reason == "change_unread":
@@ -48,6 +56,12 @@ class HandlerWorkDriveCompute:
         )
         step_due_value = step_due(
             reader_needed=reader_needed_value,
+            now=request.now,
+        )
+        step_due_value = writer_step(
+            reader_needed=reader_needed_value,
+            step_due=step_due_value,
+            rows=request.rows,
             now=request.now,
         )
         answer_value = answer(
@@ -106,7 +120,8 @@ def reader_needed(
     if writer_row is None:
         return ModelReaderNeeded(
             needed=False,
-            reason="writer_unseen",
+            # A head whose newest verdict refuses it wants a repair whether or not a row names its writer.
+            reason="refused" if head_ends[-1].verdict == "refused" else "writer_unseen",
             head=head,
             writer=None,
             since=None,
@@ -153,6 +168,16 @@ def reader_needed(
         return ModelReaderNeeded(
             needed=False,
             reason="reading_unclear",
+            head=writer_head,
+            writer=writer,
+            since=since,
+            row_id=row_id,
+        )
+
+    if writer_row.outcome == "blocked" and writer_row.outcome not in ended_with_draft:
+        return ModelReaderNeeded(
+            needed=False,
+            reason="writer_blocked",
             head=writer_head,
             writer=writer,
             since=since,
@@ -212,6 +237,53 @@ def step_due(reader_needed: ModelReaderNeeded, now: ModelChangeNow) -> ModelStep
     return ModelStepDue(due=True, reason="reader_due")
 
 
+def lane_holds(rows: tuple[ModelWorkRow, ...]) -> bool:
+    """Whether a lane's claim on the change is still running: no end of that lane since, and its process not seen dead."""
+    ends: dict[str, str] = {}
+    for row in rows:
+        if row.kind == "TERMINAL":
+            ends[row.lane] = max(row.stamp, ends.get(row.lane, ""))
+    return any(
+        row.kind == "CLAIM"
+        and not row.lane_ended
+        and not (row.lane in ends and row.stamp <= ends[row.lane])
+        for row in rows
+    )
+
+
+def writer_step(
+    reader_needed: ModelReaderNeeded,
+    step_due: ModelStepDue,
+    rows: tuple[ModelWorkRow, ...],
+    now: ModelChangeNow,
+) -> ModelStepDue:
+    """Say whether the change as it stands waits for a writer: a refused head, or a ready change's red required check."""
+    readable = (
+        now.state is EnumChangeState.OPEN
+        and now.head is not None
+        and now.holds is not None
+        and now.fresh
+    )
+    if not readable:
+        return step_due
+    if step_due.reason == "refused":
+        reason = "refused"
+    elif (
+        # A draft's required checks are red until it is marked ready, so only a ready change's red wants a writer.
+        now.draft is False
+        and now.required_red
+        and reader_needed.reason != "writer_blocked"
+    ):
+        reason = "check_red"
+    else:
+        return step_due
+    if now.holds:
+        return ModelStepDue(due=False, reason="held")
+    if lane_holds(rows):
+        return ModelStepDue(due=False, reason="claimed")
+    return ModelStepDue(due=True, reason=reason)
+
+
 def answer(
     reader_needed: ModelReaderNeeded,
     step_due: ModelStepDue,
@@ -220,15 +292,17 @@ def answer(
     number: int,
     generation: int,
 ) -> ModelWorkDriveAnswer:
-    """Join the two answers, name the owner and name the obligation of a read head."""
+    """Join the two answers, name the owner and name the obligation of a read head: a writer's or a reader's."""
+    owner = step_owner(step_due.reason)
     obligation_id = None
     if now.head is not None:
-        facts = [repository, number, now.head, "reader", generation]
+        kind = "writer" if step_due.due and owner == "writer" else "reader"
+        facts = [repository, number, now.head, kind, generation]
         text = dumps(facts, separators=(",", ":"), ensure_ascii=False)
         obligation_id = sha256(text.encode("utf-8")).hexdigest()
     return ModelWorkDriveAnswer(
         reader=reader_needed,
         step=step_due,
-        owner=step_owner(step_due.reason),
+        owner=owner,
         obligation_id=obligation_id,
     )

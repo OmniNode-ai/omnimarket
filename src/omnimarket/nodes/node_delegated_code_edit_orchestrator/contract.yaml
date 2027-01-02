@@ -76,6 +76,10 @@ handler_routing:
       handler:
         name: "HandlerCodeJobClose"
         module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_code_job_close"
+    - operation: "resolve_delegate_pin"
+      handler:
+        name: "HandlerDelegatePin"
+        module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_pin"
 descriptor:
   node_archetype: orchestrator
   purity: effectful

@@ -39,6 +39,7 @@ class ModelOverflowLimits(BaseModel):
     outside_lifetime_minutes: int
     look_every_seconds: int = Field(ge=60)
     price_micro_usd_per_minute: int = Field(ge=0)
+    cost_micro_usd_per_day: int = Field(ge=0)
     keep_minutes: int
     workflow: ModelOverflowWorkflowLimits
 

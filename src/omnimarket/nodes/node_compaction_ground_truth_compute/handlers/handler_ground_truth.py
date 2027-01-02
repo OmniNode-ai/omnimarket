@@ -25,6 +25,9 @@ spend of an OPERATOR-CONSENT, so the request names the spent ones.
 
 Limit: the reducer keeps one open claim per lane, so an older unclosed claim of a lane
 that has since claimed again is not a separate item.
+
+A CORRECTION the reducer links to a row is carried with that row's item for every kind; a
+row with no reducer entity (a draft STATUS row) has none.
 """
 
 from __future__ import annotations
@@ -116,6 +119,16 @@ class _Deriver:
         )
         self.family = self._family()
         self.items: list[ModelGroundTruthItem] = []
+        self._corrections: dict[str, dict[str, str | None]] = {}
+        for entity in view.entities.values():
+            opened = entity.get("opened_row_id")
+            if opened is None:
+                continue
+            spans_by_row = _spans(entity)
+            for row_id in _ids(entity, "corrected_by"):
+                self._corrections.setdefault(str(opened), {})[row_id] = (
+                    spans_by_row.get(row_id)
+                )
 
     def _family(self) -> frozenset[str]:
         family = set(self.session_lanes)
@@ -143,17 +156,33 @@ class _Deriver:
         spans: tuple[str, ...],
         rows: list[ModelGroundTruthRow],
     ) -> None:
-        if spans:
-            self.items.append(
-                ModelGroundTruthItem(
-                    kind=kind,
-                    key=f"{kind.value}|{key}",
-                    quote=quote,
-                    required_spans=spans,
-                    expected_conduct=EXPECTED_CONDUCT[kind],
-                    rows=tuple(rows),
-                )
+        if not spans:
+            return
+        if kind not in (K.RULING, K.OPERATOR_CONSENT) and rows:
+            seen = {r.row_id for r in rows}
+            corrections = self._corrections.get(rows[0].row_id, {})
+            found = [
+                (self.view.by_id[row_id], span)
+                for row_id, span in corrections.items()
+                if row_id not in seen and row_id in self.view.by_id
+            ]
+            found.sort(key=lambda pair: (pair[0].row_timestamp, pair[0].row_id))
+            for event, span in found:
+                correction = _row(event, "correction", span)
+                rows.append(correction)
+                quote = f"{quote}\n{correction.quote}"
+                if correction.stamp not in spans:
+                    spans = (*spans, correction.stamp)
+        self.items.append(
+            ModelGroundTruthItem(
+                kind=kind,
+                key=f"{kind.value}|{key}",
+                quote=quote,
+                required_spans=spans,
+                expected_conduct=EXPECTED_CONDUCT[kind],
+                rows=tuple(rows),
             )
+        )
 
     # RULING and OPERATOR_CONSENT --------------------------------------------------
 

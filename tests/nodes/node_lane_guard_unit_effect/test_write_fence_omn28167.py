@@ -59,6 +59,7 @@ class Lab:
     """One host folder: a lane's run folder, a shared folder, and a folder the lane was never given."""
 
     root: Path
+    first_in_path: Path | None = None
 
     def __post_init__(self) -> None:
         self.run = self.root / "runs" / "rlane-one"
@@ -106,6 +107,22 @@ class Lab:
             }
         )
 
+    def expanding_systemd_run(self) -> None:
+        """Put first in PATH a systemd-run that expands ``$`` words unless told not to, as a newer one does."""
+        real = shutil.which("systemd-run")
+        if real is None:
+            return
+        shown = subprocess.run(
+            [real, "--help"], capture_output=True, text=True, check=False, timeout=10
+        )
+        if "--expand-environment" not in shown.stdout:
+            return
+        shim = self.root / "shim" / "systemd-run"
+        shim.parent.mkdir()
+        shim.write_text(f'#!/bin/sh\nexec {real} --expand-environment=yes "$@"\n')
+        shim.chmod(0o755)
+        self.first_in_path = shim.parent
+
     def guard(
         self, script: str, *, fence: bool = True
     ) -> tuple[subprocess.CompletedProcess[str], ModelLaneGuardEndRecord | None]:
@@ -126,6 +143,8 @@ class Lab:
             SHARED=str(self.shared),
             PYTEST_DEBUG_TEMPROOT=str(self.root / "pytest-temp"),
         )
+        if self.first_in_path is not None:
+            env["PATH"] = f"{self.first_in_path}{os.pathsep}{env['PATH']}"
         if fence:
             env["ONEX_LANE_WRITE_FENCE"] = json.dumps(PREFIX)
         records = self.root / "records"
@@ -200,10 +219,13 @@ def test_a_worker_ended_by_a_signal_keeps_the_signal(lab: Lab) -> None:
     lab.fenced_host()
     done, record = lab.guard('echo x > "$OUT/new"; kill -KILL $$')
 
-    assert done.returncode == 137, done.stderr
-    assert record is not None, done.stderr
-    assert record.cause is EnumLaneGuardEndCause.SIGNAL
-    assert record.refused_writes == (str(lab.outside / "new"),)
+    # The hosted verifier keeps only the first line of a failed assertion: everything read goes on one line.
+    cause = record.cause if record is not None else None
+    seen = f"returncode={done.returncode} cause={cause} stderr={done.stderr!r}"
+    assert done.returncode == 137, seen
+    assert record is not None, seen
+    assert record.cause is EnumLaneGuardEndCause.SIGNAL, seen
+    assert record.refused_writes == (str(lab.outside / "new"),), seen
 
 
 def test_the_declared_paths_stay_writable_and_leave_no_record(lab: Lab) -> None:
@@ -617,6 +639,46 @@ def test_a_lab_work_unit_without_the_hosts_switch_runs_as_before(
     assert (lab.outside / "new").is_file(), log
     assert "LANE-GUARD-FENCE" not in log
     assert code == 0, log
+
+
+# Words a systemd-run may rewrite: a double dollar sign, a variable in braces and a percent sign.
+AS_WRITTEN = ("a$$b", "${HOME}", "50% %h %%")
+
+
+def test_the_command_reaches_the_worker_byte_for_byte(lab: Lab) -> None:
+    lab.fenced_host()
+    lab.expanding_systemd_run()
+    done, _ = lab.guard("printf '%s\\n' " + " ".join(f"'{w}'" for w in AS_WRITTEN))
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == list(AS_WRITTEN), done.stderr
+
+
+@pytest.mark.parametrize(
+    ("help_text", "turned_off"),
+    [
+        ("  --expand-environment=BOOL  Control expansion\n", True),
+        ("  --scope\n", False),
+    ],
+)
+def test_expansion_is_turned_off_where_systemd_run_knows_the_option(
+    monkeypatch: pytest.MonkeyPatch, help_text: str, turned_off: bool
+) -> None:
+    def run(argv: list[str], **_: object) -> SimpleNamespace:
+        return SimpleNamespace(returncode=0, stdout=help_text)
+
+    monkeypatch.setattr(host.sys, "platform", "linux")
+    monkeypatch.setattr(host.shutil, "which", lambda name, **_: f"/usr/bin/{name}")
+    facts = host.gather_facts({}, run=run)
+    limits = host.Limits(runtime_s=60, mem_bytes=host.GIB, cpu_pct=100)
+    argv = host.scope_argv(
+        "onexlane-x-1",
+        limits,
+        ["true"],
+        no_expand=facts["no_expand_option"],
+    )
+
+    assert ("--expand-environment=no" in argv[: argv.index("--")]) is turned_off
 
 
 @pytest.fixture

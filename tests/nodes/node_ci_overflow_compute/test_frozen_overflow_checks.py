@@ -229,6 +229,7 @@ def _request(world: World) -> ModelOverflowDecisionRequest:
                 "outside_lifetime_minutes": 1600,
                 "look_every_seconds": 60,
                 "price_micro_usd_per_minute": 4000,
+                "cost_micro_usd_per_day": 1_000_000_000_000,
                 "keep_minutes": 45,
                 "workflow": {
                     "sleep_seconds": 15,

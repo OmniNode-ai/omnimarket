@@ -71,8 +71,8 @@ class HandlerCredentialRouteWrite:
 
         Two saves of one company have no order between their events, so the
         older one can arrive last. The rule is the selector's
-        (``tenant_key_selection._newest_revision_per_slot``), except that an
-        expiry date is not read: only live keys count, the highest revision of
+        (``tenant_key_selection._newest_revision_per_slot``): revoked keys do
+        not count, expired ones do, the highest revision of
         the slot decides, and a key without a revision gives way only to a
         winner that was stored after it, so a writer rolled back to an older
         build still gets its route. An undone save is revoked and holds nothing

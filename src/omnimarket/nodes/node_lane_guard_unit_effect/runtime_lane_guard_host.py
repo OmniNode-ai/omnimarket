@@ -164,7 +164,12 @@ def backstop_runtime_s(limits: Limits, stop_notice_s: float = STOP_NOTICE_S) -> 
 
 
 def scope_argv(
-    unit: str, limits: Limits, command: list[str], stop_notice_s: float = STOP_NOTICE_S
+    unit: str,
+    limits: Limits,
+    command: list[str],
+    stop_notice_s: float = STOP_NOTICE_S,
+    *,
+    no_expand: bool = False,
 ) -> list[str]:
     """``systemd-run --user --scope``: the limits as unit properties, the command after ``--``."""
     return [
@@ -190,6 +195,8 @@ def scope_argv(
         f"TasksMax={limits.tasks_max}",
         "-p",
         f"TimeoutStopSec={STOP_TIMEOUT_S}",
+        # a newer systemd-run expands ``$`` words of a scope: the command must reach the worker as written
+        *(["--expand-environment=no"] if no_expand else []),
         "--",
         *command,
     ]
@@ -289,7 +296,7 @@ def gather_facts(
     )
     ok = False
     if linux and shutil.which("systemd-run") and shutil.which("systemctl"):
-        try:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             ok = (
                 run(
                     ["systemctl", "--user", "show-environment"],
@@ -300,8 +307,6 @@ def gather_facts(
                 ).returncode
                 == 0
             )
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
     controllers = user_controllers() if linux else []
     return {
         "linux": linux,
@@ -311,6 +316,14 @@ def gather_facts(
         "timeout": bool(shutil.which("timeout")),
         "prlimit": bool(shutil.which("prlimit")),
         "linger": linger_state(run, env) if linux else "na",
+        # an older systemd-run refuses the option; ``ok`` says systemd-run is there to ask
+        "no_expand_option": ok
+        and "--expand-environment"
+        in str(
+            run(
+                ["systemd-run", "--help"], capture_output=True, check=False, env=env
+            ).stdout
+        ),
     }
 
 
@@ -494,7 +507,7 @@ def kill_pids(
         except ProcessLookupError:
             return False
         except PermissionError:
-            return True
+            pass
         return True
 
     alive = alive or is_alive
@@ -697,9 +710,7 @@ def find_trees(worktrees_dir: str, lane: str, max_trees: int) -> list[str]:
     """The outermost git trees under ``<worktrees_dir>/<lane>`` (depth 1 or 2, the layout the closeout inventory
     reads), sorted, at most ``max_trees``; empty when the lane directory is missing."""
     lane_dir = Path(worktrees_dir) / lane
-    found: list[str] = []
-    if not lane_dir.is_dir():
-        return found
+    found: list[str] = []  # os.walk yields nothing for a missing directory
     for root, dirs, files in os.walk(lane_dir):
         depth = len(Path(root).relative_to(lane_dir).parts)
         if depth in TREE_DEPTHS and ".git" in (*dirs, *files):
@@ -812,7 +823,7 @@ def _cgroup_dir(pid: int) -> Path | None:
             if line.startswith("0::"):
                 return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
     except OSError:
-        return None
+        pass
     return None
 
 
@@ -901,7 +912,7 @@ def run_guarded(
     that ended by a memory kill, the runtime limit, a signal or a non-zero exit leaves one typed record in
     ``record_dir``; a clean exit leaves none."""
     if not command:
-        sys.stderr.write("lane_guard_host: no command after --" + "\n")
+        sys.stderr.write("lane_guard_host: no command after --\n")
         return EXIT_USAGE
     started = time.time()
     deadline = started + limits.runtime_s
@@ -916,7 +927,13 @@ def run_guarded(
     fenced = [*json.loads(env.get(FENCE_ENV) or "[]"), *command]
     notice_s = stop_notice_s if limits.kind == "lane" else 0.0
     if scoped:
-        argv = scope_argv(unit, limits, fenced, notice_s)
+        argv = scope_argv(
+            unit,
+            limits,
+            fenced,
+            notice_s,
+            no_expand=facts["no_expand_option"],
+        )
     elif mode == MODE_TIMEOUT:
         argv = timeout_argv(limits, fenced, notice_s)
     else:
@@ -1193,26 +1210,24 @@ def main(argv: list[str] | None = None) -> int:
         split = words.index("--")
         words, command = words[:split], words[split + 1 :]
     ns = _parser().parse_args(words)
+    if ns.cmd in ("run", "reap") and not ns.unit.startswith(UNIT_PREFIX):
+        sys.stderr.write(
+            f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}\n"
+        )
+        return EXIT_USAGE
     if ns.cmd == "run":
-        if not ns.unit.startswith(UNIT_PREFIX):
-            sys.stderr.write(
-                f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}"
-                + "\n"
-            )
-            return EXIT_USAGE
         try:
             limits = Limits(
                 ns.runtime_s, ns.mem_bytes, ns.cpu_pct, ns.tasks_max, ns.kind
             )
         except ValueError as exc:
-            sys.stderr.write(f"lane_guard_host: {exc}" + "\n")
+            sys.stderr.write(f"lane_guard_host: {exc}\n")
             return EXIT_USAGE
         end_record: dict[str, Any] | None = None
         if ns.record_dir is not None:
             if None in (ns.worktrees_dir, ns.git_timeout_s, ns.max_trees):
                 sys.stderr.write(
-                    "lane_guard_host: --record-dir needs --worktrees-dir, --git-timeout-s and --max-trees"
-                    + "\n"
+                    "lane_guard_host: --record-dir needs --worktrees-dir, --git-timeout-s and --max-trees\n"
                 )
                 return EXIT_USAGE
             end_record = {
@@ -1230,12 +1245,6 @@ def main(argv: list[str] | None = None) -> int:
             stop_notice_s=ns.stop_notice_s,
         )
     if ns.cmd == "reap":
-        if not ns.unit.startswith(UNIT_PREFIX):
-            sys.stderr.write(
-                f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}"
-                + "\n"
-            )
-            return EXIT_USAGE
         _emit("LANE-GUARD-STOP", reap_unit(ns.unit), sys.stdout)
         return 0
     if ns.cmd == "probe":
