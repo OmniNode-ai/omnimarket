@@ -6,6 +6,10 @@ summary: Pull requests that the repository arms for auto-merge on open (omnibase
   the check for each open pull request head (success only on a CLEAN verdict recorded for that exact head, or for a declared bypass class; failure naming review_missing, review_changes_needed or review_superseded
   otherwise), reusing the same head reading the landing decision uses. An effect node posts it as a fable-review-gate commit status through the GitHub write node and reads it back through the gateway's commit_statuses read; an orchestrator node sweeps the open pull requests,
   the ledger's verdict rows and the effect, and posts nothing when either source cannot be read. The branch protection audit names a repository whose landing branch does not require the check.
+delivers:
+- AC1
+- AC2
+- AC3
 is_seam_ticket: true
 interface_change: true
 interfaces_touched: []
