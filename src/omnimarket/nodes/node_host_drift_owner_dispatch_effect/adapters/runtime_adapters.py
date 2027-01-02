@@ -637,7 +637,7 @@ class SubprocessLanePlacer:
                 started=False,
                 detail=f"runner exited {code}: {_last_line(said.decode(errors='replace'))}",
                 exit_code=code,
-                queued=b"REMOTE-LANE-QUEUED lane=" in said[before:],
+                said=said[before:].decode(errors="replace"),
             )
         except (OSError, ValueError) as exc:
             return ModelPlaceOutcome(

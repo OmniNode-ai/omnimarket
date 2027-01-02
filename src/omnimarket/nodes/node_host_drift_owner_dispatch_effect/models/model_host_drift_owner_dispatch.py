@@ -64,8 +64,8 @@ class ModelPlaceOutcome(_Frozen):
     detail: str
     #: The runner's exit code when it refused; None when it started or did not run.
     exit_code: int | None = None
-    #: True when the runner stored the lane on its own queue.
-    queued: bool = False
+    #: What the runner printed during this attempt when it refused.
+    said: str = ""
 
 
 class ModelBriefPrepared(_Frozen):

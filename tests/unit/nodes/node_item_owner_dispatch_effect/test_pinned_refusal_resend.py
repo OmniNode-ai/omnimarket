@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A send refused on its pinned host is sent again without the pin, with the same checked brief (OMN-28857)."""
+"""A send refused on its pinned host goes again without the pin only when no copy of the first order can still start.
+
+The resend follows the runner's own no-host line of that very attempt; exit code 75 alone never resends (OMN-28857).
+"""
 
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.adapters.inmemory_adapters
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_item_owner_dispatch import (
     HandlerItemOwnerDispatch,
+    _no_host_unheld,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.models import (
     EnumOwnerSkip,
@@ -40,29 +44,28 @@ pytestmark = pytest.mark.unit
 
 
 class RefusingPlacer(ClaimingPlacer):
-    """Refuses every pinned send with ``exit_code``; ``refuse_all`` refuses the unpinned one too."""
+    """Refuses every pinned send; ``refuse_all`` refuses the unpinned one too."""
 
     def __init__(
         self,
         ledger: InMemoryLedger,
         clock: Clock,
         *,
-        exit_code: int = 75,
-        queued: bool = False,
+        no_host_unheld: bool = True,
         refuse_all: bool = False,
     ) -> None:
         super().__init__(ledger, clock)
         self.sent: list[tuple[str, ...]] = []
-        self.exit_code, self.queued, self.refuse_all = exit_code, queued, refuse_all
+        self.no_host_unheld, self.refuse_all = no_host_unheld, refuse_all
 
     def place(self, argv: tuple[str, ...]) -> ModelPlaceOutcome:
         self.sent.append(argv)
         if self.refuse_all or "--host" in argv or "--host=h1" in argv:
             return ModelPlaceOutcome(
                 started=False,
-                detail=f"runner exited {self.exit_code}",
-                exit_code=self.exit_code,
-                queued=self.queued,
+                detail="runner exited 75",
+                exit_code=75,
+                said=NO_HOST if self.no_host_unheld else "",
             )
         return super().place(argv)
 
@@ -82,12 +85,12 @@ def _run(
 
 
 def _fixture(
-    *, exit_code: int = 75, queued: bool = False, refuse_all: bool = False
+    *, no_host_unheld: bool = True, refuse_all: bool = False
 ) -> tuple[InMemoryLedger, Clock, RefusingPlacer]:
     ledger, clock = InMemoryLedger(), Clock(T0)
     ledger.append(BLOCKED)
     placer = RefusingPlacer(
-        ledger, clock, exit_code=exit_code, queued=queued, refuse_all=refuse_all
+        ledger, clock, no_host_unheld=no_host_unheld, refuse_all=refuse_all
     )
     return ledger, clock, placer
 
@@ -109,14 +112,13 @@ def test_pinned_refused_send_goes_again_without_the_pin(pin: tuple[str, ...]) ->
 @pytest.mark.parametrize(
     ("kwargs", "pin", "sends"),
     [
-        ({"exit_code": 2}, ("--host", "h1"), 1),
-        ({"queued": True}, ("--host", "h1"), 1),
+        ({"no_host_unheld": False}, ("--host", "h1"), 1),
         ({"refuse_all": True}, (), 1),
         ({"refuse_all": True}, ("--host", "h1"), 2),
     ],
-    ids=["other-refusal", "queued-by-runner", "no-pin", "no-host-anywhere"],
+    ids=["refusal-not-proven-unheld", "no-pin", "no-host-anywhere"],
 )
-def test_pinned_resend_is_once_and_only_for_an_unqueued_no_host(
+def test_pinned_resend_is_once_and_only_for_an_unheld_no_host(
     kwargs: dict[str, Any], pin: tuple[str, ...], sends: int
 ) -> None:
     ledger, clock, placer = _fixture(**kwargs)
@@ -127,16 +129,104 @@ def test_pinned_resend_is_once_and_only_for_an_unqueued_no_host(
     assert _owned_rows(ledger) == []
 
 
-@pytest.mark.parametrize("queued", [False, True])
-def test_pinned_refusal_facts_come_from_this_run_of_the_runner(
-    tmp_path: Path, queued: bool
+NO_HOST = "REMOTE-LANE-NO-HOST no host with a free lane slot"
+ENDED = "FAILED remote-lane lane=own-1 host=none status={} exit=75"
+#: What the runner prints on each path that ends with exit 75, and how often the order is then sent.
+TRANSCRIPTS = {
+    "no-host-nothing-stored": ([NO_HOST, ENDED.format("no-host")], 2),
+    "no-host-queue-unwritten": (
+        [NO_HOST, "REMOTE-LANE-QUEUE-UNWRITTEN lane=own-1: disk full"],
+        2,
+    ),
+    "exit-code-alone": ([], 1),
+    "node-unavailable": (
+        [
+            "REMOTE-LANE-NODE-UNAVAILABLE decision=placement no answer",
+            ENDED.format("node-unavailable"),
+        ],
+        1,
+    ),
+    "watcher-state-unavailable": ([ENDED.format("watcher-state-unavailable")], 1),
+    "no-host-words-inside-another-line": (
+        ["brief says: REMOTE-LANE-NO-HOST is printed on a refusal"],
+        1,
+    ),
+    "queued-by-runner": (
+        [NO_HOST, "REMOTE-LANE-QUEUED lane=own-1 depth=1 attempts=1"],
+        1,
+    ),
+    "runner-on-a-lab-host": (
+        [NO_HOST, "REMOTE-LANE-NOT-QUEUED lane=own-1: no entry was queued here"],
+        1,
+    ),
+    # The 2027-01-02T03:07:35Z double start: the launching host hands the order to a runner on a lab host, reads
+    # its receipt as no-host, and later queues that mirrored receipt itself. A resend here gives two live copies.
+    "double-start-mirrored-receipt": (
+        [
+            "REMOTE-LANE-HOST-RUNNER lane=own-1 host=h1 receipt=h1:r.json",
+            "PLACEMENT lane=own-1 status=no-host reason=no free slot receipt=h1:r.json",
+        ],
+        1,
+    ),
+    "host-runner-with-a-no-host-line": (
+        ["REMOTE-LANE-HOST-RUNNER lane=own-1 host=h1 receipt=h1:r.json", NO_HOST],
+        1,
+    ),
+}
+
+
+def _stand_in_runner(tmp_path: Path, lines: list[str]) -> Path:
+    """A runner that prints ``lines`` and exits 75 while pinned, exits 0 without the pin, and records each send."""
+    script = tmp_path / "runner.py"
+    script.write_text(
+        "import sys\n"
+        f"open({str(tmp_path / 'sends')!r}, 'a').write('x')\n"
+        "if '--host' not in sys.argv:\n"
+        "    raise SystemExit(0)\n"
+        f"for line in {lines!r}:\n"
+        "    print(line)\n"
+        "raise SystemExit(75)\n"
+    )
+    return script
+
+
+@pytest.mark.parametrize(
+    ("lines", "sends"), list(TRANSCRIPTS.values()), ids=list(TRANSCRIPTS)
+)
+def test_pinned_resend_follows_the_runner_own_lines(
+    tmp_path: Path, lines: list[str], sends: int
 ) -> None:
+    ledger, clock, _ = _fixture()
+    handler = _handler(ledger, clock, SubprocessLanePlacer(30.0, tmp_path / "logs"))
+    dispatch = OVERLAY.dispatch.model_copy(
+        update={
+            "interpreter": sys.executable,
+            "extra_args": (*OVERLAY.dispatch.extra_args, "--host", "h1"),
+        }
+    )
+    handler._overlay = OVERLAY.model_copy(update={"dispatch": dispatch})
+    handler._runner_path = str(_stand_in_runner(tmp_path, lines))
+
+    handler.handle(ModelItemOwnerRequest(run_id="r1"))
+
+    assert (tmp_path / "sends").read_text() == "x" * sends
+
+
+def test_no_host_line_of_an_earlier_attempt_is_not_this_one(tmp_path: Path) -> None:
     placer = SubprocessLanePlacer(30.0, tmp_path)
-    # An earlier attempt of the same lane left a queued line in the same log.
-    (tmp_path / "own-1-dispatch.log").write_text("REMOTE-LANE-QUEUED lane=own-1\n")
-    line = "REMOTE-LANE-QUEUED lane=own-1" if queued else "REMOTE-LANE-NO-HOST"
-    script = f"print({line!r}); raise SystemExit(75)"
+    (tmp_path / "own-1-dispatch.log").write_text(f"{NO_HOST}\n")
+
+    outcome = placer.place(
+        (sys.executable, "-c", "raise SystemExit(75)", "--lane", "own-1")
+    )
+
+    assert (outcome.started, _no_host_unheld(outcome)) == (False, False)
+
+
+def test_no_host_line_without_exit_75_does_not_resend(tmp_path: Path) -> None:
+    placer = SubprocessLanePlacer(30.0, tmp_path)
+    script = f"print({NO_HOST!r}); raise SystemExit(2)"
 
     outcome = placer.place((sys.executable, "-c", script, "--lane", "own-1"))
 
-    assert (outcome.started, outcome.exit_code, outcome.queued) == (False, 75, queued)
+    assert (outcome.started, _no_host_unheld(outcome)) == (False, False)
