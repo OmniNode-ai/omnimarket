@@ -13,6 +13,41 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
 
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 
+_PYTEST_COUNT = r"\d+ (?:subtests )?[a-z]+"
+# The closing count line, with or without its "=" padding.
+_PYTEST_SUMMARY = re.compile(
+    rf"^=*\s*(?P<counts>no tests ran|{_PYTEST_COUNT}(?:, {_PYTEST_COUNT})*)"
+    r" in \d+(?:\.\d+)?s(?: \([^)]*\))?\s*=*$"
+)
+# The progress row. At -qq pytest prints no count line, only this.
+_PYTEST_PROGRESS = re.compile(r"^(?:\S+\.py )?(?P<marks>[.FEsxXR]+)\s+\[\s*\d+%\]$")
+_NOT_EXECUTED = frozenset({"skipped", "deselected", "warning", "warnings"})
+
+
+def pytest_ran_no_test(stdout: str, stderr: str) -> str | None:
+    """The line showing a pytest run executed no test, or None (OMN-8474).
+
+    pytest exits 0 when every selected test is skipped. None when the output
+    shows any executed test, and when it shows no pytest result at all: only a
+    positive reading of "nothing ran" refuses a green exit.
+    """
+    nothing_ran: str | None = None
+    for raw in _ANSI_ESCAPE.sub("", stdout + "\n" + stderr).splitlines():
+        line = raw.strip()
+        if summary := _PYTEST_SUMMARY.match(line):
+            counts = summary.group("counts")
+            executed = counts != "no tests ran" and any(
+                count.split()[-1] not in _NOT_EXECUTED for count in counts.split(", ")
+            )
+        elif progress := _PYTEST_PROGRESS.match(line):
+            executed = set(progress.group("marks")) != {"s"}
+        else:
+            continue
+        if executed:
+            return None
+        nothing_ran = line
+    return nothing_ran
+
 
 def scrub_database_environment(environment: Mapping[str, str]) -> dict[str, str]:
     """Tests provision their database; the caller cannot select it implicitly.
