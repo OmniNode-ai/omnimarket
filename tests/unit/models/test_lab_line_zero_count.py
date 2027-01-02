@@ -79,3 +79,22 @@ def test_lab_line_zero_count_word_behind_zero_fails_the_head(said: str) -> None:
     # reads the failure word itself, and a zero count excuses no word behind it.
     assert load_lab_line_rule().passes(START + said)
     assert not load_head_lab_line_rule().passes(START + said)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "observed=12 passed; errors=2 before the rerun",
+        "observed=12 passed failed=0 errors: 3 before collection",
+    ],
+)
+def test_lab_line_nonzero_error_count_fails_the_head(said: str) -> None:
+    # The shared rule excuses the clause as wording about the state before the change, so only the head
+    # rule's own error count pattern can take the pass away.
+    assert load_lab_line_rule().passes(START + said)
+    assert not load_head_lab_line_rule().passes(START + said)
+
+
+def test_lab_line_zero_error_count_keeps_the_head_pass() -> None:
+    said = "observed=12 passed; errors=0 before collection"
+    assert load_head_lab_line_rule().passes(START + said)
