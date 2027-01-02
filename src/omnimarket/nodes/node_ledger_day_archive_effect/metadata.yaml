@@ -1,0 +1,27 @@
+name: node_ledger_day_archive_effect
+version: "1.0.0"
+description: "Copy one day and topic of the event ledger to encrypted Parquet files, sealed to a public key and listed only after every copy reads back equal."
+omnibase_core_compat: ">=0.46.13,<0.47.0"
+entry_points:
+  onex.nodes:
+    node_ledger_day_archive_effect: "omnimarket.nodes.node_ledger_day_archive_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: true
+  requires_docker: false
+  side_effect_class: filesystem_write
+dependencies:
+  - "omnibase_core>=0.46.13"
+  - "pyarrow"
+  - "psycopg2-binary"
+  - "pyrage"
+  - "pyyaml"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "archive", "ledger"]
+pack: "observability"
+display_name: "Ledger Day Archive Effect"
+node_role: "effect"
