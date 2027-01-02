@@ -49,7 +49,7 @@ _TS = "%Y-%m-%dT%H:%M:%SZ"
 _QUEUE_GATES = frozenset({"STRICT_BASE"})
 _LANE_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
 _NO_PARENT = re.compile(r"^(?:OMN-\d+|ledger:\d+|none|n/a|-)$", re.IGNORECASE)
-_ORCHESTRATOR = re.compile(r"\bparent=(orchestrator(?:-[A-Za-z0-9._]+)?)\b")
+_ORCHESTRATOR = re.compile(r"\bparent=(orchestrator(?:-[A-Za-z0-9._]+)*)\b")
 _GATE_PREFIXES = (
     ("release premise", "RELEASE_PREMISE"),
     ("node handover", "NODE_HANDOVER"),

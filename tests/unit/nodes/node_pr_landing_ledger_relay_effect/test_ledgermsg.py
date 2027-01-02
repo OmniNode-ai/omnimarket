@@ -174,6 +174,61 @@ async def test_ledgermsg_escalation_rows_name_the_orchestrator_and_the_gate_kind
     assert gate.split(" | ")[0] != lane.split(" | ")[0]
 
 
+@pytest.mark.parametrize(
+    "name", ["orchestrator-31d9-swarm", "orchestrator-31d9-swarm-2"]
+)
+async def test_ledgermsg_alarm_receiver_name_is_whole(name: str) -> None:
+    node, ledger, _ = _node()
+    await node.handle(
+        _request(
+            escalations=(
+                ModelRelayEscalation(
+                    stage="report",
+                    short="omnimarket#1",
+                    pr="omnimarket#1",
+                    head=HEAD,
+                    reason="stuck",
+                ),
+            ),
+            ledger_rows=(f"2026-12-14T05:00:00Z | CLAIM | lane=w | parent={name} | x",),
+        )
+    )
+    (sent,) = ledger.requests
+    assert f" | to={name} | " in sent.rows
+
+
+async def test_ledgermsg_alarm_receiver_name_from_the_request_is_whole() -> None:
+    node, ledger, _ = _node()
+    await node.handle(
+        _request(
+            orchestrator_lane="orchestrator-31d9-swarm",
+            escalations=(
+                ModelRelayEscalation(
+                    stage="report",
+                    short="omnimarket#1",
+                    pr="omnimarket#1",
+                    head=HEAD,
+                    reason="stuck",
+                ),
+            ),
+        )
+    )
+    (sent,) = ledger.requests
+    assert " | to=orchestrator-31d9-swarm | " in sent.rows
+
+
+async def test_ledgermsg_alarm_receiver_name_of_the_parent_note_is_whole() -> None:
+    node, ledger, _ = _node()
+    request = _request_for({"tick": 16465, "kind": "parent_msg"})
+    rows = tuple(
+        row.replace("parent=orchestrator-a1", "parent=orchestrator-31d9-swarm")
+        for row in request.ledger_rows
+    )
+    await node.handle(request.model_copy(update={"ledger_rows": rows}))
+    (sent,) = ledger.requests
+    assert " | to=orchestrator-31d9-swarm | " in sent.rows
+
+
 async def test_ledgermsg_parent_note_is_written_once_per_pr_head_and_gate() -> None:
     log = InMemoryTopicLog()
     tick = {"tick": 16465, "kind": "parent_msg"}
