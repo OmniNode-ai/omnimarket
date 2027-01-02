@@ -67,6 +67,8 @@ class ModelChangeNow(BaseModel):
     head: Annotated[str, Field(min_length=7)] | None
     fresh: bool
     holds: tuple[str, ...] | None
+    #: Whether a required check of this head is red; None when that was not read.
+    required_red: bool | None = None
 
 
 class ModelStepDue(BaseModel):

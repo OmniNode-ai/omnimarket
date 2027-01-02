@@ -27,6 +27,8 @@ description: >
   A fold file that does not exist is a declaration question (OMN-23275): given the fold-absence fact the
   caller read, the finding names the hosts the manifest gives the host-drift unit and whether the
   reading host is one of them.
+  The tick-liveness handler also judges the published front page's copy against the age bound the
+  caller passes (OMN-26662).
   Each verdict carries the FRICTION cells and the alert text.
 handler:
   module: omnimarket.nodes.node_silent_failure_alarm_compute.handlers.handler_placement_share_alarm
