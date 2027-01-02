@@ -221,3 +221,54 @@ def test_required_checks_only_the_contract_routes_to_the_handler() -> None:
     handler = routes["judge_dev_tag_green"]
     module = importlib.import_module(handler["module"])
     assert getattr(module, handler["name"]) is HandlerDevTagGreenVerdict
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress", "waiting", "pending"])
+@pytest.mark.parametrize("unfinished", ["zone-filter", "Enable Auto-Merge"])
+def test_required_checks_only_an_absent_required_check_while_a_run_is_unfinished_reads_unread(
+    status, unfinished
+) -> None:
+    # CI Summary's check run is created only after the jobs it needs have ended,
+    # so an early read of a commit holds finished required checks and no CI Summary.
+    runs = [
+        ("repo-evidence / dod-verify", "completed", "success"),
+        (unfinished, status, ""),
+    ]
+    assert required_checks_verdict(runs, _REQUIRED) is None
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress", "waiting", "pending"])
+def test_required_checks_only_with_no_absent_required_check_an_unfinished_run_reads_green(
+    status,
+) -> None:
+    # Every required check has a green run, so nothing required is still to come
+    # and an unfinished non-required run holds the verdict back no longer.
+    runs = [
+        ("CI Summary", "completed", "success"),
+        ("Tests (Split 1/20)", "completed", "success"),
+        ("repo-evidence / dod-verify", "completed", "success"),
+        ("Enable Auto-Merge", status, ""),
+    ]
+    assert required_checks_verdict(runs, _REQUIRED) is True
+
+
+def test_required_checks_only_an_absent_required_check_never_hides_a_required_red() -> (
+    None
+):
+    runs = [
+        ("repo-evidence / dod-verify", "completed", "failure"),
+        ("Enable Auto-Merge", "in_progress", ""),
+    ]
+    assert required_checks_verdict(runs, _REQUIRED) is False
+
+
+def test_required_checks_only_an_absent_required_check_end_to_end_reads_unread() -> (
+    None
+):
+    early = (
+        "repo-evidence / dod-verify\tcompleted\tsuccess\nzone-filter\tin_progress\t\n"
+    )
+    verdict = train_sources.github_check_runs_green(
+        "omnimarket", "4f751fb962c1", run=_fake_gh(_answers(early))
+    )
+    assert verdict is None

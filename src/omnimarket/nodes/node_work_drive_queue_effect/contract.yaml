@@ -1,0 +1,221 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Work Drive Queue Effect (OMN-28857)
+name: node_work_drive_queue_effect
+contract_name: node_work_drive_queue_effect
+node_name: node_work_drive_queue_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+
+description: >
+  Takes the list of changes with their next step and, while the placing switch the list carries is on, sends one
+  delegation request for each due step, with its kind of work, inputs, done test and limits. A job's first tries pin no
+  backend and no model, so the delegation routing record picks both; its last try pins the backend
+  the step list names. A step with no declared kind of work, or whose task class has
+  no route, is answered as a named exception. It starts no worker of its own.
+
+handler:
+  module: omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_queue
+  class: HandlerWorkDriveQueue
+  input_model: omnimarket.models.work_drive.model_work_drive_steps.ModelWorkDriveSteps
+
+# The bounds of the rules: a worker placed longer ago than ended_after_seconds with its step still due left no result,
+# and the refusal_limit-th refusal of one change goes to the orchestrator.
+work_drive_queue:
+  ended_after_seconds: 3600
+  # The tries of one job, each ended_after_seconds apart while its step stays due. The tries before the last pin
+  # nothing; the last pins the backend the step list names, which is how a pin-only backend is reached.
+  max_tries: 3
+  refusal_limit: 2
+  git_timeout_seconds: 20
+
+# The kinds of work a due step can be, keyed by its reason word. No entry names a model or a runner: the delegation
+# routing record does. A due step whose reason has no entry here is an exception and nothing is sent.
+work_drive_jobs:
+  reader_due:
+    kind_of_work: second_reading
+    task_type: code_review
+    done_test: "A verdict, accepted or refused, on head {head} for each delivered criterion ({labels}) of {ticket}."
+    max_tokens: 8192
+    timeout_seconds: 300
+  refused:
+    kind_of_work: repair_after_refusal
+    task_type: code_generation
+    done_test: "At head {head} the refused ground stands; at the new head of {pr} it does not."
+    max_tokens: 8192
+    timeout_seconds: 300
+  check_red:
+    kind_of_work: repair_red_check
+    task_type: code_generation
+    done_test: "The named required check is red at head {head} and green at the new head of {pr}."
+    max_tokens: 8192
+    timeout_seconds: 300
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerWorkDriveQueue
+        module: omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_queue
+      event_model:
+        name: ModelWorkDriveSteps
+        module: omnimarket.models.work_drive.model_work_drive_steps
+
+input_model:
+  name: ModelWorkDriveSteps
+  module: omnimarket.models.work_drive.model_work_drive_steps
+  description: The changes of one pass with the next step and owner of each, and the placing switch.
+output_model:
+  name: ModelWorkDriveQueued
+  module: omnimarket.nodes.node_work_drive_queue_effect.models.model_work_drive_queued
+  description: The delegation requests sent, the steps left and why, and the changes no rule places.
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles: [effects]
+  side_effects:
+    - reads the fill's work queue, the delegation routing record and the ticket contract at a change's head
+    - records each sent job on the queue store, outside the queue's index, and publishes one delegation request for it
+
+terminal_event: onex.evt.omnimarket.work-drive-queued.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.evt.omnimarket.work-drive-steps.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.work-drive-queued.v1"
+    - "onex.cmd.omnimarket.delegate-skill.v1"
+
+published_events:
+  - event_type: ModelWorkDriveQueued
+    topic: onex.evt.omnimarket.work-drive-queued.v1
+    description: "What one pass sent to delegation, what it left and what it raised."
+  - event_type: ModelPlannerDelegationRequest
+    topic: onex.cmd.omnimarket.delegate-skill.v1
+    description: "One planner job as one delegation request."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.work-drive-queued.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-steps.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-steps.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-queued.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-queued.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegate-skill.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegate-skill.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-28857
+  transport_type: kafka
+
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.work-drive-queued.v1
+  failures:
+    - name: queue_unread
+      topic: onex.evt.omnimarket.work-drive-queued.v1
+      discriminators:
+        unread: "unread: RuntimeError"
+  bindings:
+    - name: queue
+      target: ATTRIBUTE
+      attribute: _open_queue
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_queue
+      fault_factories:
+        DEPENDENCY_DOWN: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_queue_down
+    - name: umbrella_tickets
+      target: ATTRIBUTE
+      attribute: _umbrella_tickets
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_umbrellas
+    - name: ticket_criteria
+      target: ATTRIBUTE
+      attribute: _open_criteria
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_criteria
+    - name: route
+      target: ATTRIBUTE
+      attribute: _read_route
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_route
+    - name: clock
+      target: ATTRIBUTE
+      attribute: _clock
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_clock
+  cases:
+    - case_name: golden_a_due_reader_is_sent_as_one_delegation_request
+      kind: GOLDEN
+      input:
+        topic: onex.evt.omnimarket.work-drive-steps.v1
+        payload:
+          made_at: "2026-12-30T21:00:00Z"
+          window_start: "2026-12-28T21:00:00Z"
+          counts: {reader_due: 1}
+          placing: true
+          max_lines_per_pass: 1
+          changes:
+            - repository: example-org/alpha
+              number: 7
+              head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              reason: reader_due
+              owner: reader
+              due: true
+              obligation_id: key-7
+              since: "2026-12-30T20:22:40Z"
+              writer: build-one
+              ticket: OMN-7
+      expected_events:
+        - topic: onex.cmd.omnimarket.delegate-skill.v1
+          fields: {task_type: code_review, correlation_id: e08ad862-ed05-5505-8f20-a6cd56e3147e}
+        - topic: onex.evt.omnimarket.work-drive-queued.v1
+          fields: {placing: true, unread: ""}
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: The switch is on and one change waits for a reader, so one delegation request is sent.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_the_queue_cannot_be_read
+      kind: ERROR
+      failure: queue_unread
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: work_drive_queue
+      reading: NOT_WORKING
+      fault:
+        kind: DEPENDENCY_DOWN
+        boundary: queue
+      input:
+        topic: onex.evt.omnimarket.work-drive-steps.v1
+        payload:
+          made_at: "2026-12-30T21:00:00Z"
+          window_start: "2026-12-28T21:00:00Z"
+          counts: {reader_due: 1}
+          placing: true
+          max_lines_per_pass: 1
+          changes:
+            - repository: example-org/alpha
+              number: 7
+              head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              reason: reader_due
+              owner: reader
+              due: true
+              obligation_id: key-7
+              since: "2026-12-30T20:22:40Z"
+              writer: build-one
+              ticket: OMN-7
+      expected_events:
+        - topic: onex.evt.omnimarket.work-drive-queued.v1
+          fields: {unread: "unread: RuntimeError"}
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: A queue that cannot be read sends nothing and the pass says unread.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

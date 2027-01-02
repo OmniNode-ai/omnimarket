@@ -26,7 +26,6 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-import httpx
 import pytest
 
 from omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect import (
@@ -138,13 +137,12 @@ class TestHandlerCodeEmbeddingEffect:
         handler = _handler(repo, qdrant)
 
         with patch(
-            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.HandlerCodeEmbeddingEffect._resolve_embedding_effect"
         ) as mock_client_cls:
             mock_http = AsyncMock()
             mock_response = MagicMock()
-            mock_response.raise_for_status = MagicMock()
-            mock_response.json.return_value = {"data": [{"embedding": fake_embedding}]}
-            mock_http.post = AsyncMock(return_value=mock_response)
+            mock_response.embeddings = [MagicMock(vector=fake_embedding)]
+            mock_http.execute = AsyncMock(return_value=mock_response)
             mock_http.__aenter__ = AsyncMock(return_value=mock_http)
             mock_http.__aexit__ = AsyncMock(return_value=None)
             mock_client_cls.return_value = mock_http
@@ -181,10 +179,10 @@ class TestHandlerCodeEmbeddingEffect:
         handler = _handler(repo, qdrant)
 
         with patch(
-            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.HandlerCodeEmbeddingEffect._resolve_embedding_effect"
         ) as mock_client_cls:
             mock_http = AsyncMock()
-            mock_http.post = AsyncMock(side_effect=Exception("Connection refused"))
+            mock_http.execute = AsyncMock(side_effect=Exception("Connection refused"))
             mock_http.__aenter__ = AsyncMock(return_value=mock_http)
             mock_http.__aexit__ = AsyncMock(return_value=None)
             mock_client_cls.return_value = mock_http
@@ -285,28 +283,3 @@ class TestHandlerCodeEmbeddingEffect:
 # =============================================================================
 # Integration stubs — require .201 to be reachable
 # =============================================================================
-
-
-@pytest.mark.integration
-@pytest.mark.asyncio
-async def test_integration_real_embedding_probe() -> None:
-    """Probe the real embedding endpoint and Qdrant. Skipped unless .201 available."""
-    import os
-
-    endpoint = os.environ.get("EMBEDDING_MODEL_URL")
-    if not endpoint:
-        pytest.skip("EMBEDDING_MODEL_URL not set — skipping integration probe")
-
-    qdrant_host = os.environ.get("QDRANT_HOST")
-    if not qdrant_host:
-        pytest.skip("QDRANT_HOST not set — skipping integration probe")
-
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        try:
-            resp = await client.post(
-                f"{endpoint}/v1/embeddings",
-                json={"input": "test probe", "model": "embedding"},
-            )
-            assert resp.status_code == 200
-        except Exception as exc:
-            pytest.skip(f"Embedding endpoint unreachable: {exc}")

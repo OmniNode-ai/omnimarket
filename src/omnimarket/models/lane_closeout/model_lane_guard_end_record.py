@@ -15,6 +15,7 @@ class EnumLaneGuardEndCause(StrEnum):
     RUNTIME_MAX = "runtime_max"
     SIGNAL = "signal"
     EXIT_CODE = "exit_code"
+    WRITE_REFUSED = "write_refused"
 
 
 class ModelLaneGuardEndTree(BaseModel):
@@ -57,3 +58,7 @@ class ModelLaneGuardEndRecord(BaseModel):
     runtime_limit_s: int
     ended_at: str
     trees: tuple[ModelLaneGuardEndTree, ...] = Field(default=())
+    refused_writes: tuple[str, ...] = Field(
+        default=(),
+        description="The paths outside the lane's write fence it was refused a write to; empty without a fence.",
+    )

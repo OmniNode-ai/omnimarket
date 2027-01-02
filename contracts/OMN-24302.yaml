@@ -4,7 +4,7 @@ ticket_id: OMN-24302
 title: "OMN-24302: content.captured is published whole, with no redaction step"
 summary: "The omnimarket slice of OMN-24302 under operator RULING 2026-12-06T22:19:23Z: the emit registry routes content.captured as passthrough, so the full payload crosses unchanged. The omniclaude registry projection follows in its own change."
 delivers:
-  - AC5
+  - AC7
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +19,11 @@ requirements:
     acceptance:
       - id: AC5
         statement: "AC5: the cloud hook ledger writer makes a row from each of the two record shapes the hook cloud sender posts (the journal record and the flat hook.event record), with occurred_at from the hook event, instead of refusing them -- falsifier: `uv run pytest tests/unit/nodes/node_projection_hook_ledger/test_hook_ledger_sent_shapes_omn24302.py -q --no-cov` fails at the merge base and passes at the head"
+  - id: req-omn24302-hook-dead-letter-replay
+    statement: The hook ledger writer's dead letters can be replayed into that writer.
+    acceptance:
+      - id: AC7
+        statement: "AC7: isolated: node_projection_dlq_redrive_effect replays the hook ledger writer's dead letters into that writer, oldest hook event first, at a set rate, halting at a stop file, counting only unless write is set, and a second run adds no row -- falsifier: `uv run pytest tests/test_omn24302_hook_ledger_dlq_replay.py -q --no-cov` fails at the merge base and passes at the head"
 evidence_requirements:
   - kind: tests
     description: "The routed-transform tests fail on a redacted or digest-only payload and pass with the passthrough route."
@@ -76,4 +81,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24302 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_projection_hook_ledger tests/unit/nodes/test_golden_chain_hook_ledger_omn17201.py tests/test_omn17201_hook_ledger_real_postgres_write_path.py -q --no-cov
+        cwd: .
+  - id: dod-omn24302-hook-dead-letter-replay
+    description: "The replay of the hook ledger writer's dead letters: counting only unless write is set, oldest first, a rate, a stop file, compare counts, and no row added by a second run. No topic, migration or image is added; the tests run at the checkout on a hosted runner."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn24302_hook_ledger_dlq_replay.py tests/test_golden_chain_projection_dlq_redrive_effect.py -q --no-cov
         cwd: .

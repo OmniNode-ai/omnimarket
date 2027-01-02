@@ -74,6 +74,23 @@ class ModelLivenessReadsOverlay(BaseModel):
     )
 
 
+class ModelControllerTickAuditOverlay(BaseModel):
+    """The audit section (OMN-23757): the controller's tick log and the bounds of one read of it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    controller_ticks_path: str = Field(
+        min_length=1, description="The old landing controller's ticks.jsonl."
+    )
+    tail_bytes: int = Field(
+        ge=1, description="How many bytes from the end of the tick log one pass reads."
+    )
+    grace_seconds: int = Field(
+        ge=0,
+        description="A controller tick younger than this is pending, not uncompared.",
+    )
+
+
 class ModelTickOrchestratorOverlay(BaseModel):
     """<root>/node_pr_landing_tick_orchestrator/overlay.yaml."""
 
@@ -188,6 +205,18 @@ class ModelTickOrchestratorOverlay(BaseModel):
         ),
     )
 
+    compared_ticks_journal: str | None = Field(
+        default=None,
+        description=(
+            "The file the compared controller ticks are kept in across passes, so each controller tick "
+            "is compared once on this host (OMN-23757). Absent with backend redpanda: the file "
+            "compared-controller-ticks.jsonl beside emission_journal; absent in memory: the pass only."
+        ),
+    )
+    controller_tick_audit: ModelControllerTickAuditOverlay | None = Field(
+        default=None,
+        description="The controller tick audit (OMN-23757); absent: the pass runs no audit.",
+    )
     rerun_requests: ModelRerunRequestsOverlay | None = Field(
         default=None,
         description="The rerun-request section (OMN-23830); absent: no request is read.",
@@ -312,6 +341,7 @@ def resolved_consumer_group(
 __all__: list[str] = [
     "OVERLAY_ID",
     "EnumTickBackend",
+    "ModelControllerTickAuditOverlay",
     "ModelLivenessReadsOverlay",
     "ModelRerunRequestsOverlay",
     "ModelTickOrchestratorOverlay",

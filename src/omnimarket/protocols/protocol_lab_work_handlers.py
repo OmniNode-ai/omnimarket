@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from contextlib import AbstractContextManager
+from typing import Protocol, runtime_checkable
 
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelHostCapacityAdvertisement,
@@ -19,6 +20,12 @@ class ProtocolWorkHandler(Protocol):
 
     async def handle(self, request: ModelLabWorkUnitRequest) -> ModelLabWorkUnitReceipt:
         """The receipt of the unit this host served."""
+
+
+@runtime_checkable
+class ProtocolUnitHolder(Protocol):
+    def holding(self, work_unit_id: str) -> AbstractContextManager[None]:
+        """Marks this serve process as holding the unit while the context is open."""
 
 
 class ProtocolAdvertiseHandler(Protocol):
