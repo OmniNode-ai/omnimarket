@@ -1948,15 +1948,17 @@ def _rung_call_cap_seconds(*, deadline_left_seconds: float | None) -> float | No
     reports ready, so its boot (interpreter start, the ``spawn`` re-import) was
     spent on top of the rung's cut, and a slow first rung outlasted the time
     kept for the rungs after it. This bound is wall-clock from the attempt's
-    start: the time left to the rung's deadline less the longest a kill can
-    take (a terminate, then a kill, each given the grace), so the killed child
-    is gone by the deadline. ``None`` for a rung with no deadline of its own
+    start: the time left to the rung's deadline less five kill graces. Two are
+    the longest a kill can take (a terminate, then a kill), so the killed child
+    is gone by the deadline. Three are for the ladder's own work between rungs
+    (evidence writes, route reads), so the next rung is still reached with its
+    whole floor left (OMN-28167). ``None`` for a rung with no deadline of its own
     (the last rung, a pinned run, a class with no floor): the chain deadline
     is the handler's, as before.
     """
     if deadline_left_seconds is None:
         return None
-    return max(0.0, deadline_left_seconds - 2 * _EFFECT_PROCESS_TERMINATE_GRACE_SECONDS)
+    return max(0.0, deadline_left_seconds - 5 * _EFFECT_PROCESS_TERMINATE_GRACE_SECONDS)
 
 
 def resolve_delegation_backend(
