@@ -13,7 +13,9 @@ cap left after the required-context reads, and defers the rest to the next tick:
 * each action costs what ``CLASS_COST`` says, in the order above, and an action dearer than what is left
   is deferred while a cheaper one after it can still fit;
 * every performed action is written to the PR's sidecar memory (the stale steps taken on the head, the
-  retargets tried or the author asked), and the memory of a merged or closed PR is dropped.
+  retargets tried or the author asked), and the memory of a merged or closed PR is dropped;
+* a run whose jobs ended with the draft refusal is never restarted, because GitHub replays the event it
+  started with. It is reported as ``refused``, costs nothing, and is remembered like a performed action.
 """
 
 from __future__ import annotations
@@ -49,6 +51,10 @@ STALE_COPY_MEMO: Final[str] = (
 )
 TERMINAL_STATES: Final[frozenset[str]] = frozenset({"MERGED", "CLOSED"})
 STAMP_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%SZ"
+DRAFT_REFUSAL_WORDS: Final[str] = "this pull request is a draft"
+RUN_RESTART_STEPS: Final[frozenset[ClassStep]] = frozenset(
+    {"rerun", "rerun_run", "rerun_cancelled"}
+)
 
 
 def short_key(subject: str) -> str:
@@ -99,8 +105,14 @@ def plan_landing_classes(
     wanted.sort(key=lambda w: w[0] not in m4)
     stale_mem = dict(request.stale_memory)
     retarget_mem = dict(request.retarget_memory)
+    draft_refused = {
+        e.short
+        for e in request.stale
+        if any(DRAFT_REFUSAL_WORDS in message.casefold() for message in e.run_messages)
+    }
     plan: list[ModelLandingClassAction] = []
     deferred: list[ModelLandingClassAction] = []
+    refused: list[ModelLandingClassAction] = []
     for short, step, head in wanted:
         if short in acted:
             continue
@@ -111,12 +123,15 @@ def plan_landing_classes(
             run_id=runs.get(short) if step == "rerun_run" else None,
             job_id=jobs.get(short) if step == "rerun_cancelled" else None,
         )
-        cost = CLASS_COST[step]
-        if cost > budget:
+        refused_now = step in RUN_RESTART_STEPS and short in draft_refused
+        if refused_now:
+            refused.append(action)
+        elif CLASS_COST[step] > budget:
             deferred.append(action)
             continue
-        budget -= cost
-        plan.append(action)
+        else:
+            budget -= CLASS_COST[step]
+            plan.append(action)
         if step == "rerun_run":
             stale_mem[short] = stale_memory_next(
                 stale_mem.get(short), head, f"{STALE_COPY_MEMO}{runs[short]}", now=now
@@ -163,6 +178,7 @@ def plan_landing_classes(
         stale_memory={k: v for k, v in sorted(stale_mem.items()) if live(k)},
         retarget_memory={k: v for k, v in sorted(retarget_mem.items()) if live(k)},
         summary=summary,
+        refused=tuple(refused),
     )
 
 

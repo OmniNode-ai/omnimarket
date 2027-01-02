@@ -69,6 +69,10 @@ class ModelLandingStaleNow(BaseModel):
         default=None,
         description="The cancelled required job a rerun_cancelled step reruns.",
     )
+    run_messages: tuple[str, ...] = Field(
+        default=(),
+        description="The failure messages the jobs of the run this step restarts ended with.",
+    )
 
     @model_validator(mode="after")
     def _run_only_for_rerun_run(self) -> ModelLandingStaleNow:
@@ -186,3 +190,4 @@ class ModelLandingClassPlanResult(BaseModel):
     stale_memory: dict[str, ModelLandingStaleMemory]
     retarget_memory: dict[str, ModelLandingRetargetMemory]
     summary: ModelLandingClassSummary
+    refused: tuple[ModelLandingClassAction, ...] = ()

@@ -7089,6 +7089,7 @@
   "tests/unit/nodes/node_pr_handoff_ledger_effect/test_handler_pr_handoff_ledger_effect.py": 0.06,
   "tests/unit/nodes/node_pr_handoff_orchestrator/test_landing_scope_composition.py": 0.18,
   "tests/unit/nodes/node_pr_handoff_orchestrator/test_pr_handoff_orchestrator_contract.py": 0.15,
+  "tests/unit/nodes/node_pr_landing_class_plan_compute/test_draft_time_run_is_not_rerun_omn20413.py": 0.2,
   "tests/unit/nodes/node_pr_landing_class_plan_compute/test_landing_class_plan.py": 0.13,
   "tests/unit/nodes/node_pr_landing_decision_compute/test_command_topic_provisioned.py": 0.17,
   "tests/unit/nodes/node_pr_landing_decision_compute/test_external_judgement_gate.py": 1.93,
