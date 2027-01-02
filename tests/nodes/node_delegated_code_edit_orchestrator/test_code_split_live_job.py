@@ -26,6 +26,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from omnimarket.cli.cli_code_edit import code_edit_group
 from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
+from omnimarket.models.model_code_limit_record import CODE_ANSWER_LIMITS_OVERLAY_ID
 
 #: The model name the job declares; it keys the run-local limit and pins no route.
 LIMIT_MODEL = "local-heavy-reasoning"
@@ -191,6 +192,8 @@ def test_live_over_limit_job_is_split_before_its_first_model_call(
     store = InMemoryOverlayStore()
 
     async def read_current(overlay_id: str) -> Mapping[str, object] | None:
+        if overlay_id != CODE_ANSWER_LIMITS_OVERLAY_ID:
+            return None
         limit = {"model": LIMIT_MODEL, "expected_answer_tokens": 1000}
         return {"document": {"limits": [limit]}}
 

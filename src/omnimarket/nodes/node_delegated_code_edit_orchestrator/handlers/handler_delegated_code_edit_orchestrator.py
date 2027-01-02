@@ -238,7 +238,7 @@ def _generation_limit(
     try:
         if loop:
             declared = load_store_setting(
-                name, ModelCodeEditLoopOverlay
+                CODE_EDIT_LOOP_OVERLAY_ID, ModelCodeEditLoopOverlay
             ).wall_budget_seconds
         else:
             resolved = resolve_execution_budget(request.task_type)
