@@ -148,6 +148,12 @@ class ModelDelegatedCodeEditRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     correlation_id: str
+    reference_id: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        exclude_if=lambda value: value is None,
+        description="Opaque known-answer identifier. Never supply the answer itself.",
+    )
     task: str = Field(..., min_length=1, max_length=20_000)
     workspace_root: str = Field(
         ..., min_length=1, description="Absolute path of the git worktree."
