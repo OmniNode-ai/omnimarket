@@ -13,7 +13,8 @@ skip: an entry that sits directly under a declared temp directory is removed whe
   lock, OMN-26097), and
 * it holds no socket, pipe or other filesystem, because a live daemon may be listening there,
 * the declared keep list holds it neither by its name nor by a path inside it,
-* its own name and every name inside it hold no sensitive word, and
+* its own name and every name inside it match no kept-name kind (database, dump or
+  restore-like names) and hold no sensitive word, and
 * no git repository inside it holds own work: uncommitted or untracked files, or a commit that is on no
   remote ref. A repository git cannot be asked about counts as holding work. The common Git store
   of a registered linked worktree also stays, even when the checkout is elsewhere. An alternate
@@ -252,6 +253,36 @@ def sensitive_name_word(name: str, words: tuple[str, ...]) -> str:
     return ""
 
 
+@cache
+def _kept_name_kinds() -> tuple[
+    tuple[str, tuple[tuple[str, re.Pattern[str]], ...]], ...
+]:
+    """The contract's kinds of name that keep an entry. No settings record replaces them."""
+    return tuple(
+        (
+            item["kind"],
+            tuple(
+                (pattern, re.compile(fnmatch.translate(pattern)))
+                for pattern in item["patterns"]
+            ),
+        )
+        for item in load_contract()["kept_name_kinds"]
+    )
+
+
+def held_name(name: str, words: tuple[str, ...]) -> tuple[int, str, str] | None:
+    """``(rank, kind, matched)`` of the first kind or list word that ``name`` holds, or None."""
+    folded = name.casefold()
+    kinds = _kept_name_kinds()
+    for rank, (kind, patterns) in enumerate(kinds):
+        for pattern, regex in patterns:
+            if regex.match(folded):
+                return rank, kind, pattern
+    if word := sensitive_name_word(name, words):
+        return len(kinds), "sensitive name", word
+    return None
+
+
 def load_schedule(contract_path: Path = CONTRACT_PATH) -> ModelRetentionSchedule:
     return ModelRetentionSchedule.model_validate(
         load_contract(contract_path)["schedule"]
@@ -377,6 +408,7 @@ class _Scan:
     worktree_registry: Path | None = None
     unreadable_folder: Path | None = None
     sensitive: str = ""
+    category: str = ""
 
 
 def _scan(
@@ -406,10 +438,11 @@ def _scan(
         p.fullmatch(path.name) for p in lock_patterns
     )
     kept_path = keep_path_reason((path.name,), keep_paths)
-    if word := sensitive_name_word(path.name, sensitive_words):
-        sensitive = f"sensitive name: {word} (own name)"
-    else:
-        sensitive = ""
+    best: tuple[int, str, str, str] | None = None
+    if hit := held_name(path.name, sensitive_words):
+        best = (*hit, "own name")
+    sensitive = f"{best[1]}: {best[2]} ({best[3]})" if best else ""
+    category = best[1] if best else ""
     repositories: list[Path] = []
     object_dirs: set[Path] = set()
     worktree_registries: set[Path] = set()
@@ -425,10 +458,12 @@ def _scan(
             with os.scandir(directory) as entries:
                 for entry in entries:
                     names.add(entry.name)
-                    if not sensitive and (
-                        word := sensitive_name_word(entry.name, sensitive_words)
+                    if (hit := held_name(entry.name, sensitive_words)) and (
+                        best is None or hit[0] < best[0]
                     ):
-                        sensitive = f"sensitive name: {word} (a name inside)"
+                        best = (*hit, "a name inside")
+                        sensitive = f"{best[1]}: {best[2]} ({best[3]})"
+                        category = best[1]
                     kept_path = kept_path or keep_path_reason(
                         (*parts, entry.name), keep_paths
                     )
@@ -473,6 +508,7 @@ def _scan(
         worktree_registry=min(worktree_registries, default=None),
         unreadable_folder=unreadable_folder,
         sensitive=sensitive,
+        category=category,
     )
 
 
@@ -881,7 +917,7 @@ def _pass_root(
             _name_kept(out, "keep list", entry, scan.kept_path)
             continue
         if scan.sensitive:
-            _name_kept(out, "sensitive name", entry, scan.sensitive)
+            _name_kept(out, scan.category, entry, scan.sensitive)
             continue
         try:
             work = HandlerTempRetention.git_keep_reason(

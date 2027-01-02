@@ -649,6 +649,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_sensitive_names_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28167-temp-pass-keeps-database-folders"
+    description: >-
+      The pass over made-up files: a folder holding a database file or a restore-like name at depth is kept whole and
+      counted by kind, whatever the stored word list says, and a database file written just before removal keeps the
+      entry. The file fails on the head before this change.
+    source: "manual"
+    binds_ac: ["AC908"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_database_folders_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-deploy-head-sensitive-names"
     description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's temp retention contract declares the sensitive-name list."
     source: "manual"
