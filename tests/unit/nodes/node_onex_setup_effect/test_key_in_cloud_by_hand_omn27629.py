@@ -36,6 +36,9 @@ from pydantic import SecretStr
 from textual.pilot import Pilot
 from textual.widgets import DataTable
 
+from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
+    HandlerCloudKeyOffer,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
     ModelPickScreen,
@@ -54,7 +57,6 @@ from tests.unit.nodes.node_onex_setup_effect.test_key_in_cloud_too_omn27629 impo
     _Gateway,
     _no_cloud_offer,
     _seen,
-    _sent,
     _until,
     gateway,
 )
@@ -242,7 +244,6 @@ async def test_w2_a_no_sends_nothing_and_the_key_stays_saved(
         if way != CHANGE:
             assert isinstance(app.screen, ModelPickScreen)
     assert len(_adds(backend)) == 1
-    assert _sent(backend) == []
     assert signed_in.bodies == []
 
 
@@ -265,9 +266,13 @@ async def test_w4_a_further_model_for_a_saved_key_asks_nothing(
         assert new in {e.model_id for e in table.ticked}
         await pilot.press("ctrl+s")
         await _over(app, pilot)
-        assert "cloud" not in _seen(app).lower().replace("cloud tasks", "")
+        # /config itself says where each provider is; the question and its answers are not there.
+        seen = _seen(app)
+        assert not [
+            w for w in (ASK, LOGIN, "works in the cloud", "was not sent") if w in seen
+        ]
     assert [c for c in backend.calls if c[:2] == ("models", "add-model")]
-    assert _sent(backend) == []
+    assert signed_in.bodies == []
 
 
 @pytest.mark.parametrize("status", ["failed", "throttled"])
@@ -283,7 +288,7 @@ async def test_w5_a_key_that_failed_its_test_is_not_offered(
         await sup.settle(pilot, 12)  # a failed test may leave the window open
         assert ASK not in _seen(app)
     assert len(_adds(backend)) == 1
-    assert _sent(backend) == []
+    assert signed_in.bodies == []
 
 
 async def test_w5_a_server_the_person_runs_is_not_offered(signed_in: _Gateway) -> None:
@@ -304,7 +309,6 @@ async def test_w5_a_server_the_person_runs_is_not_offered(signed_in: _Gateway) -
     (added,) = _adds(backend)
     assert SERVER in added
     assert backend.stdins[backend.calls.index(added)] == f"{KEY}\n"
-    assert _sent(backend) == []
     assert signed_in.bodies == []
 
 
@@ -318,8 +322,8 @@ async def test_w5_a_server_the_person_runs_is_not_offered(signed_in: _Gateway) -
         ),
         (
             502,
-            "The cloud did not answer, so your Anthropic key may or may not be saved "
-            "there. Look at Provider API Keys on the web. The key works on this "
+            "The cloud could not finish saving your Anthropic key, so it may or may "
+            "not be saved there. Look at Provider API Keys on the web. The key works on this "
             "computer.",
         ),
     ],
@@ -352,7 +356,7 @@ async def test_w6_signed_out_the_models_page_says_how_to_use_it_in_the_cloud(
         page = await _page_alone(app, pilot)
         assert isinstance(app.screen, ModelPickScreen)
         assert LOGIN in page, page
-    assert _sent(backend) == []
+    assert gateway.bodies == []
 
 
 @pytest.mark.parametrize("state", ["yes", "no", "signed_out"])
@@ -392,16 +396,11 @@ async def test_w8_a_broken_cloud_step_leaves_the_saved_key_as_it_is(
     signed_in: _Gateway, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     backend = _Commands()
-    real = backend.capture
 
-    async def capture(
-        argv: tuple[str, ...], stdin: str | None = None
-    ) -> tuple[int, str, str]:
-        if argv[:1] == ("secret",):
-            raise OSError("onex could not start")
-        return await real(argv, stdin)
+    def broken(*_: object) -> None:
+        raise OSError("no more files")
 
-    monkeypatch.setattr(backend, "capture", capture)
+    monkeypatch.setattr(HandlerCloudKeyOffer, "accept", broken)
     app = _app(backend)
     async with app.run_test(size=WIDE, notifications=True) as pilot:
         await _save_a_key(app, pilot, ADD)
@@ -410,7 +409,8 @@ async def test_w8_a_broken_cloud_step_leaves_the_saved_key_as_it_is(
         await _over(app, pilot)
         page = await _page_alone(app, pilot)
         assert isinstance(app.screen, ModelPickScreen)
-        assert "it had a problem. It still works on this computer." in page, page
+        assert "The cloud could not finish saving your" in page, page
+        assert "may or may not be saved there" in page, page
 
 
 async def test_w9_a_sign_out_while_the_box_is_open_sends_nothing(
@@ -425,7 +425,6 @@ async def test_w9_a_sign_out_while_the_box_is_open_sends_nothing(
         await pilot.press("down", "enter")
         await _over(app, pilot)
         assert LOGIN in await _page_alone(app, pilot)
-    assert _sent(backend) == []
     assert signed_in.bodies == []
 
 

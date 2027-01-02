@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
+from datetime import datetime
 from typing import Any, Protocol
 
 from omnimarket.models.model_message_meta import MessageMeta
@@ -75,3 +76,36 @@ class ProtocolQuarantineProjection(Protocol):
 
     async def replay(self, candidate: ModelQuarantineCandidate) -> None:
         """Write one record through the writer; raises when the write is refused."""
+
+
+class ProtocolHookLedgerWriter(Protocol):
+    """The hook ledger writer, as the replay uses it."""
+
+    def in_wire_scope(self, wire_topic: str) -> bool: ...
+
+    def derive_row(
+        self, topic: str, data: dict[str, Any], meta: MessageMeta
+    ) -> dict[str, Any]:
+        """The row the writer makes; raises ``PoisonEventError`` or
+        ``ValueError`` for a record it refuses."""
+        ...
+
+    async def open_for_replay(self, db_tables: Sequence[dict[str, Any]]) -> None: ...
+
+    async def close_after_replay(self) -> None: ...
+
+    async def find_rows(
+        self,
+        tenant_id: str,
+        event_shas: list[str],
+        envelope_ids: list[str],
+        earliest: datetime,
+        latest: datetime,
+    ) -> list[tuple[str, str]]: ...
+
+    async def project_counted(
+        self, topic: str, data: dict[str, Any], meta: MessageMeta
+    ) -> int | None:
+        """Rows that landed: 1, or 0 for a row already held; ``None`` for a
+        topic outside the writer's scope. Raises when the write fails."""
+        ...

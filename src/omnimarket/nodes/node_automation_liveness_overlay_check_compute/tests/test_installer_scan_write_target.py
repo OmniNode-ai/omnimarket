@@ -91,3 +91,41 @@ def test_writing_into_a_unit_directory_stays_installer_code(case: str) -> None:
 
     assert found is not None
     assert found.source_class == EnumAutomationLivenessSourceClass.INSTALLER_CODE
+
+
+# A drop-in directory carries its unit's name (``x.service.d``). Reading a file out of one is not a
+# declaration of the unit file ``x.service``, so a script that only reads it and writes its own log
+# installs nothing (OMN-28914).
+_DROP_IN_READER = """\
+#!/usr/bin/env bash
+exec >>"$LOG_FILE" 2>&1
+manifest="$(sed -n 's/^Environment=ROOT=//p' "$home/.config/systemd/user/x.service.d/20-census.conf")"
+printf '%s\\n' "$keys" >"$keys_file"
+"""
+
+_DECLARATIONS = {
+    "drop_in_write": (
+        "ops/setup.sh",
+        '#!/bin/bash\ncp census.conf "$HOME/.config/systemd/user/x.service.d/"\n',
+    ),
+    "unit_file_table": (
+        "tools/sync.py",
+        'UNITS = ("~/.config/systemd/user/x.service",)\n'
+        "def sync(src, dest):\n"
+        "    shutil.copyfile(src, dest)\n",
+    ),
+}
+
+
+def test_reading_a_drop_in_and_writing_an_unrelated_file_classifies_none() -> None:
+    assert classify_source("reg", "ops/report.sh", _DROP_IN_READER) is None
+
+
+@pytest.mark.parametrize("case", sorted(_DECLARATIONS))
+def test_a_drop_in_write_and_a_unit_file_table_stay_installer_code(case: str) -> None:
+    path, text = _DECLARATIONS[case]
+
+    found = classify_source("reg", path, text)
+
+    assert found is not None
+    assert found.source_class == EnumAutomationLivenessSourceClass.INSTALLER_CODE

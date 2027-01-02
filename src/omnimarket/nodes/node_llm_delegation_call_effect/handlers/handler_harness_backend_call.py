@@ -27,6 +27,7 @@ from omnimarket.models.delegation.model_delegation_routing_overlay import (
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendKind,
     EnumDelegationBackendSurface,
+    EnumDelegationHarness,
     ModelDelegationBackendConfig,
 )
 from omnimarket.models.model_harness_backend_call import (
@@ -194,6 +195,26 @@ class HandlerHarnessBackendCall:
             detail = "; ".join(missing)
         return held, refused, detail
 
+    async def _next_rungs(
+        self,
+        request: ModelHarnessBackendCallRequest,
+        overlay: ModelDelegationRoutingOverlay,
+        refused: list[ModelHarnessRungRefusal],
+        detail: str,
+    ) -> tuple[
+        list[tuple[str, ModelDelegationBackendConfig]],
+        list[ModelHarnessRungRefusal],
+        str,
+    ]:
+        """The signed-in rungs of the class's own chain, as an unpinned request is admitted to them."""
+        chain, chain_refused, _ = self._rungs(
+            request.model_copy(update={"pinned_backend_id": None}), overlay
+        )
+        held, all_refused, chain_detail = await self._signed_in(
+            chain, [*refused, *chain_refused], detail
+        )
+        return held, all_refused, detail or chain_detail
+
     async def handle(
         self, request: ModelHarnessBackendCallRequest
     ) -> ModelHarnessBackendCallResult:
@@ -203,7 +224,18 @@ class HandlerHarnessBackendCall:
             else rtp.load_delegation_routing_overlay()
         )
         rungs, refused, detail = self._rungs(request, overlay)
+        # OMN-28950: a pinned Grok Build backend with no sign-in hands over to the class's chain.
+        pinned_grok = any(
+            backend.harness is EnumDelegationHarness.GROK_BUILD
+            and backend.backend_id == request.pinned_backend_id
+            for _, backend in rungs
+        )
         rungs, refused, detail = await self._signed_in(rungs, refused, detail)
+        if pinned_grok and not rungs:
+            rungs, refused, detail = await self._next_rungs(
+                request, overlay, refused, detail
+            )
+            pinned_grok = False
         if not rungs:
             return ModelHarnessBackendCallResult(
                 request_id=request.request_id,
@@ -213,7 +245,9 @@ class HandlerHarnessBackendCall:
                 detail=detail,
             )
         attempts: list[ModelHarnessAttemptRecord] = []
+        failed_detail = "every admitted harness rung was rejected by the gate or failed"
         for number, (tier, backend) in enumerate(rungs, start=1):
+            # ``rungs`` may grow while walked: the list iterator reads the appended rungs.
             assert backend.harness is not None
             timeout = min(request.timeout_seconds, backend.timeout_ms / 1000)
             receipt = await self._runner.run(backend, request.prompt, timeout)
@@ -265,13 +299,19 @@ class HandlerHarnessBackendCall:
                     attempts=tuple(attempts),
                     refused_rungs=tuple(refused),
                 )
+            if receipt.exit_cause == "api_key_login_refused" and receipt.detail:
+                failed_detail = receipt.detail
+            if pinned_grok and receipt.exit_cause == "not_logged_in":
+                pinned_grok = False
+                more, refused, _ = await self._next_rungs(request, overlay, refused, "")
+                rungs.extend(more)
         return ModelHarnessBackendCallResult(
             request_id=request.request_id,
             status="rejected",
             ok=False,
             attempts=tuple(attempts),
             refused_rungs=tuple(refused),
-            detail="every admitted harness rung was rejected by the gate or failed",
+            detail=failed_detail,
         )
 
 

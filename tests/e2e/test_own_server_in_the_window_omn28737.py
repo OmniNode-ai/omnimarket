@@ -45,7 +45,6 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
 )
 
 __all__ = ["net"]
-pytestmark = [pytest.mark.e2e, pytest.mark.timeout(120)]
 
 
 class RealDiscover(Backend):
@@ -62,6 +61,8 @@ class RealDiscover(Backend):
         return done.exit_code, done.stdout, done.stderr
 
 
+@pytest.mark.e2e
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize("provider", ["local", "openai_compatible"])
 async def test_the_window_takes_an_address_of_the_home_network(
     provider: str, net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

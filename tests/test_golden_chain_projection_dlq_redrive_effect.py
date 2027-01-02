@@ -305,5 +305,7 @@ def test_golden_contract_declares_the_completed_answer_as_its_terminal_event() -
         "onex.evt.omnimarket.projection-dlq-redrive-completed.v1"
     )
     assert contract["event_bus"]["publish_topics"] == [
-        "onex.evt.omnimarket.projection-dlq-redrive-completed.v1"
+        "onex.evt.omnimarket.projection-dlq-redrive-completed.v1",
+        # a hook_ledger replay asserts the writer's applied event per row (OMN-24302)
+        "onex.evt.omnimarket.projection-hook-ledger-applied.v1",
     ]

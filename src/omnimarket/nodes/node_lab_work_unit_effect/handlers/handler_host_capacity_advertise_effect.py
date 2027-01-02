@@ -291,7 +291,8 @@ class HandlerHostCapacityAdvertiseEffect:
         cap = max(1, min(request.max_units, verdict.slot_cap))
         return (
             cap,
-            f"{verdict.record()} workers={request.max_units}",
+            f"{verdict.record()} psi_bar_cpu/io={limits.max_cpu_psi:g}/{limits.max_io_psi:g} "
+            f"workers={request.max_units}",
             "; ".join(verdict.refusals),
         )
 
