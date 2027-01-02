@@ -21,12 +21,12 @@ that cannot read this host's files, and a STATUS row records whether the dispatc
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,6 +44,7 @@ from omnimarket.models.silent_failure_alarm import (
     ModelDrainerRepair,
     ModelDrainerRequest,
     ModelDrainerResult,
+    ModelFrontPageRequest,
     ModelHostActivity,
     ModelJobExitAlarmRequest,
     ModelJobExitEpisode,
@@ -161,6 +162,9 @@ QUIET = "quiet-host"
 RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
+FRONT_PAGE = "front-page-stale"
+# The publisher's own copy of what it served, under the registry home of the host that publishes.
+_PAGE_COPY = ".claude_scratch/factory-floor/published/floor-simple.json"
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
 LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
@@ -204,10 +208,6 @@ def watcher_state_path(options: ModelSilentFailureAlarmOptions) -> Path:
 
 def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
-
-
-# Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
-_PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
 
 
 class ControllerDecisionsUnreadableError(RuntimeError):
@@ -454,6 +454,19 @@ class HandlerSilentFailureAlarm:
             else None
         )
         pin_alarm = read_decision_pin(options, warnings)
+        page_copy, page_text = options.registry_root / _PAGE_COPY, None
+        with contextlib.suppress(OSError, ValueError):
+            page_text = page_copy.read_text(encoding="utf-8")
+        page = self._liveness.front_page(
+            ModelFrontPageRequest(
+                name=FRONT_PAGE,
+                now=now,
+                publishes=page_copy.parent.is_dir(),
+                copy_text=page_text,
+                max_age=HOUR / 4,  # an older published page raises
+                ticket=options.alarm_class_tickets.get(FRONT_PAGE, "OMN-26662"),
+            )
+        )
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -472,6 +485,7 @@ class HandlerSilentFailureAlarm:
             if backup_alarm is None
             else backup_alarm.state,
             DECISION_PIN: pin_alarm.state,
+            FRONT_PAGE: page.state,
         }
         raising = (
             (
@@ -539,6 +553,7 @@ class HandlerSilentFailureAlarm:
                 "daily_backup",
             ),
             pin_row(pin_alarm),
+            page.row,
         )
         alarm_hosts = {
             QUIET: set(quiet.quiet_hosts),
@@ -559,6 +574,7 @@ class HandlerSilentFailureAlarm:
             failed_units: units_alarm.state == "LIVE",
             DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
             DECISION_PIN: pin_alarm.state == "CURRENT",
+            FRONT_PAGE: page.state == "FRESH",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -671,6 +687,7 @@ class HandlerSilentFailureAlarm:
                 failed_units: units_alarm.state,
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
                 DECISION_PIN: pin_alarm.state,
+                FRONT_PAGE: page.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -998,6 +1015,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + (f" front_page={verdicts[FRONT_PAGE]}" if page.publishes else "")
             + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
@@ -1478,6 +1496,7 @@ class HandlerSilentFailureAlarm:
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
                         DECISION_PIN,
+                        FRONT_PAGE,
                     )
                     or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT
@@ -1646,55 +1665,15 @@ class HandlerSilentFailureAlarm:
         gate (CRITERIA_DRIFT, needs-proof) is rightly held and not counted. Unreadable decisions.jsonl
         raises ``ControllerDecisionsUnreadableError``; an absent file is a controller that has decided
         nothing here: no deferral, so no alarm (a stopped controller is the tick-liveness alarm's finding)."""
-        since = now - timedelta(minutes=window_minutes)
-        merged, enqueued = set[str](), set[str]()
-        newest_by: dict[str, tuple[datetime, str, bool]] = {}  # when, detail, own gate
         try:
             with path.open(encoding="utf-8") as lines:
-                for line in lines:
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(row, dict) or row.get("kind") != "merge":
-                        continue
-                    at = _parse_stamp(str(row.get("ts") or ""))
-                    if at is None or not since < at <= now:
-                        continue
-                    who = str(row.get("subject") or "unknown")
-                    if row.get("outcome") == "merged":
-                        merged.add(who)
-                    elif row.get("outcome") == "enqueued":
-                        enqueued.add(who)
-                    elif row.get("outcome") == "deferred":
-                        detail = one_line(row.get("detail") or "", "no detail recorded")
-                        own = (
-                            row.get("needs_proof") is True
-                            or row.get("pipeline") is True
-                        )
-                        own = own or any(m in detail.lower() for m in _PR_ROUTE_GATES)
-                        if at >= newest_by.get(who, (at,))[0]:
-                            newest_by[who] = (at, detail, own)
+                return HandlerControllerMergesAlarm().tally(lines, now, window_minutes)
         except FileNotFoundError:
             return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        acted = merged | enqueued
-        held = {k: v for k, v in newest_by.items() if k not in acted and not v[2]}
-        newest = max(held.values(), key=lambda v: v[0], default=None)
-        mix = Counter(
-            v[1].split(":", 1)[0].strip()[:60] or "no detail recorded"
-            for v in held.values()
-        ).most_common()
-        return (
-            len(merged),
-            len(enqueued - merged),
-            len(held),
-            newest[1][:300] if newest else "",
-            ", ".join(f"{gate} x{n}" for gate, n in mix),
-        )
 
     def _gate_decision(
         self, text: str

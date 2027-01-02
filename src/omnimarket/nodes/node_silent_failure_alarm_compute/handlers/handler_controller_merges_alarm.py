@@ -16,6 +16,10 @@ unread count is not a pass. A window of zero turns the measure off.
 
 from __future__ import annotations
 
+import json
+from collections import Counter
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from omnimarket.models.silent_failure_alarm.model_controller_merges_alarm import (
@@ -31,6 +35,16 @@ FIX = (
 )
 
 __all__ = ["HandlerControllerMergesAlarm", "ModelControllerMergesResult"]
+
+# Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
+_PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
+
+
+def _stamped(text: str) -> datetime | None:
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
 
 
 class HandlerControllerMergesAlarm:
@@ -67,4 +81,55 @@ class HandlerControllerMergesAlarm:
             fix=FIX,
             friction_cells=cells,
             alert_text=f"CONTROLLER MERGES {finding}; fix: {FIX}",
+        )
+
+    def tally(
+        self, lines: Iterable[str], now: datetime, window_minutes: int
+    ) -> tuple[int, int, int, str, str]:
+        """(merged, enqueued, distinct PRs held on controller-route gates, newest deferral detail, gate mix).
+
+        Counts the controller's own kind=merge rows of decisions.jsonl in the window before ``now``,
+        one per subject. A queue repo's merge is outcome=enqueued, acted beside merged. A PR whose
+        newest deferral is on its own gate (CRITERIA_DRIFT, needs-proof) is rightly held and not
+        counted. The caller reads the file."""
+        since = now - timedelta(minutes=window_minutes)
+        merged, enqueued = set[str](), set[str]()
+        newest_by: dict[str, tuple[datetime, str, bool]] = {}  # when, detail, own gate
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or row.get("kind") != "merge":
+                continue
+            at = _stamped(str(row.get("ts") or ""))
+            if at is None or not since < at <= now:
+                continue
+            who = str(row.get("subject") or "unknown")
+            if row.get("outcome") == "merged":
+                merged.add(who)
+            elif row.get("outcome") == "enqueued":
+                enqueued.add(who)
+            elif row.get("outcome") == "deferred":
+                detail = (
+                    " ".join(str(row.get("detail") or "").split())
+                    or "no detail recorded"
+                )
+                own = row.get("needs_proof") is True or row.get("pipeline") is True
+                own = own or any(m in detail.lower() for m in _PR_ROUTE_GATES)
+                if at >= newest_by.get(who, (at,))[0]:
+                    newest_by[who] = (at, detail, own)
+        acted = merged | enqueued
+        held = {k: v for k, v in newest_by.items() if k not in acted and not v[2]}
+        newest = max(held.values(), key=lambda v: v[0], default=None)
+        mix = Counter(
+            v[1].split(":", 1)[0].strip()[:60] or "no detail recorded"
+            for v in held.values()
+        ).most_common()
+        return (
+            len(merged),
+            len(enqueued - merged),
+            len(held),
+            newest[1][:300] if newest else "",
+            ", ".join(f"{gate} x{n}" for gate, n in mix),
         )

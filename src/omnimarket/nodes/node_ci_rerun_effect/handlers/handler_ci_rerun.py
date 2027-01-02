@@ -174,9 +174,17 @@ class HandlerCiRerunEffect:
             return False, f"invalid run id: {run_id_github!r}"
         transport = UrllibGithubLandingTransport(SecretStr(token))
         try:
+            run = self._api_json(
+                transport, workflow_run_request(repo, int(run_id_github))
+            )
+            refusal = self._superseded_refusal(transport, repo, run)
+            if refusal is not None:
+                return False, refusal
             response = transport.send_sync(
                 rerun_failed_jobs_request(repo, int(run_id_github))
             )
+        except _GithubCallError as exc:
+            return False, str(exc)
         except GithubLandingTransportError as exc:
             return False, str(exc)
         if 200 <= response.status < 300:
@@ -205,6 +213,9 @@ class HandlerCiRerunEffect:
             run = self._api_json(transport, workflow_run_request(repo, run_id))
             jobs_body = self._api_json(transport, run_jobs_request(repo, run_id))
             refusal = whole_run_rerun_refusal(run, jobs_body.get("jobs"))
+            if refusal is not None:
+                return False, refusal
+            refusal = self._superseded_refusal(transport, repo, run)
             if refusal is not None:
                 return False, refusal
             response = transport.send_sync(_rerun_run_request(repo, run_id))
@@ -316,6 +327,29 @@ class HandlerCiRerunEffect:
             raise _GithubCallError(response.message())
         return dict(response.body or {})
 
+    def _superseded_refusal(
+        self,
+        transport: UrllibGithubLandingTransport,
+        repo: str,
+        run: dict[str, object],
+    ) -> str | None:
+        """Refuse a re-run whose run is not on the branch's live head.
+
+        The live head is read at call time and never cached: re-reading it at
+        the top of a loop and re-running minutes later is the shape that failed
+        on 2026-11-12.
+        """
+        branch = run.get("head_branch")
+        if not isinstance(branch, str) or not branch:
+            return (
+                "the run names no head branch, so its head cannot be compared "
+                "with the live one; the re-run is refused"
+            )
+        ref = self._api_json(transport, git_ref_request(repo, branch))
+        ref_object = ref.get("object")
+        live_head = ref_object.get("sha") if isinstance(ref_object, dict) else None
+        return superseded_head_refusal(run, live_head)
+
 
 _FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 _UNFINISHED_JOB_STATUSES = frozenset({"in_progress", "queued", "waiting", "pending"})
@@ -355,6 +389,52 @@ def whole_run_rerun_refusal(run: dict[str, object], jobs: object) -> str | None:
     return (
         "run is completed and neither failed nor holds a ghost job "
         "(no job reads unfinished); not re-run"
+    )
+
+
+def superseded_head_refusal(run: dict[str, object], live_head: object) -> str | None:
+    """Why a re-run is refused for being on a superseded head (OMN-28986).
+
+    Every workflow in this organisation carries a concurrency group keyed by
+    the ref, so a re-run started on an OLDER head evicts the run on the live
+    head: the pull request reads cancelled across its checks and the next run
+    is blocked. Measured on omnimarket#9964 on 2027-01-01, where four re-runs
+    on ``ab5b7ca3`` cancelled the runs on ``69f71f4e`` and cost the author
+    about fifteen minutes, and again on 2026-11-12 in another repository,
+    where the same eviction produced 23 cancelled checks that read like a
+    broken branch and were nothing of the kind.
+
+    Fails closed: a head that cannot be read as a head is refused rather than
+    assumed current, because an unverified head is the case that cancels the
+    live run. GitHub answers a deleted branch with an error body, so a value
+    that is not exactly 40 hexadecimal characters is not a head.
+    """
+    run_head = run.get("head_sha")
+    if not _is_sha(run_head):
+        return (
+            f"the run's head_sha read back as {run_head!r}, which is not a "
+            "commit; a re-run is not confirmed current, so it is refused"
+        )
+    if not _is_sha(live_head):
+        return (
+            f"the live head read back as {live_head!r}, which is not a commit; "
+            "a re-run is not confirmed current, so it is refused"
+        )
+    if run_head != live_head:
+        return (
+            f"the run is on head {run_head}, superseded by {live_head}; a "
+            "re-run would start later than the live run and evict it, so it "
+            "is refused. Re-run the live head's own run instead"
+        )
+    return None
+
+
+def _is_sha(value: object) -> bool:
+    """A commit is exactly 40 hexadecimal characters and nothing else."""
+    return (
+        isinstance(value, str)
+        and len(value) == 40
+        and all(c in "0123456789abcdef" for c in value)
     )
 
 
