@@ -63,6 +63,12 @@ class ModelDiskGroup(_Frozen):
     oldest_use_age_seconds: int | None = Field(ge=0, default=None)
     held_copies: int = Field(ge=0)
     owners: tuple[str, ...] = ()
+    #: True: the folder holds uncommitted or unpushed own work. False: it was checked and holds none. None: not
+    #: checked, and the fill rule never takes a folder that was not checked (OMN-28167). Left off the wire when None.
+    own_work: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    #: True: the job reading ran out of its total time before this folder was checked. It is never a candidate, by
+    #: any rule (OMN-28934). Left off the wire when False.
+    scan_unreached: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class ModelDiskClassReading(_Frozen):
@@ -77,8 +83,17 @@ class ModelDiskClassReading(_Frozen):
     #: Largest first, at most the overlay's ``max_groups_per_class``; the totals above cover every entry.
     groups: tuple[ModelDiskGroup, ...] = ()
     groups_omitted: int = Field(ge=0, default=0)
+    #: Folders the job reading did not reach inside its total time (OMN-28934).
+    unread_folders: int = Field(ge=0, default=0, exclude_if=lambda v: not v)
+    #: Git stores kept because a folder was passed over unread and they hold an object no remote ref reaches, or
+    #: could not be checked for one (OMN-28825).
+    kept_object_stores: int = Field(ge=0, default=0, exclude_if=lambda v: not v)
     #: Same-user processes that refused a read: an entry one of them holds may not be marked held.
     unreadable_process_count: int = Field(ge=0, default=0)
+    #: The declared volume the class's root lies on; "" when not stated or on no declared volume.
+    volume_path: str = Field(default="", exclude_if=lambda v: not v)
+    #: The folder the entries of a filesystem class lie in, so an alarm can name one by its path; "" when not stated.
+    root_path: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class ModelHostDiskVolume(_Frozen):
@@ -112,6 +127,10 @@ class ModelHostDiskRead(_Frozen):
     read_at: datetime
     volumes: tuple[ModelHostDiskVolume, ...] = Field(min_length=1)
     classes: tuple[ModelDiskClassReading, ...] = Field(min_length=1)
+    #: Job names and run ids the reader knows to have ended. A job not named here has not ended (OMN-28167).
+    ended_jobs: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
+    #: Job names and tickets with an open claim. A folder carrying one is never taken (OMN-28167).
+    open_jobs: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 class ModelHostDiskReadFailed(_Frozen):

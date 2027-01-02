@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_computer_names_compute
+contract_name: node_computer_names_compute
+node_name: node_computer_names_compute
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Gives the name of a model that a signed-in computer may send to the cloud (OMN-28737 AC10). Of a file path only the
+  last part is kept. A name in a usual shape of a key, an address, a host or a file path is left out; the handler's
+  module names what it cannot tell. It sends nothing and stores nothing.
+
+handler:
+  module: omnimarket.handlers.handler_computer_names
+  class: HandlerComputerNames
+  input_model: omnimarket.models.model_computer_model_name.ModelComputerModelName
+  output_model: omnimarket.models.model_computer_model_name.ModelComputerModelNameToSend
+
+input_model:
+  name: ModelComputerModelName
+  module: omnimarket.models.model_computer_model_name
+  description: A model as the computer calls it. It may be a file path.
+output_model:
+  name: ModelComputerModelNameToSend
+  module: omnimarket.models.model_computer_model_name
+  description: The name that may go up, or none when the model is left out.
+
+# No topic on purpose: the models of a report check each name with the rules of the same module, in the process that
+# builds them. onex, which comes in a change of its own, takes the name that this handler gives.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python call of the handler's module, in the same process: its rules, by the models of a computer's report (OMN-28737)."
+  callers:
+    - path: src/omnimarket/models/model_computer_providers.py
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  ticket: OMN-28737
+  tags: [compute, providers]

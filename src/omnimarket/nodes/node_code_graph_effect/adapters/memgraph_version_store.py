@@ -5,8 +5,10 @@
 One stored version is one revision of one repository: a ``CgRevision`` node keyed ``<repo>@<commit>``,
 a ``CgModule`` node per module file, a ``CgSymbol`` node per class or function, ``CG_IMPORTS`` edges
 between modules, ``CG_DEFINES`` edges from a module to its symbols, and ``CgShape`` and ``CgExemplar``
-nodes for the same-shape and exemplar questions, and a ``CgNodeFile`` node per node file for the locate
-question (OMN-26202). Every node and edge carries the revision key in
+nodes for the same-shape and exemplar questions, a ``CgNodeFile`` node per node file for the locate
+question (OMN-26202), a ``CgReferences`` node per file's imports as written for the users question,
+and a ``CgHandlerRow``
+node per handler-routing row for the handlers question. Every node and edge carries the revision key in
 ``rev``, so the counts of one build read back with ``MATCH (n {rev: $key})`` and a prune is a delete by
 ``rev``. Every write is a ``MERGE``; a revision is readable only once its ``complete`` flag is set, the
 last statement of a write, so a write that died halfway is rewritten by the next build and never read.
@@ -20,11 +22,14 @@ never a fallback.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol, cast
 
+from omnimarket.models.model_code_graph import ModelFileReferences
+from omnimarket.models.model_code_graph_handlers import ModelHandlerRow
 from omnimarket.models.model_code_graph_lookup import (
+    EnumCodeGraphQuestion,
     EnumLookupFallbackReason,
     EnumNodeFileKind,
     ModelCodeGraphVersion,
@@ -41,12 +46,16 @@ BATCH_SIZE = 1000
 DEFAULT_RETENTION_VERSIONS = 7
 #: Seconds the driver waits to open the Bolt connection.
 CONNECTION_TIMEOUT_SECONDS = 5.0
+#: Revision schema: 2 holds ``references`` and ``handler_rows``; older complete revisions are rewritten.
+REVISION_SCHEMA = 2
 
 _NODE_LABELS = (
     "CgSymbol",
     "CgShape",
     "CgExemplar",
     "CgNodeFile",
+    "CgReferences",
+    "CgHandlerRow",
     "CgModule",
     "CgRevision",
 )
@@ -57,6 +66,9 @@ _INDEXES = (
 )
 
 
+_SCHEMA_QUESTIONS = frozenset(
+    {EnumCodeGraphQuestion.USERS, EnumCodeGraphQuestion.HANDLERS}
+)
 _KIND_ORDER = {kind: index for index, kind in enumerate(EnumNodeFileKind)}
 
 
@@ -139,6 +151,11 @@ class MemgraphVersionStore:
         self._retention = retention_versions
         self._clock_ns = clock_ns
         self._schema_ready = False
+        self._question: EnumCodeGraphQuestion | None = None
+
+    def read_for(self, question: EnumCodeGraphQuestion) -> None:
+        """Name the question: the next load also reads the node kinds only it needs."""
+        self._question = question
 
     def close(self) -> None:
         self._driver.close()
@@ -180,10 +197,12 @@ class MemgraphVersionStore:
         """Write the version by ``MERGE``; ``(written, pruned)`` like the in-memory store."""
         key = revision_key(version.repo, version.commit)
         self._ensure_schema()
-        if self._run(
-            "MATCH (r:CgRevision {key: $key, complete: true}) RETURN r.key AS key",
+        existing = self._run(
+            "MATCH (r:CgRevision {key: $key, complete: true}) "
+            "RETURN r.key AS key, r.schema AS schema",
             key=key,
-        ):
+        )
+        if existing and existing[0].get("schema") == REVISION_SCHEMA:
             return False, ()
         self._run(
             "MERGE (r:CgRevision {key: $key}) "
@@ -203,70 +222,85 @@ class MemgraphVersionStore:
             | {i.importer_path for i in version.imports}
             | {i.imported_path for i in version.imports}
         )
-        self._write_modules(key, version, paths)
-        self._write_symbols(key, version)
+        self._write_owned(
+            key,
+            "CgModule",
+            "CG_CONTAINS",
+            {
+                path: {"repo": version.repo, "commit": version.commit, "path": path}
+                for path in paths
+            },
+        )
+        self._write_owned(
+            key,
+            "CgSymbol",
+            "CG_DEFINES",
+            {
+                f"{d.path}|{d.kind}|{d.name}|{d.line}": d.model_dump(mode="json")
+                for d in version.definitions
+            },
+            parent="CgModule",
+        )
         self._write_imports(key, version)
-        self._write_shapes(key, version)
-        self._write_exemplars(key, version)
-        self._write_node_files(key, version)
+        self._write_owned(
+            key,
+            "CgShape",
+            "CG_DEFINES_SHAPE",
+            {
+                f"{h.path}|{h.name}|{h.line}": h.model_dump(mode="json")
+                for h in version.shapes
+            },
+            parent="CgModule",
+        )
+        self._write_owned(
+            key,
+            "CgExemplar",
+            "CG_HAS_EXEMPLAR",
+            {e.path: e.model_dump(mode="json") for e in version.exemplars},
+        )
+        self._write_owned(
+            key,
+            "CgNodeFile",
+            "CG_HAS_NODE_FILE",
+            {
+                f"{f.node}|{f.kind.value}|{f.path}": f.model_dump(mode="json")
+                for f in version.node_files
+            },
+        )
+        for label, items in (
+            ("CgReferences", version.references),
+            ("CgHandlerRow", version.handler_rows),
+        ):
+            self._write_owned(
+                key,
+                label,
+                "CG_HOLDS",
+                {
+                    str(seq): {"seq": seq, "payload": item.model_dump_json()}
+                    for seq, item in enumerate(items)
+                },
+            )
         self._run(
-            "MATCH (r:CgRevision {key: $key}) SET r.complete = true, "
+            "MATCH (r:CgRevision {key: $key}) SET r.schema = $schema, r.complete = true, "
             "r.modules = $modules, r.symbols = $symbols, r.imports = $imports",
             key=key,
+            schema=REVISION_SCHEMA,
             modules=len(paths),
             symbols=len(version.definitions),
             imports=len(version.imports),
         )
         return True, self._prune(version.repo)
 
-    def _write_modules(
-        self, key: str, version: ModelCodeGraphVersion, paths: Iterable[str]
-    ) -> None:
-        rows = [{"key": f"{key}|{path}", "path": path} for path in paths]
-        for batch in _chunks(rows):
-            self._run(
-                "UNWIND $rows AS row MATCH (r:CgRevision {key: $rev}) "
-                "MERGE (m:CgModule {key: row.key}) "
-                "SET m.repo = $repo, m.commit = $commit, m.path = row.path, m.rev = $rev "
-                "MERGE (r)-[c:CG_CONTAINS]->(m) SET c.rev = $rev",
-                rows=batch,
-                rev=key,
-                repo=version.repo,
-                commit=version.commit,
-            )
-
-    def _write_symbols(self, key: str, version: ModelCodeGraphVersion) -> None:
-        rows = [
-            {
-                "key": f"{key}|{d.path}|{d.kind}|{d.name}|{d.line}",
-                "module": f"{key}|{d.path}",
-                "name": d.name,
-                "kind": d.kind,
-                "path": d.path,
-                "line": d.line,
-            }
-            for d in version.definitions
-        ]
-        for batch in _chunks(rows):
-            self._run(
-                "UNWIND $rows AS row MATCH (m:CgModule {key: row.module}) "
-                "MERGE (s:CgSymbol {key: row.key}) "
-                "SET s.name = row.name, s.kind = row.kind, s.path = row.path, "
-                "s.line = row.line, s.rev = $rev "
-                "MERGE (m)-[d:CG_DEFINES]->(s) SET d.rev = $rev",
-                rows=batch,
-                rev=key,
-            )
-
     def _write_imports(self, key: str, version: ModelCodeGraphVersion) -> None:
-        rows = [
-            {
-                "source": f"{key}|{i.importer_path}",
-                "target": f"{key}|{i.imported_path}",
-            }
-            for i in version.imports
-        ]
-        for batch in _chunks(rows):
+        for batch in _chunks(
+            [
+                {
+                    "source": f"{key}|{i.importer_path}",
+                    "target": f"{key}|{i.imported_path}",
+                }
+                for i in version.imports
+            ]
+        ):
             self._run(
                 "UNWIND $rows AS row "
                 "MATCH (a:CgModule {key: row.source}), (b:CgModule {key: row.target}) "
@@ -275,69 +309,41 @@ class MemgraphVersionStore:
                 rev=key,
             )
 
-    def _write_shapes(self, key: str, version: ModelCodeGraphVersion) -> None:
+    def _write_owned(
+        self,
+        key: str,
+        label: str,
+        edge: str,
+        nodes: Mapping[str, Mapping[str, Any]],
+        parent: str = "CgRevision",
+    ) -> None:
+        """``MERGE`` one node per entry under its module (by ``path``) or under the revision."""
         rows = [
             {
-                "key": f"{key}|{s.path}|{s.name}|{s.line}",
-                "module": f"{key}|{s.path}",
-                "name": s.name,
-                "path": s.path,
-                "line": s.line,
-                "signature": s.signature,
-                "fields": list(s.fields),
+                "key": f"{key}|{name}",
+                "parent": f"{key}|{props['path']}" if parent == "CgModule" else key,
+                "props": props,
             }
-            for s in version.shapes
+            for name, props in nodes.items()
         ]
         for batch in _chunks(rows):
             self._run(
-                "UNWIND $rows AS row MATCH (m:CgModule {key: row.module}) "
-                "MERGE (h:CgShape {key: row.key}) "
-                "SET h.name = row.name, h.path = row.path, h.line = row.line, "
-                "h.signature = row.signature, h.fields = row.fields, h.rev = $rev "
-                "MERGE (m)-[d:CG_DEFINES_SHAPE]->(h) SET d.rev = $rev",
+                f"UNWIND $rows AS row MATCH (p:{parent} {{key: row.parent}}) "
+                f"MERGE (n:{label} {{key: row.key}}) "
+                "SET n += row.props, n.rev = $rev "
+                f"MERGE (p)-[c:{edge}]->(n) SET c.rev = $rev",
                 rows=batch,
                 rev=key,
             )
 
-    def _write_exemplars(self, key: str, version: ModelCodeGraphVersion) -> None:
-        rows = [
-            {
-                "key": f"{key}|{e.path}",
-                "path": e.path,
-                "name": e.name,
-                "archetype": e.archetype,
-            }
-            for e in version.exemplars
-        ]
-        for batch in _chunks(rows):
-            self._run(
-                "UNWIND $rows AS row MATCH (r:CgRevision {key: $rev}) "
-                "MERGE (e:CgExemplar {key: row.key}) "
-                "SET e.path = row.path, e.name = row.name, e.archetype = row.archetype, e.rev = $rev "
-                "MERGE (r)-[c:CG_HAS_EXEMPLAR]->(e) SET c.rev = $rev",
-                rows=batch,
-                rev=key,
+    def _payloads(self, key: str, label: str) -> list[str]:
+        return [
+            row["payload"]
+            for row in self._run(
+                f"MATCH (n:{label} {{rev: $key}}) RETURN n.payload AS payload ORDER BY n.seq",
+                key=key,
             )
-
-    def _write_node_files(self, key: str, version: ModelCodeGraphVersion) -> None:
-        rows = [
-            {
-                "key": f"{key}|{f.node}|{f.kind.value}|{f.path}",
-                "node": f.node,
-                "kind": f.kind.value,
-                "path": f.path,
-            }
-            for f in version.node_files
         ]
-        for batch in _chunks(rows):
-            self._run(
-                "UNWIND $rows AS row MATCH (r:CgRevision {key: $rev}) "
-                "MERGE (f:CgNodeFile {key: row.key}) "
-                "SET f.node = row.node, f.kind = row.kind, f.path = row.path, f.rev = $rev "
-                "MERGE (r)-[c:CG_HAS_NODE_FILE]->(f) SET c.rev = $rev",
-                rows=batch,
-                rev=key,
-            )
 
     def _prune(self, repo: str) -> tuple[str, ...]:
         rows = self._run(
@@ -391,11 +397,18 @@ class MemgraphVersionStore:
     def _load(self, key: str) -> ModelCodeGraphVersion | None:
         head = self._run(
             "MATCH (r:CgRevision {key: $key, complete: true}) "
-            "RETURN r.repo AS repo, r.commit AS commit, r.committed_at AS committed_at",
+            "RETURN r.repo AS repo, r.commit AS commit, r.committed_at AS committed_at, "
+            "r.schema AS schema",
             key=key,
         )
         if not head:
             return None
+        if self._question in _SCHEMA_QUESTIONS and head[0]["schema"] != REVISION_SCHEMA:
+            raise MemgraphUnreachableError(
+                EnumLookupFallbackReason.QUESTION_NOT_IN_MEMGRAPH,
+                f"revision {key} was built before its rows were stored; "
+                "the next build rewrites it",
+            )
         definitions = self._run(
             "MATCH (s:CgSymbol {rev: $key}) "
             "RETURN s.name AS name, s.kind AS kind, s.path AS path, s.line AS line",
@@ -426,50 +439,33 @@ class MemgraphVersionStore:
             repo=str(head[0]["repo"]),
             commit=str(head[0]["commit"]),
             committed_at=_parse_time(head[0]["committed_at"]),
-            definitions=tuple(
-                ModelSymbolDefinition(
-                    name=row["name"],
-                    kind=row["kind"],
-                    path=row["path"],
-                    line=row["line"],
-                )
-                for row in definitions
-            ),
-            shapes=tuple(
-                ModelShapeEntry(
-                    name=row["name"],
-                    path=row["path"],
-                    line=row["line"],
-                    signature=row["signature"],
-                    fields=tuple(row["fields"]),
-                )
-                for row in shapes
-            ),
+            definitions=tuple(ModelSymbolDefinition(**row) for row in definitions),
+            shapes=tuple(ModelShapeEntry(**row) for row in shapes),
             imports=tuple(
                 ModelImportRelation(
                     importer_path=row["importer"], imported_path=row["imported"]
                 )
                 for row in imports
             ),
-            exemplars=tuple(
-                ModelExemplarNode(
-                    path=row["path"], name=row["name"], archetype=row["archetype"]
-                )
-                for row in exemplars
-            ),
+            exemplars=tuple(ModelExemplarNode(**row) for row in exemplars),
             node_files=tuple(
                 sorted(
-                    (
-                        ModelNodeFile(
-                            node=row["node"],
-                            kind=EnumNodeFileKind(row["kind"]),
-                            path=row["path"],
-                        )
-                        for row in node_files
-                    ),
+                    (ModelNodeFile(**row) for row in node_files),
                     key=lambda f: (f.node, _KIND_ORDER[f.kind], f.path),
                 )
             ),
+            references=tuple(
+                ModelFileReferences.model_validate_json(payload)
+                for payload in self._payloads(key, "CgReferences")
+            )
+            if self._question is EnumCodeGraphQuestion.USERS
+            else (),
+            handler_rows=tuple(
+                ModelHandlerRow.model_validate_json(payload)
+                for payload in self._payloads(key, "CgHandlerRow")
+            )
+            if self._question is EnumCodeGraphQuestion.HANDLERS
+            else (),
         )
 
 

@@ -25,3 +25,14 @@ hosts:
       uv_cache:
         keep_days: 3
         pressure_keep_days: 1
+# Optional (OMN-28167): decide the folder classes named here by how full the host's volume is, in place of their keep
+# days. Over start_used_fraction the oldest folders go first until under; a pass over fail_used_fraction that frees
+# nothing reads failed and alarms. A job name pattern is a full match of a folder name with a group named job.
+# fill:
+#   classes: [temp, lab_run]
+#   start_used_fraction: 0.70
+#   fail_used_fraction: 0.75
+#   large_folder_bytes: 10737418240   # required: an unowned work or job folder this large alarms and fails the pass
+#   job_name_patterns: ['rlane-(?P<job>.+)-[0-9a-f]{6}(?:\.ctx)?']
+#   keep_name_patterns: ['claude-[0-9]+']
+#   companion_suffixes: ['.ctx']

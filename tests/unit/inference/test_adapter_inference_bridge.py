@@ -20,6 +20,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -30,27 +32,53 @@ from omnimarket.inference.adapter_inference_bridge import (
     ModelInferenceJsonObjectResponseFormat,
 )
 from omnimarket.inference.protocol_config import ModelInferenceProtocolSelection
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+    ModelTransportResponse,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-_HTTP_MODULE = "httpx.AsyncClient"
 _CREATE_SUBPROCESS = "asyncio.create_subprocess_exec"
 _BRIDGE_LOGGER = "omnimarket.inference.adapter_inference_bridge"
 
 
-def _make_mock_httpx_cm(content: str) -> tuple[MagicMock, AsyncMock]:
-    """Return (context-manager mock, inner client mock) yielding a response with *content*."""
+def _make_mock_httpx_cm(content: str) -> tuple[MagicMock, MagicMock]:
+    """Return (holder, client mock) answering a response with *content*."""
     mock_response = MagicMock()
-    mock_response.raise_for_status = MagicMock()
     mock_response.json.return_value = {"choices": [{"message": {"content": content}}]}
-    mock_client = AsyncMock()
+    mock_client = MagicMock()
     mock_client.post.return_value = mock_response
-    mock_cm = MagicMock()
-    mock_cm.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_cm.__aexit__ = AsyncMock(return_value=False)
-    return mock_cm, mock_client
+    holder = MagicMock()
+    holder.client = mock_client
+    return holder, mock_client
+
+
+@contextmanager
+def _patch_transport(holder: MagicMock) -> Iterator[None]:
+    """Answer at the delegation node's transport, the one place a request leaves."""
+
+    def _post(
+        *,
+        endpoint_url: str,
+        payload: dict[str, object],
+        timeout_seconds: float,
+        extra_headers: dict[str, str] | None = None,
+    ) -> ModelTransportResponse:
+        response = holder.client.post(
+            endpoint_url, json=payload, headers=extra_headers or {}
+        )
+        return ModelTransportResponse(
+            status_code=200, json_body=response.json(), latency_ms=1
+        )
+
+    with (
+        patch.object(transport, "post_chat_completion", _post),
+        patch.object(transport, "get_served_model_ids", return_value=None),
+    ):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +267,7 @@ async def test_call_http_model_resolves_base_url_from_env(
     bridge = AdapterInferenceBridge(config)
     mock_cm, _ = _make_mock_httpx_cm("env-resolved")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="env-url",
             system_prompt="sys",
@@ -293,7 +321,7 @@ async def test_call_http_model_api_key_adds_authorization_header() -> None:
     bridge = AdapterInferenceBridge(config)
     mock_cm, mock_client = _make_mock_httpx_cm("authorized")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="with-key",
             system_prompt="sys",
@@ -321,7 +349,7 @@ async def test_call_http_model_no_api_key_omits_authorization_header() -> None:
     bridge = AdapterInferenceBridge(config)
     mock_cm, mock_client = _make_mock_httpx_cm("no-auth")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         await bridge.infer(
             model_key="no-key",
             system_prompt="sys",
@@ -360,7 +388,7 @@ async def test_call_http_model_reserved_extra_headers_skipped(
     mock_cm, mock_client = _make_mock_httpx_cm("ok")
 
     with (
-        patch(_HTTP_MODULE, return_value=mock_cm),
+        _patch_transport(mock_cm),
         caplog.at_level(logging.WARNING, logger=_BRIDGE_LOGGER),
     ):
         result = await bridge.infer(
@@ -405,7 +433,7 @@ async def test_call_http_model_temperature_from_argument_overrides_config() -> N
     bridge = AdapterInferenceBridge(config)
     captured: dict[str, object] = {}
 
-    async def fake_post(url: str, **kwargs: object) -> MagicMock:
+    def fake_post(url: str, **kwargs: object) -> MagicMock:
         json_payload = kwargs.get("json")
         if isinstance(json_payload, dict):
             captured.update(json_payload)
@@ -414,13 +442,12 @@ async def test_call_http_model_temperature_from_argument_overrides_config() -> N
         resp.json.return_value = {"choices": [{"message": {"content": "t-from-arg"}}]}
         return resp
 
-    mock_client = AsyncMock()
+    mock_client = MagicMock()
     mock_client.post.side_effect = fake_post
     mock_cm = MagicMock()
-    mock_cm.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_cm.client = mock_client
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="temp-test",
             system_prompt="sys",
@@ -447,7 +474,7 @@ async def test_call_http_model_temperature_falls_back_to_config() -> None:
     bridge = AdapterInferenceBridge(config)
     captured: dict[str, object] = {}
 
-    async def fake_post(url: str, **kwargs: object) -> MagicMock:
+    def fake_post(url: str, **kwargs: object) -> MagicMock:
         json_payload = kwargs.get("json")
         if isinstance(json_payload, dict):
             captured.update(json_payload)
@@ -456,13 +483,12 @@ async def test_call_http_model_temperature_falls_back_to_config() -> None:
         resp.json.return_value = {"choices": [{"message": {"content": "t-from-cfg"}}]}
         return resp
 
-    mock_client = AsyncMock()
+    mock_client = MagicMock()
     mock_client.post.side_effect = fake_post
     mock_cm = MagicMock()
-    mock_cm.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_cm.client = mock_client
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="temp-from-cfg",
             system_prompt="sys",
@@ -485,7 +511,7 @@ async def test_call_http_model_applies_adr_qwen_protocol_options() -> None:
         model_configs={
             "qwen3-coder": {
                 "transport": "http",
-                "base_url": "https://api.example.com",
+                "base_url": "http://127.0.0.1:8000",
                 "model_id": "qwen3.8",
             }
         }
@@ -493,7 +519,7 @@ async def test_call_http_model_applies_adr_qwen_protocol_options() -> None:
     bridge = AdapterInferenceBridge(config)
     mock_cm, mock_client = _make_mock_httpx_cm("[]")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="qwen3-coder",
             system_prompt="A prompt whose wording cannot activate an ADR profile.",
@@ -534,7 +560,7 @@ async def test_call_http_model_prose_classes_suppress_thinking_at_provider_bound
         model_configs={
             "local-qwen": {
                 "transport": "http",
-                "base_url": "https://api.example.com",
+                "base_url": "http://127.0.0.1:8000",
                 "model_id": "Qwen3.8-27B",
             }
         }
@@ -544,7 +570,7 @@ async def test_call_http_model_prose_classes_suppress_thinking_at_provider_bound
     user_prompt = "Describe the projection change."
     mock_cm, mock_client = _make_mock_httpx_cm(deliverable)
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="local-qwen",
             system_prompt="You are a helpful assistant.",
@@ -556,7 +582,7 @@ async def test_call_http_model_prose_classes_suppress_thinking_at_provider_bound
             ),
         )
 
-    mock_client.post.assert_awaited_once()
+    mock_client.post.assert_called_once()
     payload = mock_client.post.call_args.kwargs["json"]
     assert payload["chat_template_kwargs"] == {"enable_thinking": False}
     assert payload["messages"][1]["content"] == f"/no_think\n{user_prompt}"
@@ -630,7 +656,7 @@ async def test_call_http_model_forwards_caller_owned_json_object_response_format
     bridge = AdapterInferenceBridge(config)
     mock_cm, mock_client = _make_mock_httpx_cm("[]")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="structured",
             system_prompt="sys",
@@ -657,7 +683,7 @@ async def test_call_http_model_success_parses_content() -> None:
     bridge = AdapterInferenceBridge(config)
     mock_cm, _ = _make_mock_httpx_cm("Hello, world!")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="success",
             system_prompt="system prompt",
@@ -821,7 +847,7 @@ async def test_call_http_model_base_url_with_v1_suffix_does_not_double() -> None
     bridge = AdapterInferenceBridge(config)
     mock_cm, mock_client = _make_mock_httpx_cm("ok")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="v1-suffixed",
             system_prompt="sys",
@@ -852,7 +878,7 @@ async def test_call_http_model_base_url_with_trailing_slash_v1_does_not_double()
     bridge = AdapterInferenceBridge(config)
     mock_cm, mock_client = _make_mock_httpx_cm("ok")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         await bridge.infer(
             model_key="v1-slash",
             system_prompt="sys",
@@ -878,7 +904,7 @@ async def test_call_http_model_base_url_without_v1_still_appends_v1() -> None:
     bridge = AdapterInferenceBridge(config)
     mock_cm, mock_client = _make_mock_httpx_cm("ok")
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         await bridge.infer(
             model_key="no-v1",
             system_prompt="sys",
@@ -918,13 +944,12 @@ async def test_call_http_model_reasoning_shape_uses_reasoning_when_content_empty
             }
         ]
     }
-    mock_client = AsyncMock()
+    mock_client = MagicMock()
     mock_client.post.return_value = mock_response
     mock_cm = MagicMock()
-    mock_cm.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_cm.client = mock_client
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="reasoning-model",
             system_prompt="sys",
@@ -952,13 +977,12 @@ async def test_call_http_model_content_absent_falls_back_to_reasoning() -> None:
     mock_response.json.return_value = {
         "choices": [{"message": {"reasoning": "reasoning-only text"}}]
     }
-    mock_client = AsyncMock()
+    mock_client = MagicMock()
     mock_client.post.return_value = mock_response
     mock_cm = MagicMock()
-    mock_cm.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_cm.client = mock_client
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="reasoning-model-2",
             system_prompt="sys",
@@ -993,13 +1017,12 @@ async def test_call_http_model_content_empty_falls_back_to_reasoning_content() -
             }
         ]
     }
-    mock_client = AsyncMock()
+    mock_client = MagicMock()
     mock_client.post.return_value = mock_response
     mock_cm = MagicMock()
-    mock_cm.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_cm.client = mock_client
 
-    with patch(_HTTP_MODULE, return_value=mock_cm):
+    with _patch_transport(mock_cm):
         result = await bridge.infer(
             model_key="reasoning-content-model",
             system_prompt="sys",
@@ -1026,14 +1049,13 @@ async def test_call_http_model_no_content_or_reasoning_raises_clear_error() -> N
     mock_response = MagicMock()
     mock_response.raise_for_status = MagicMock()
     mock_response.json.return_value = {"choices": [{"message": {}}]}
-    mock_client = AsyncMock()
+    mock_client = MagicMock()
     mock_client.post.return_value = mock_response
     mock_cm = MagicMock()
-    mock_cm.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    mock_cm.client = mock_client
 
     with (
-        patch(_HTTP_MODULE, return_value=mock_cm),
+        _patch_transport(mock_cm),
         pytest.raises(ValueError, match="no content, reasoning, or reasoning_content"),
     ):
         await bridge.infer(

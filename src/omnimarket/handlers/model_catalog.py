@@ -13,11 +13,9 @@ read, the cache) are data in configs/model_catalog.yaml.
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import json
 import os
-import stat
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -27,7 +25,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import yaml
-from pydantic import SecretStr
 
 from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.handlers.routing.byok_catalog_providers import (
@@ -35,10 +32,9 @@ from omnimarket.handlers.routing.byok_catalog_providers import (
 )
 from omnimarket.handlers.routing.byok_model_listing import (
     ModelByokListedModel,
-    ModelByokModelListing,
-    list_byok_models,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
+    byok_model_price_with_source,
     resolve_byok_provider_backend,
 )
 from omnimarket.models.model_catalog_entry import (
@@ -48,6 +44,9 @@ from omnimarket.models.model_catalog_entry import (
     ModelStatus,
 )
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
+from omnimarket.nodes.node_model_setup_effect.container.container_provider_price_lists import (
+    PROVIDER_PRICE_LISTS,
+)
 
 _CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "model_catalog.yaml"
 _PRICE_LIST_DIR = Path(__file__).resolve().parents[1] / "data" / "model_prices"
@@ -56,6 +55,17 @@ _PRICE_LIST_DIR = Path(__file__).resolve().parents[1] / "data" / "model_prices"
 FetchBytes = Callable[[str, float], bytes]
 
 _MODEL_SETUP = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
+
+# The lists that the providers' own servers gave, kept on this computer (AC34).
+_listing_path = PROVIDER_PRICE_LISTS.listing_path
+remember_provider_listing = PROVIDER_PRICE_LISTS.remember_provider_listing
+recalled_provider_listing = PROVIDER_PRICE_LISTS.recalled_provider_listing
+provider_listing_expired = PROVIDER_PRICE_LISTS.provider_listing_expired
+list_and_remember_models = PROVIDER_PRICE_LISTS.list_and_remember_models
+discover_model_and_keep_list = PROVIDER_PRICE_LISTS.discover_model_and_keep_list
+listed_as_paid = PROVIDER_PRICE_LISTS.listed_as_paid
+live_model_price = PROVIDER_PRICE_LISTS.live_model_price
+expired_words = PROVIDER_PRICE_LISTS.expired_words
 
 
 class ModelsDevIndex(NamedTuple):
@@ -125,7 +135,7 @@ def _index(document: Any) -> dict[tuple[str, str], Mapping[str, Any]]:
     return found
 
 
-def _write_atomic(path: Path, body: bytes) -> None:
+def write_atomic(path: Path, body: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".models_dev_")
     try:
@@ -169,7 +179,7 @@ def load_models_dev(
                 float(settings["timeout_seconds"]),
             )
             json.loads(body)  # never cache a body that is not JSON
-            _write_atomic(path, body)
+            write_atomic(path, body)
             cached_at = moment
         except Exception as exc:  # any failure: keep what is cached, say so
             error = f"models.dev could not be read ({type(exc).__name__})"
@@ -210,7 +220,7 @@ def kept_models_dev_index(onex_home: Path | None = None) -> ModelsDevIndex:
     )
 
 
-def _decimal(value: Any) -> Decimal | None:
+def stated_number(value: Any) -> Decimal | None:
     """A non-negative number as Decimal through its text, or None."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
         return None
@@ -302,104 +312,6 @@ def refresh_models_dev(onex_home: Path | None = None) -> ModelsDevIndex:
     return load_models_dev(onex_home or _onex_home(), force=True)
 
 
-def _listing_path(provider: str, onex_home: Path) -> Path:
-    pattern = str(catalog_config()["provider_listing"]["cache_file"])
-    return onex_home / pattern.format(provider=provider)
-
-
-def remember_provider_listing(
-    listing: ModelByokModelListing, onex_home: Path | None = None
-) -> None:
-    """Keep a provider list that was read, for later calls to price from (AC34).
-
-    Only a list that was actually read is kept; a refused or failed read leaves
-    the earlier copy as it was.
-    """
-    if listing.outcome != "listed":
-        return
-    path = _listing_path(listing.provider, onex_home or _onex_home())
-    _write_atomic(path, listing.model_dump_json().encode("utf-8"))
-
-
-def _recalled_listing(
-    provider: str,
-    onex_home: Path | None = None,
-    *,
-    now: datetime | None = None,
-) -> tuple[ModelByokModelListing, datetime] | None:
-    """The kept list for ``provider`` while younger than its age, with its kept time.
-
-    Returns the listing and the UTC time it was kept (file mtime). A missing,
-    expired, or unreadable copy yields None.
-    """
-    path = _listing_path(provider, onex_home or _onex_home())
-    settings = catalog_config()["provider_listing"]
-    max_bytes = int(settings["max_bytes"])
-    # Nonblocking, regular files only: the TUI reads this on its event loop.
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    except OSError:
-        return None
-    try:
-        with os.fdopen(fd, "rb") as source:
-            info = os.fstat(source.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
-                return None
-            kept_at = datetime.fromtimestamp(info.st_mtime, UTC)
-            max_age = timedelta(hours=float(settings["max_age_hours"]))
-            if (now or datetime.now(UTC)) - kept_at >= max_age:
-                return None
-            raw = source.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            return None
-        listing = ModelByokModelListing.model_validate_json(raw.decode("utf-8"))
-    except (OSError, ValueError):
-        return None
-    return listing, kept_at
-
-
-def provider_listing_expired(
-    provider: str, onex_home: Path | None = None, *, now: datetime | None = None
-) -> bool:
-    """True when a kept list for ``provider`` exists and is older than its age.
-
-    No kept list, or one that is not a regular file, is not an expired list.
-    """
-    path = _listing_path(provider, onex_home or _onex_home())
-    try:
-        info = os.stat(path)
-    except OSError:
-        return False
-    if not stat.S_ISREG(info.st_mode):
-        return False
-    max_age = timedelta(
-        hours=float(catalog_config()["provider_listing"]["max_age_hours"])
-    )
-    kept_at = datetime.fromtimestamp(info.st_mtime, UTC)
-    return (now or datetime.now(UTC)) - kept_at >= max_age
-
-
-def recalled_provider_listing(
-    provider: str, onex_home: Path | None = None, *, now: datetime | None = None
-) -> ModelByokModelListing | None:
-    """The kept list for ``provider`` while younger than its age, else None."""
-    result = _recalled_listing(provider, onex_home, now=now)
-    if result is None:
-        return None
-    return result[0]
-
-
-def list_and_remember_models(
-    provider: str, api_key: str | SecretStr
-) -> ModelByokModelListing:
-    """Read ``provider``'s model list for the table and keep it for later calls."""
-    listing = list_byok_models(provider, api_key)
-    # A list that cannot be kept is still shown; calls fall back to models.dev.
-    with contextlib.suppress(OSError):
-        remember_provider_listing(listing)
-    return listing
-
-
 def _part(metadata: Mapping[str, Any] | None, field: str) -> Mapping[str, Any]:
     """The object a models.dev entry states under ``field``, or an empty one."""
     part = metadata.get(field) if metadata else None
@@ -436,7 +348,10 @@ def models_dev_price_with_read_time(
         return None
     index = pricing_models_dev_index()
     cost = _models_dev_cost(provider, index.models.get((md_provider, model_id)))
-    price_in, price_out = _decimal(cost.get("input")), _decimal(cost.get("output"))
+    price_in, price_out = (
+        stated_number(cost.get("input")),
+        stated_number(cost.get("output")),
+    )
     if price_in is None or price_out is None:
         return None
     return (price_in, price_out), index.fetched_at
@@ -472,7 +387,7 @@ def _capabilities(
                     state = "yes" if str(spec["input"]) in inputs else "no"
             elif "cost" in spec and deployment == "cloud":
                 cost = _part(metadata, "cost")
-                if _decimal(cost.get(str(spec["cost"]))) is not None:
+                if stated_number(cost.get(str(spec["cost"]))) is not None:
                     state = "yes"
         found[label] = state
     return found
@@ -494,11 +409,17 @@ def catalog_entry(
     status_reason: str | None = None,
     capabilities: Mapping[str, CapabilityState] | None = None,
     server_url: str | None = None,
+    listed_at: datetime | None = None,
+    fixed_prices: bool = True,
 ) -> ModelCatalogEntry:
     """One model: the provider's own values first, models.dev only for the rest.
 
     ``capabilities`` are what the provider or the user's own server stated;
     each one it states wins, and models.dev fills only the ones it left out.
+    ``listed_at`` is when the provider's list was read. Between the provider's own
+    price and models.dev stands the fixed one, as ``byok_model_price_with_source`` says
+    for a run; ``fixed_prices=False`` leaves it to a caller that asks for the address
+    it calls (OMN-26688 AC20).
     """
     md_provider = models_dev_provider_id(provider)
     metadata = index.models.get((md_provider, model_id)) if md_provider else None
@@ -508,7 +429,10 @@ def catalog_entry(
 
     def prefer[T](field: str, stated: T | None, supplemental: T | None) -> T | None:
         if stated is not None:
-            sources[field] = provider_label
+            fact = "price" if field in ("input", "output") else "size"
+            sources[field] = PROVIDER_PRICE_LISTS.dated_source(
+                provider_label, fact, listed_at
+            )
             return stated
         if supplemental is not None:
             sources[field] = index.source
@@ -524,21 +448,34 @@ def catalog_entry(
     display_name = prefer(
         "name", name or None, str(catalog_name) if catalog_name else None
     )
-    price_in = prefer(
-        "input", _decimal(input_usd_per_million), _decimal(cost.get("input"))
+    own_in, own_out = (
+        stated_number(input_usd_per_million),
+        stated_number(output_usd_per_million),
     )
-    price_out = prefer(
-        "output", _decimal(output_usd_per_million), _decimal(cost.get("output"))
+    row = resolve_byok_provider_backend(provider) if deployment == "cloud" else None
+    fixed = (
+        byok_model_price_with_source(row.backend_id, row.endpoint_url, model_id)
+        if fixed_prices and row and (own_in is None or own_out is None)
+        else None
     )
+    price_in: Decimal | None
+    price_out: Decimal | None
+    if fixed is not None:
+        (price_in, price_out), source, _ = fixed
+        words = str(catalog_config()["fixed_price_words"][source])
+        sources.update({"input": words, "output": words, "price": source})
+    else:
+        price_in = prefer("input", own_in, stated_number(cost.get("input")))
+        price_out = prefer("output", own_out, stated_number(cost.get("output")))
     price_sources = {sources[k] for k in ("input", "output") if k in sources}
-    if price_sources:
+    if price_sources and fixed is None:
         sources["price"] = (
-            f"{provider_label} + models.dev"
+            f"{PROVIDER_PRICE_LISTS.dated_source(provider_label, 'price', listed_at)} + models.dev"
             if len(price_sources) > 1
             else next(iter(price_sources))
         )
-    cache_read = prefer("cache_read", None, _decimal(cost.get("cache_read")))
-    cache_write = prefer("cache_write", None, _decimal(cost.get("cache_write")))
+    cache_read = prefer("cache_read", None, stated_number(cost.get("cache_read")))
+    cache_write = prefer("cache_write", None, stated_number(cost.get("cache_write")))
     tiered = bool(cost.get("tiers") or cost.get("context_over_200k"))
     if tiered:
         sources["pricing"] = "models.dev"
@@ -598,6 +535,8 @@ def listed_catalog_entry(
     index: ModelsDevIndex,
     *,
     provider_label: str,
+    listed_at: datetime | None = None,
+    fixed_prices: bool = True,
 ) -> ModelCatalogEntry:
     """Merge a provider-listed model once for both the table and the call."""
     return catalog_entry(
@@ -612,6 +551,8 @@ def listed_catalog_entry(
         input_usd_per_million=model.input_usd_per_million,
         output_usd_per_million=model.output_usd_per_million,
         capabilities=_provider_capabilities(model),
+        listed_at=listed_at,
+        fixed_prices=fixed_prices,
     )
 
 
@@ -620,16 +561,22 @@ def runtime_catalog_entry(provider: str, model_id: str) -> ModelCatalogEntry:
 
     It never lists models itself and never reads models.dev, so a delegation call
     makes no request beyond the call to its provider (``pricing_models_dev_index``
-    says which price list it reads).
+    says which price list it reads). The fixed prices are left out: they belong to an
+    address, and the call asks for its own.
     """
     index = pricing_models_dev_index()
-    result = _recalled_listing(provider)
+    result = recalled_provider_listing(provider)
     if result is not None:
         listing, kept_at = result
         for model in listing.models:
             if model.id == model_id:
                 return listed_catalog_entry(
-                    provider, model, index, provider_label=provider
+                    provider,
+                    model,
+                    index,
+                    provider_label=provider,
+                    listed_at=kept_at,
+                    fixed_prices=False,
                 ).model_copy(update={"provider_listed_at": kept_at.isoformat()})
     return catalog_entry(
         provider,
@@ -637,6 +584,7 @@ def runtime_catalog_entry(provider: str, model_id: str) -> ModelCatalogEntry:
         deployment="cloud",
         index=index,
         provider_label=provider,
+        fixed_prices=False,
     )
 
 
@@ -711,18 +659,23 @@ def stored_entries(
         on_servers = row.get("local_models")
         deployment = deployment_of(provider)
         provider_models: dict[str, ModelByokListedModel] = {}
+        listed_at: datetime | None = None
         expired = False
         if (
             deployment == "cloud"
             and not on_servers
             and models_dev_provider_id(provider) is not None
         ):
-            listing = recalled_provider_listing(provider)
-            if listing and listing.provider == provider and listing.outcome == "listed":
+            kept = recalled_provider_listing(provider)
+            if kept is not None:
+                listing, listed_at = kept
                 provider_models = {model.id: model for model in listing.models}
-            elif listing is None:
-                # AC4: models.dev fills the facts, and the table says why.
-                expired = provider_listing_expired(provider)
+            # AC4: the table says that the list is old; its facts still stand.
+            expired = provider_listing_expired(provider)
+        of_the_list = {
+            "provider_list_expired": expired,
+            "provider_listed_at": listed_at.isoformat() if listed_at else None,
+        }
         stored: list[tuple[str, str | None, Any, str | None, bool]] = (
             [
                 (
@@ -765,6 +718,7 @@ def stored_entries(
                     provider_models[model_id],
                     index,
                     provider_label=label_of(provider, None),
+                    listed_at=listed_at,
                 )
                 entries.append(
                     entry.model_copy(
@@ -772,6 +726,7 @@ def stored_entries(
                             "status": status,
                             "status_reason": reason,
                             "router_answered_by": answered_by,
+                            **of_the_list,
                         }
                     )
                 )
@@ -791,7 +746,7 @@ def stored_entries(
                     server_url=url,
                 ).model_copy(
                     update={
-                        "provider_list_expired": expired,
+                        **of_the_list,
                         "router_answered_by": answered_by,
                         "kept_in": kept_in,
                         "not_used": not_used,

@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27629"
 title: "onex 0.0.5 talks to dev, staging and prod, each with its own sign-in, and runs cloud work from the CLI and TUI"
-summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) are not claimed here; AC13 is claimed with its locked keychain simulated, not yet seen on a real Mac; AC10 landed on omnimarket#7851 and AC14 on omnidash#564. onex 0.0.7 adds AC15, AC16 and AC39-AC44: the long-lived sign-in offered in the onex TUI, one ten-provider list, the cloud task type picked from the prompt, and the 0.0.7 version. AC45 pins the onex package to omnimarket 0.4.356, the first release carrying that code."
-delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12", "AC13", "AC15", "AC16", "AC39", "AC40", "AC41", "AC42", "AC43", "AC44", "AC45"]
+summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) are not claimed here; AC13 is claimed with its locked keychain simulated, not yet seen on a real Mac; AC10 landed on omnimarket#7851 and AC14 on omnidash#564. onex 0.0.7 adds AC15, AC16 and AC39-AC44: the long-lived sign-in offered in the onex TUI, one ten-provider list, the cloud task type picked from the prompt, and the 0.0.7 version. AC45 pins the onex package to omnimarket 0.4.356, the first release carrying that code. AC22: signed in, onex sends the cloud no address and no key of a server that a person runs."
+delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12", "AC13", "AC15", "AC16", "AC22", "AC39", "AC40", "AC41", "AC42", "AC43", "AC44", "AC45"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -11,21 +11,21 @@ requirements:
     statement: "onex reaches dev, staging and prod with a sign-in for each, and runs cloud work from the CLI and TUI with plain failure lines."
     acceptance:
       - id: "AC1"
-        statement: "AC1: dev, staging and prod each have their own sign-in, app, dashboard and gateway, with prod the default -- falsifier: uv run pytest tests -q -k onex_login_env_staging in omnimarket, failing when staging resolves to another environment's addresses"
+        statement: "AC1: onex knows dev, staging and prod, each with its own sign-in address, customer app (dev.app.omninode.ai/app, staging.app.omninode.ai/app, app.omninode.ai/app), dashboard and gateway; onex --staging login signs in to staging and saves that sign-in under staging only; every line that sends a person to make or replace a cloud key names the key page of the app of the environment in use; and every dashboard link opens the dashboard of that environment, unless the person saved another dashboard address -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/cli/test_omn26727_dashboard_open_hosted.py -q -k 'onex_login_env_staging or shipped_file_declares or settings_prints_account_environment or customer_app_key_page or ac213_c_opens or d1_d2' in omnimarket"
       - id: "AC2"
         statement: "AC2: switching environments keeps each environment's sign-in -- falsifier: uv run pytest tests -q -k environment_switch_keeps_sign_in in omnimarket, failing when a switch drops or reuses another environment's sign-in"
       - id: "AC3"
-        statement: "AC3: DEV or STAGING is shown whenever onex is not on prod -- falsifier: uv run pytest tests -q -k environment_badge_shown_off_prod in omnimarket, failing when the badge is missing off prod or shown on prod"
+        statement: "AC3: the onex TUI header shows DEV or STAGING when not on prod, and every onex CLI command run at a terminal shows it on its error output, for a flag and for a saved choice alike; nothing on prod, and nothing where the error output is not a terminal, so scripts and --json stay clean -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -q -k environment_badge_shown_off_prod in omnimarket"
       - id: "AC6"
-        statement: "AC6: the TUI has a Local or Cloud switch, a task-type picker, the answer and receipt, and a Cloud panel with a dashboard link (its list of recent runs went with OMN-26620 AC206) -- falsifier: uv run pytest tests -q -k tui_cloud_switch_and_panel in omnimarket"
+        statement: "AC6: the onex TUI has a Local or Cloud switch and a task-type picker where a task is sent, shows the cloud answer and its receipt line, and its Cloud panel links to the dashboard of the current environment instead of coming soon (the list of recent runs went with OMN-26620 AC206) -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py -q -k tui_cloud_switch_and_panel in omnimarket"
       - id: "AC7"
-        statement: "AC7: every cloud failure shows one plain line with the fix and no raw provider, HTTP or Python text -- falsifier: uv run pytest tests -q -k cloud_error_lines_plain in omnimarket"
+        statement: "AC7: not signed in, wrong environment and gateway not reachable each print one plain sentence with the fix, never an error code; the not signed in line may add one sentence that says why a saved key is not enough. A cloud task that ran and failed says its cause and what to do, in the onex CLI, the onex TUI and the Claude Code hook; it advises no option that the command does not have, and says send it again only where that can help; if onex does not know the cause, it says so and names the run -- falsifiers: uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/cli/test_cli_cloud_sign_in_omn27629.py -q -k 'cloud_error_lines_plain or e17' and uv run pytest tests/unit/cli/test_cloud_failure_causes_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -q -k cloud_failure_cause in omnimarket"
       - id: "AC8"
-        statement: "AC8: onex doctor checks the cloud sign-in, gateway and key for the current environment -- falsifier: uv run pytest tests -q -k doctor_checks_cloud in omnimarket"
+        statement: "AC8: onex doctor reports the environment, the sign-in, whether a cloud key is saved for that environment, and, for someone who uses the cloud, whether its gateway answers -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_doctor_checks_cloud_omn27629.py -q in omnimarket"
       - id: "AC12"
-        statement: "AC12: plain onex uses prod, onex --staging and onex --dev use staging and dev for that run, each keeps its own sign-in, and local work runs signed out while cloud work asks for sign-in -- falsifier: uv run pytest tests -q -k onex_env_flags in omnimarket"
+        statement: "AC12: plain onex uses prod, onex --staging and onex --dev use staging and dev for that run, each keeps its own sign-in, and local work runs signed out while cloud work asks for sign-in -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/nodes/node_onex_sign_in_effect/test_sign_in_flag_omn27282.py tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py tests/unit/cli/test_cli_cloud_sign_in_omn27629.py -q -k 'onex_env_flags_prod_default or local_command_runs_without or e17 or environment_switch_keeps_sign_in' in omnimarket"
       - id: "AC13"
-        statement: "AC13: the onex TUI handles every signed-out case at 80x24 and 140x40: the header, the Settings account line, the Dashboard tab, the next start's sign-in screen, a cloud task refused with nothing sent, a local task still running, a sign-out in another window, a sign-out while offline, a locked keychain (simulated; onex keeps its sign-in in its own files, and its sign-in, start and sign-out call neither the security command nor the keyring package; a native keychain call would not be seen), a sign-in the server ends during a cloud task, and an environment switch -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_omn27629.py in omnimarket, failing when a case's handling is removed or a sign-in starts to call the security command or the keyring package"
+        statement: "AC13: after a sign-out the onex TUI says so and sends no cloud work. The header, Settings and the start screen say that nobody is signed in; the Dashboard tab too, at 80x24 only with the empty dot. A cloud task is refused with one plain sentence and the fix, and nothing reaches the gateway; a local task still runs. A sign-out in another window and one while offline each show their own line. A sign-in that ends during a cloud task keeps the answer and turns Cloud off with a line; choosing Cloud again says that the sign-in ended. After an environment switch the header and Settings name the new environment and its person, or that nobody is signed in. A locked keychain changes nothing, because onex does not use it (simulated; a native keychain call would not be seen) -- falsifier: uv run pytest tests -q -k signed_out_edge_cases in omnimarket, failing when a case's handling is removed; it saves a picture of every case at 80x24 and 140x40"
       - id: "AC15"
         statement: "AC15: onex login --create-token keeps the sign-in after 35 minutes unused and after the short access token expires, and the onex TUI and onex setup offer it -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_create_token_keeps_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_create_token_keeps_sign_in_tui_omn27629.py -k create_token_keeps_sign_in -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC16"
@@ -71,6 +71,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py -k onex_login_env_staging -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27629-key-page"
+    description: "Binds AC1: every line that sends a person to make or replace a cloud key names the key page of the app in use; the tests pass at the head and fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py -k customer_app_key_page -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-omn27629-switch-keeps-sign-in"
     description: "Binds AC2: the environment_switch_keeps_sign_in test passes at the head."
     source: "manual"
@@ -96,12 +104,36 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py -k tui_cloud_switch_and_panel -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27629-plain-errors"
-    description: "Binds AC7: the cloud_error_lines_plain tests pass at the head."
+    description: "Binds AC7: the cloud_error_lines_plain tests and the not signed in tests (e17) pass at the head."
     source: "manual"
     binds_ac: ["AC7"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -k cloud_error_lines_plain -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/cli/test_cli_cloud_sign_in_omn27629.py -k 'cloud_error_lines_plain or e17' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-failure-cause"
+    description: "Binds AC7: a cloud task that ran and failed says its cause in the CLI, the TUI and the Claude Code hook; the cloud_failure_cause tests pass at the head and fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cloud_failure_causes_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k cloud_failure_cause -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ended-task"
+    description: "Binds AC7: a cloud task that has ended, and whose result does not come, is not said to be still running in the CLI and the TUI; in the Claude Code hook such a task does not run a second time. onex cloud status with a saved address that onex cannot read asks for a cloud key and does not show that address. The tests pass at the head and fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cli_cloud_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k 'ended_task or damaged_address' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-key-line-break"
+    description: "Binds AC16: the function that saves a provider key refuses one that has a line break or another character that no API key can have, before it looks the key up, tests it or saves it. Such a key that an earlier onex saved is not given to the HTTP library by the two places that send a task, and a sent key is cut out of the error text of that library also in the form that Python or JSON writes. The tests pass at the head and fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_key_line_break_omn27629.py -k 'neither_place or same_keys or http_library' -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27629-doctor-cloud"
     description: "Binds AC8: the doctor_checks_cloud tests pass at the head."
@@ -168,6 +200,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_omn27629.py -k "no_line or catches_up or task_end_bad_look or status_read_bad_look or read_mid_local or keychain" -q -n 0 --no-cov -p no:cacheprovider'
         cwd: "."
+  - id: "dod-omn27629-ac13-words"
+    description: "Binds AC13: a sign-out in another window shows its own line once, on the start screen or over the prompt; one made here, a short sign-in that ended, and a switch show none; a long-lived sign-in that is gone gets words that are true whether it was signed out or refused; the start screen says that nobody is signed in; the Cloud notice is whole at 80x24. It runs every test of the file at 80x24, the size where words are cut first, to stay far below the limit of one check; the 140x40 cases run with the rest of the test suite."
+    source: "manual"
+    binds_ac: ["AC13"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_lines_omn27629.py -k 80x24 -x -q -n 4 --no-cov -p no:cacheprovider'
+        cwd: "."
   - id: "dod-omn27629-ac15"
     description: "Binds AC15: its tests pass at the head and fail on onex 0.0.5 as released."
     source: "manual"
@@ -208,6 +248,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/cli/test_cloud_key_address_omn27629.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27629-ac16-local-picture"
+    description: "Tests only, part of AC16: the Local Provider window shows its whole hint and its example addresses at 140x40, and the run saves the picture. No product code changes, so there is no earlier behaviour to compare with."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_two_providers_omn27629.py -k o12 -q -n 0 --no-cov -p no:cacheprovider'
+        cwd: "."
   - id: "dod-omn27629-ac16-unfinished"
     description: "Binds AC16's cloud offer to an answer 503, which the cloud also gives after it stored the key: the command says that the key may or may not be saved. Fails at the merge base, which says that nothing was stored."
     source: "manual"
@@ -215,6 +263,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/cli/test_cloud_key_address_omn27629.py -k a_503 -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac16-models-help"
+    description: "Binds AC16's name to the help of every onex models command, those that a node adds too: none says Local Model. Fails at the merge base, where the help of onex models only still says it."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py -k no_help_of_onex_models -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27629-ac22"
     description: "Binds AC22: signed in, the command refuses the address and the key of a server that a person runs before the key is read, and still saves a hosted provider's key. Fails at the merge base, which reads and sends them."
@@ -311,4 +367,12 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k test_p4 -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-cloud-runs-once"
+    description: "Binds AC7 (Amendment 26, points 1 to 3): a cloud task from Claude Code runs on this computer only when it is certain that the cloud never took it, and esc on a cloud task in the onex TUI says that the task may go on and cost money."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_cancel.py -k cloud_runs_once -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."

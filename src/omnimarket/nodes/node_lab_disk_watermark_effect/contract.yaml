@@ -4,8 +4,8 @@ name: node_lab_disk_watermark_effect
 node_type: EFFECT_GENERIC
 version: 1.0.0
 lifecycle: experimental
-contract_version: {major: 1, minor: 0, patch: 0}
-node_version: "1.0.0"
+contract_version: {major: 1, minor: 2, patch: 0}
+node_version: "1.2.0"
 description: >-
   Read the used share of each volume a pool host declares, write the reading to the host's declared reading file, and
   page when a volume is past its page mark. A full root volume on h053 stopped every merge-queue job on that host's
@@ -26,6 +26,16 @@ description: >-
   inside the window appends one disk alarm row naming the folder class that grew. It may also declare roots for the
   classes `lab_database`, `temp` and `user_cache`; such a class holding anything this user cannot read is an unread
   class, never a short size.
+
+  OMN-28167: when `reading` declares `job_reading`, the reading also names the jobs that ended (a TERMINAL row and no
+  open claim) and the job names and tickets with an open claim, read from the ledger, and says for each unheld folder of
+  the declared classes whether it holds uncommitted or unpushed own work. An unread ledger names no job and checks no
+  folder, so nothing is taken. Each such class names the declared volume its root lies on. A clone that registers a
+  linked work tree outside its folder counts as not checked. The `evict` operation, HandlerHostDiskEvict as the node
+  package exports it, checks every folder of one command again, a run folder and its context folder as one, and removes
+  only when the command is outside practice mode; no timer calls it. OMN-28939:
+  the serve process of one host reads the evict command and answers each completed or failed. It removes only when the
+  host's row names a records file and turns practice off; each removal is recorded there first.
 input_model:
   name: ModelLabDiskWatermarkRequest
   module: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark
@@ -35,6 +45,22 @@ output_model:
 handler:
   name: HandlerLabDiskWatermark
   module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark
+# OMN-28167: the reading is the node's default handler (above); `evict` is its executor.
+# OMN-28939: `evict_command` is reached by a serve process on each host, declared under runtime_dispatch below. There
+# is no handler_routing and no subscribe_topics, so a shared runtime attaches nothing: the folders are the host's own.
+operations:
+  - name: evict
+    description: "Request ModelHostDiskEvictInput, result ModelHostDiskEvictCompleted or ModelHostDiskEvictFailed: one command of whole folders, each checked again before it is removed."
+    handler:
+      module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_host_disk_evict
+      name: HandlerHostDiskEvict
+    input_model: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark.ModelHostDiskEvictInput
+  - name: evict_command
+    description: "One ModelHostDiskEvictRequested of this host, carried out by the evict handler with this host's roots and folder checks and answered completed or failed."
+    handler:
+      module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_host_disk_evict_command
+      name: HandlerHostDiskEvictCommand
+    input_model: omnimarket.models.model_host_disk_orchestrator.ModelHostDiskEvictRequested
 entrypoint:
   name: NodeLabDiskWatermarkEffect
   module: omnimarket.nodes.node_lab_disk_watermark_effect.node
@@ -85,7 +111,8 @@ inode_alarm:
   ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
   ledger_append_timeout_seconds: 60
 # OMN-28171: a volume past its page mark, a volume that passes it within the horizon at its growth over the span, and a dead
-# cleanup unit each append one FRICTION row naming the owner and the folder class that grew most, once until the fault clears.
+# cleanup unit each append one MSG row to the owner naming the folder class that grew most, once until the fault clears. A lane's
+# inbox reads MSG rows and not FRICTION rows. A sudden drop is an event: after it is over, the next one alarms.
 # The page used to reach only the host's own journal: on 2026-12-22 one host had paged for over 24 hours unseen. The horizon is
 # three days, the longest a weekend leaves a row unread; the span is one day, so the nightly builds do not read as a trend.
 disk_alarm:
@@ -132,11 +159,17 @@ externally_produced_topics:
   - topic: onex.cmd.omnimarket.host-disk-read-requested.v1
     producer: "the host disk orchestrator of the next ticket"
 runtime_dispatch:
+  # OMN-28939: read by the serve process of each host (runtime_host_disk_evict.py), in a consumer group of
+  # the host's own; it answers only the commands addressed to its host.
+  command_topic: onex.cmd.omnimarket.host-disk-evict-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.host-disk-evict-completed.v1
+    failure: onex.evt.omnimarket.host-disk-evict-failed.v1
   external_trigger: "The onex-disk-watermark systemd timer on each pool host runs the node every 300 s, with its first reading at install."
 # Where the lab can see this node run (OMN-28118).
 lab_proof_surface:
   runs_by: host_unit
-  reason: "The onex-disk-watermark timer on each pool host runs the node every 300 s; the node subscribes to no topic."
+  reason: "The onex-disk-watermark timer on each pool host runs the node every 300 s; the scheduled reading subscribes to no topic."
   substitute_proof:
     how: "The node's own tests at the change's exact head on a lab host, then one scheduled reading file read back on that host"
     host_classes: [lab]
@@ -147,6 +180,7 @@ descriptor:
   idempotent: true
   side_effects:
   - writes the host's reading file
+  - writes the saved borrower search beside the reading file
   - publishes the host disk reading, or its typed failure, on the overlay's bus lane
 metadata:
   ticket: OMN-23384

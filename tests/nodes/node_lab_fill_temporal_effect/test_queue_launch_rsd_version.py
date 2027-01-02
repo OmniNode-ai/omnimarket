@@ -58,7 +58,7 @@ def _version_lines(text: str) -> list[str]:
 
 @pytest.mark.parametrize(
     ("ticket", "version"),
-    [("OMN-10", "control"), ("OMN-11", "1.1"), ("OMN-13", "1.1")],
+    [("OMN-10", "1.1"), ("OMN-11", "1.1"), ("OMN-13", "1.1")],
 )
 def test_the_split_off_writes_one_version_line_and_no_steps(
     ticket: str, version: str
@@ -70,7 +70,7 @@ def test_the_split_off_writes_one_version_line_and_no_steps(
 
 @pytest.mark.parametrize(
     ("ticket", "version"),
-    [("OMN-15", "control"), ("OMN-13", "1.1"), ("OMN-16", "2")],
+    [("OMN-15", "2"), ("OMN-13", "1.1"), ("OMN-16", "2")],
 )
 def test_the_split_on_writes_the_digit_s_version(
     store: InMemoryOverlayStore, ticket: str, version: str

@@ -62,7 +62,6 @@ from omnimarket.handlers.delegation_tool_format_control import (
     is_unexpected_tool_format_answer,
     with_no_tools_note,
 )
-from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -506,7 +505,7 @@ def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _finish_reason_fields(
-    reason: EnumProviderFinishReason, word: str
+    reason: EnumProviderFinishReason, word: str | None
 ) -> dict[str, Any]:
     """Why the provider stopped, as a response kwarg, if the pinned core can carry it.
 
@@ -521,8 +520,12 @@ def _finish_reason_fields(
     if reason is EnumProviderFinishReason.ABSENT:
         return {}
     if reason is EnumProviderFinishReason.UNRECOGNISED:
-        # OMN-26688 AC11: a word that we do not know is kept as the provider wrote it.
-        logger.warning("unknown end word from a provider: %s", word)
+        # OMN-26688 AC11: a word that we do not know is kept as the provider wrote it,
+        # and one that repeats a key is not kept at all.
+        logger.warning(
+            "unknown end word from a provider: %s",
+            "(it held a key)" if word is None else word,
+        )
         return {"finish_reason": word or reason.value}
     return {"finish_reason": reason.value}
 
@@ -861,6 +864,7 @@ def _resolve_api_key(api_key_ref: str | None) -> str | None:
     # whether anything remains at all.
     if not value.strip():
         return None
+    SENT_KEY_REMOVAL.require_sendable(value, api_key_ref)
     return value
 
 
@@ -1086,6 +1090,20 @@ class HandlerInferenceIntent:
     ``handle`` is the runtime dispatch entrypoint (handler_wiring resolves
     handle/handle_async, never __call__).
     """
+
+    #: The longest call in seconds, when the caller states it. None reads the overlay. A person's
+    #: own computer has no overlay and no settings store, so its caller states it (OMN-28703).
+    stated_ceiling_s: float | None = None
+
+    def _ceiling_seconds(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _ceiling_seconds_for(intent)
+        return self.stated_ceiling_s
+
+    def _effective_timeout(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _resolve_effective_timeout(intent)
+        return max(1.0, min(self.stated_ceiling_s, float(intent.timeout_seconds)))
 
     async def handle_async(
         self, intent: ModelInferenceIntent
@@ -1319,7 +1337,7 @@ class HandlerInferenceIntent:
         hold a call, the first failure stands.
         """
         started = time.monotonic()
-        limit = _resolve_effective_timeout(intent)
+        limit = self._effective_timeout(intent)
         try:
             return self._post_llm(
                 intent, call_id, api_key=api_key, credential_source=credential_source
@@ -1332,7 +1350,7 @@ class HandlerInferenceIntent:
                     "timeout_seconds": remaining,
                 }
             )
-            if _resolve_effective_timeout(retry) > remaining:
+            if self._effective_timeout(retry) > remaining:
                 raise
             logger.warning(
                 "re-asking the same model without tools after %s: model=%s "
@@ -1449,8 +1467,8 @@ class HandlerInferenceIntent:
         # user's own computer sends it. One task is one conversation.
         headers.update(client_headers(base_url, str(intent.correlation_id)))
 
-        ceiling_seconds = _ceiling_seconds_for(intent)
-        timeout = _resolve_effective_timeout(intent)
+        ceiling_seconds = self._ceiling_seconds(intent)
+        timeout = self._effective_timeout(intent)
         logger.info(
             "inference call ceiling task_type=%s ceiling_seconds=%s requested_timeout_seconds=%s resolved_timeout_seconds=%s correlation_id=%s",
             getattr(intent, "task_type", None),
@@ -1694,6 +1712,7 @@ class HandlerInferenceIntent:
             getattr(intent, "tenant_id", None),
         )
 
+        end_word = str(choice.get("finish_reason"))
         return ModelInferenceResponseData(
             correlation_id=intent.correlation_id,
             content=content,
@@ -1716,9 +1735,9 @@ class HandlerInferenceIntent:
             **_reported_charge_fields(data),
             **_finish_reason_fields(
                 finish_reason,
-                scrub_key_values(
-                    SENT_KEY_REMOVAL.cut(str(choice.get("finish_reason")), sent_keys)
-                )[:64],
+                end_word[:64]
+                if scrub_secrets(end_word, sent_keys) == end_word
+                else None,
             ),
         )
 

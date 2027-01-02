@@ -53,12 +53,18 @@ def _no_cloud_offer(monkeypatch: pytest.MonkeyPatch) -> None:
     """A key that passed its test is offered for the cloud when the person is signed in
     (OMN-27629 AC16): a test must not depend on the sign-in of the machine it runs on.
     test_key_in_cloud_too_omn27629.py puts the offer back."""
-    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+    from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
+        ModelCloudProviderPlaces,
+    )
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui, tui_providers
 
     async def none(*_args: object) -> tuple[()]:
         return ()
 
     monkeypatch.setattr(cli_tui.OnexTui, "offer_in_cloud", none)
+    monkeypatch.setattr(
+        tui_providers, "cloud_places_now", lambda _here: ModelCloudProviderPlaces()
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -151,6 +157,10 @@ def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
+    # Who is signed in and how is one read: it follows whatever a test puts there.
+    monkeypatch.setattr(
+        cli_tui, "who_and_how", lambda _node: (cli_tui.signed_in_account(), "")
+    )
     # Tests run as the beta install, the one that asks for a sign-in.
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
 

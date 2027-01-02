@@ -20,11 +20,22 @@ never assumes a decision (OMN-22921).
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+from typing import Protocol
 
 import yaml
 
+from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
+    EnumPrLandingGithubMode,
+)
 from omnimarket.handlers.emission_sink import ChainEmitter, ProtocolEmissionSink
+from omnimarket.models.landing_controller_tick import (
+    ModelComparedTick,
+    ModelControllerTickAuditSpec,
+    ModelControllerTickLedgerRequest,
+    ModelControllerTickLedgerResult,
+)
 from omnimarket.models.landing_decision import (
     EnumLandingActionKind,
     EnumLivenessRead,
@@ -45,6 +56,7 @@ from omnimarket.models.pr_landing_rerun_request.model_rerun_decide_input import 
     ModelRerunDecideInput,
     ModelRerunGrant,
 )
+from omnimarket.models.scm import ModelScmTopics
 from omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_landing_rerun_request import (
     HandlerPrLandingRerunRequest,
 )
@@ -69,12 +81,17 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_running_re
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_orchestrator import (
     EnumTickFailureReason,
     EnumTickMode,
+    EnumTickSkipReason,
     EnumTickStatus,
     ModelTickComparedEvent,
     ModelTickFailedEvent,
     ModelTickLivenessRead,
     ModelTickRequest,
     ModelTickResult,
+    ModelTickSkippedRecord,
+)
+from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_overlay import (
+    ModelTickOrchestratorOverlay,
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_running_read import (
     ModelTickRunningRead,
@@ -82,6 +99,15 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_runnin
 from omnimarket.nodes.node_pr_landing_tick_reducer import HandlerPrLandingTickReducer
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+COMPARED_LEDGER_NAME = "compared-controller-ticks.jsonl"
+
+
+class ProtocolControllerTickLedger(Protocol):
+    """The compared-tick ledger and its audit (the snapshot effect node's handler)."""
+
+    def handle(
+        self, request: ModelControllerTickLedgerRequest
+    ) -> ModelControllerTickLedgerResult: ...
 
 
 def node_name() -> str:
@@ -98,10 +124,11 @@ def contract_topics() -> tuple[str, str]:
 
 
 def rerun_topics() -> tuple[str, str]:
-    """The rerun request's completed and failed topics, as the contract's rerun_request section declares them (OMN-23830)."""
-    contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
-    section = contract["rerun_request"]
-    return section["completed_topic"], section["failed_topic"]
+    """The completed and failed topics the tick publishes on."""
+    topics = HandlerPrLandingTickOrchestrator.load_rerun_request_topics()
+    if topics.failure is None:
+        raise ValueError("rerun_request requires a failed_topic")
+    return topics.success, topics.failure
 
 
 class _WriteRaisedError(Exception):
@@ -135,6 +162,8 @@ class HandlerPrLandingTickOrchestrator:
         liveness_reader: ProtocolTickLivenessReader | None = None,
         max_liveness_reads: int = 0,
         ledger_appender: ProtocolTickLedgerAppender | None = None,
+        tick_ledger: ProtocolControllerTickLedger | None = None,
+        overlay: ModelTickOrchestratorOverlay | None = None,
     ) -> None:
         self._decider: ProtocolTickDecider = decider or NodePathDecider()
         self._reducer = reducer or HandlerPrLandingTickReducer()
@@ -147,7 +176,10 @@ class HandlerPrLandingTickOrchestrator:
         self._emission_backend = emission_backend
         self._drill = drill
         self._cutover_repository = cutover_repository
-        self._script_out_of_scope = frozenset(script_out_of_scope)
+        # with a ledger injected, observe mode compares each controller tick once (OMN-23757)
+        self._tick_ledger = tick_ledger
+        self._overlay = overlay
+        self._script_out_of_scope = script_out_of_scope
         self._compared_topic, self._failed_topic = contract_topics()
         # the per-head limit comes from the overlay; with none declared nothing is granted (OMN-23830)
         self._rerun_limit = rerun_limit
@@ -161,6 +193,41 @@ class HandlerPrLandingTickOrchestrator:
         self._running_read = TickRunningRead(
             appender=ledger_appender or InMemoryTickLedgerAppender()
         )
+
+    @staticmethod
+    def load_rerun_request_topics() -> ModelScmTopics:
+        """The request and both answers share the tick contract's rerun_request section."""
+        contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+        section = contract["rerun_request"]
+        return ModelScmTopics(
+            command=section["command_topic"],
+            success=section["completed_topic"],
+            failure=section["failed_topic"],
+        )
+
+    @staticmethod
+    def rerun_request_refusal(repository: str, command_topic: str) -> str | None:
+        """Why the configured tick cannot act, before the caller publishes or waits."""
+        # The snapshot source also imports this handler to run the tick.
+        from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_sources import (
+            load_tick_overlay,
+        )
+
+        try:
+            tick = load_tick_overlay()
+        except (OSError, ValueError):
+            return "the landing tick configuration is unreadable"
+        if not tick.act_enabled:
+            return "the landing tick only observes"
+        if tick.github_mode is not EnumPrLandingGithubMode.ENFORCE:
+            return "the landing tick runs in dry_run mode"
+        if tick.cutover_repository != repository:
+            return f"the landing tick does not act on repository {repository}"
+        if tick.rerun_requests is None:
+            return "the landing tick has no rerun_requests reader"
+        if tick.rerun_requests.request_topic not in (None, command_topic):
+            return "the landing tick reads a different rerun request topic"
+        return None
 
     def _performed_in(
         self, request: ModelTickRequest, decision: ModelLandingDecision
@@ -203,7 +270,141 @@ class HandlerPrLandingTickOrchestrator:
             failure_detail=detail,
         )
 
+    def _compared_journal(self) -> str | None:
+        """The overlay's compared_ticks_journal, else the file beside emission_journal."""
+        overlay = self._overlay
+        if overlay is None:
+            return None
+        if overlay.compared_ticks_journal is not None:
+            return overlay.compared_ticks_journal
+        if overlay.emission_journal is None:
+            return None
+        return str(Path(overlay.emission_journal).with_name(COMPARED_LEDGER_NAME))
+
+    def _is_repeat(self, request: ModelTickRequest) -> bool:
+        """Whether this observe tick's controller tick is in the ledger. Act and replay never skip."""
+        controller = request.controller
+        ledger = self._tick_ledger
+        if (
+            controller is None
+            or ledger is None
+            or request.mode is not EnumTickMode.OBSERVE
+        ):
+            return False
+        held = ledger.handle(
+            ModelControllerTickLedgerRequest(journal_path=self._compared_journal())
+        )
+        key = (controller.controller_tick, controller.observed_at)
+        return key in {(t.controller_tick, t.observed_at) for t in held.compared}
+
+    def _remember(self, request: ModelTickRequest) -> None:
+        controller = request.controller
+        ledger = self._tick_ledger
+        if (
+            controller is None
+            or ledger is None
+            or request.mode is not EnumTickMode.OBSERVE
+        ):
+            return
+        ledger.handle(
+            ModelControllerTickLedgerRequest(
+                journal_path=self._compared_journal(),
+                record=ModelComparedTick(
+                    controller_tick=controller.controller_tick,
+                    observed_at=controller.observed_at,
+                ),
+            )
+        )
+
+    def _skipped(self, request: ModelTickRequest) -> ModelTickResult:
+        """A repeated record: nothing compared or published; its rerun requests are still answered."""
+        controller_tick = (
+            request.controller.controller_tick if request.controller else None
+        )
+        return ModelTickResult(
+            correlation_id=request.correlation_id,
+            mode=request.mode,
+            status=EnumTickStatus.SKIPPED,
+            tick=request.facts.tick,
+            equal=False,
+            controller_tick=controller_tick,
+            skip_reason=EnumTickSkipReason.DUPLICATE_CONTROLLER_TICK,
+            rerun_answers=self._answer_reruns(request)
+            if request.rerun_requests
+            else (),
+        )
+
+    def pass_line(
+        self,
+        results: tuple[ModelTickResult, ...],
+        skipped: tuple[ModelTickSkippedRecord, ...],
+        rerun_skipped: tuple[ModelTickSkippedRecord, ...] | None,
+        now: datetime,
+    ) -> dict[str, object]:
+        """The one line a pass prints and writes to last-run.json, with the audit when declared."""
+        failed = sum(result.status is EnumTickStatus.FAILED for result in results)
+        repeats = tuple(
+            ModelTickSkippedRecord(
+                position=position,
+                reason=result.skip_reason,
+                detail=f"controller tick {result.controller_tick}",
+            )
+            for position, result in enumerate(results)
+            if result.skip_reason is not None
+        )
+        line: dict[str, object] = {
+            "status": (
+                "no_records" if not results else "failed" if failed else "compared"
+            ),
+            "mode": "observe",
+            "records": len(results),
+            "compared": sum(r.status is EnumTickStatus.COMPARED for r in results),
+            "failed": failed,
+            "equal": sum(result.equal for result in results),
+            "ticks": [result.tick for result in results],
+            "compared_prs": sum(len(result.compared_prs) for result in results),
+            "agreed_prs": sum(len(result.agreed_prs) for result in results),
+            "controller_ticks": sorted(
+                {r.controller_tick for r in results if r.controller_tick is not None}
+            ),
+            "divergent": sorted(
+                {d.subject for result in results for d in result.divergences}
+            ),
+            "skipped": [row.model_dump(mode="json") for row in (*skipped, *repeats)],
+        }
+        if rerun_skipped is not None:
+            answers = [a for result in results for a in result.rerun_answers]
+            line["rerun_requests"] = {
+                "answered": len(answers),
+                "verdicts": sorted({a.verdict.value for a in answers}),
+                "skipped": [row.model_dump(mode="json") for row in rerun_skipped],
+            }
+        audit = self._overlay.controller_tick_audit if self._overlay else None
+        if audit is not None and self._tick_ledger is not None:
+            found = self._tick_ledger.handle(
+                ModelControllerTickLedgerRequest(
+                    journal_path=self._compared_journal(),
+                    audit=ModelControllerTickAuditSpec(
+                        controller_ticks_path=audit.controller_ticks_path,
+                        tail_bytes=audit.tail_bytes,
+                        grace_seconds=audit.grace_seconds,
+                        now=now,
+                    ),
+                )
+            ).audit
+            if found is not None:
+                line["controller_tick_audit"] = found.model_dump(mode="json")
+        if self._liveness_reader is not None:
+            line["liveness_reads"] = [
+                read.model_dump(mode="json")
+                for result in results
+                for read in result.liveness_reads
+            ]
+        return line
+
     def handle(self, request: ModelTickRequest) -> ModelTickResult:
+        if self._is_repeat(request):
+            return self._skipped(request)
         chain = self._chain(request)
         if chain is not None:
             chain.start()
@@ -240,6 +441,8 @@ class HandlerPrLandingTickOrchestrator:
         running_read = self._running_read_step(request)
         if running_read is not None:
             result = result.model_copy(update={"running_read": running_read})
+        if result.status is EnumTickStatus.COMPARED:
+            self._remember(request)
         if chain is not None:
             if result.status is EnumTickStatus.COMPARED:
                 chain.success(

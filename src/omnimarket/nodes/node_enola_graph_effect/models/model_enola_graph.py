@@ -27,14 +27,52 @@ class _Frozen(BaseModel):
 
 
 class ModelEnolaRelease(_Frozen):
-    """The one published build this node runs. Another build is refused."""
+    """The one build this node runs: a published wheel, or one built from one
+    public commit. Another build is refused, and half of either record is
+    refused with it."""
 
     version: str = Field(min_length=1)
     extractor_version: str = Field(min_length=1)
-    wheel_sha256: str = Field(pattern=_SHA256, description="As the index publishes it.")
-    wheel_member: str = Field(min_length=1, description="The binary inside the wheel.")
+    commit: str = Field(
+        default="",
+        pattern=r"^(?:[0-9a-f]{40})?$",
+        description="The full id of the public commit the build was made from.",
+    )
+    wheel_sha256: str = Field(
+        default="",
+        pattern=r"^(?:[0-9a-f]{64})?$",
+        description="As the index publishes it.",
+    )
+    wheel_member: str = Field(default="", description="The binary inside the wheel.")
     binary_sha256: str = Field(pattern=_SHA256)
     output_dir: str = Field(min_length=1, description="Where the tool writes.")
+
+    @model_validator(mode="after")
+    def _whole_record(self) -> ModelEnolaRelease:
+        held = [
+            name
+            for name, value in (
+                ("wheel_sha256", self.wheel_sha256),
+                ("wheel_member", self.wheel_member),
+            )
+            if value
+        ]
+        if self.commit:
+            if held:
+                raise ValueError(
+                    f"a build from commit {self.commit} carries no wheel field: {held}"
+                )
+            return self
+        if not held:
+            raise ValueError(
+                "a release is a published wheel or a build from a public commit; "
+                "this record is neither"
+            )
+        if len(held) == 1:
+            raise ValueError(
+                f"half a wheel record: {held[0]} is set and the other wheel field is not"
+            )
+        return self
 
 
 class ModelEnolaLimits(_Frozen):
@@ -43,6 +81,7 @@ class ModelEnolaLimits(_Frozen):
     timeout_seconds: int = Field(ge=1)
     max_findings: int = Field(ge=1, description="Per finding type.")
     max_unknowns: int = Field(ge=0, description="Per finding type.")
+    max_call_hints: int = Field(ge=1, description="The call hints the answer lists.")
 
 
 class ModelEnolaRepo(_Frozen):
@@ -65,7 +104,9 @@ class ModelEnolaSettings(_Frozen):
     release: ModelEnolaRelease
     limits: ModelEnolaLimits
     wheel_url: str = Field(
-        pattern=r"^https://", description="Any source: the digest decides."
+        default="",
+        pattern=r"^(?:https://.+)?$",
+        description="Any source: the digest decides. A build from a commit is never fetched.",
     )
     tool_dir: str = Field(min_length=1)
     work_dir: str = Field(min_length=1)
@@ -116,6 +157,18 @@ class ModelEnolaFinding(_Frozen):
     unknown_reason: str | None = None
 
 
+class ModelEnolaCallHint(_Frozen):
+    """A link of kind calls whose target is a class: a hint, never a proven
+    call. The kind of the target comes from the graph's own row."""
+
+    repo: str
+    symbol: str = Field(description="The class the row points at.")
+    caller: str
+    file_path: str
+    line: int = Field(ge=1)
+    note: str
+
+
 class ModelEnolaCoverage(_Frozen):
     """What the graph held, so an empty list is never read as a clean one."""
 
@@ -148,6 +201,8 @@ class ModelEnolaGraphResult(_Frozen):
     unknown_totals: dict[str, int] = Field(default_factory=dict)
     findings: tuple[ModelEnolaFinding, ...] = ()
     unknowns: tuple[ModelEnolaFinding, ...] = ()
+    call_hints: tuple[ModelEnolaCallHint, ...] = ()
+    call_hint_total: int = Field(default=0, description="Call hints before the limit.")
     part_reading: ModelEnolaPartReading | None = Field(
         default=None, description="Set when the request named part_files."
     )

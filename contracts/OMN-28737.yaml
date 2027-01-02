@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28737
 title: "onex and each cloud environment show the same ten providers, and a key moves only on the user's yes"
-summary: "Step 1 and the command line part of step 2: one effect node that reads the provider list of the cloud environment in use, saves one key there after a yes and changes the models of a saved key, and the onex CLI that uses it. AC2 is not in delivers: that the web page of the environment shows the provider is not proved here. AC3 is not in delivers: its Esc is in the TUI, which does not use the node yet. Step 5, the part of this repository: the save of a key refuses a server address, and work goes to a public address only. AC13 also asks for the refusal in the model list; that route is in the repository of onex-api, so AC13 stays undelivered here."
-delivers: [AC4, AC5, AC8, AC9]
+summary: "Steps 1 and 2 of four: one effect node that reads the provider list of the cloud environment in use, saves one key there after a yes and changes the models of a saved key, and the onex CLI and TUI that use it. AC2 is not in delivers: that the web page of the environment shows the provider is not proved here. Step 5, the part of this repository: the save of a key refuses a server address, and work goes to a public address only. AC13 also asks for the refusal in the model list; that route is in the repository of onex-api, so AC13 stays undelivered here. A second node holds the routes that send a saved key, locked, to one computer after the yes of the person who saved it; onex-api, the web page and onex use it in other changes, so AC14 to AC18 stay undelivered here. Another node and the writer of saved keys store the list of providers that a signed-in computer reports, names only; the sending, the routes and the page are other changes, so AC10 stays undelivered here."
+delivers: [AC1, AC3, AC4, AC5, AC6, AC7, AC8, AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,18 +13,36 @@ requirements:
       - id: AC2
         statement: "AC2: given a key that passed its test, when the person says yes, then the key goes once to the environment in use and to no other, and the web page of that environment shows the provider connected -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect -q -k test_a_key_goes_once_to_the_environment_in_use_and_to_no_other, with three stand-in clouds; it covers the sending only, and the web page stays open"
   - id: req-omn28737-key-sync-in-onex
-    statement: The onex CLI shows where each provider is, and sends a key to the cloud only after a yes for that key.
+    statement: The onex CLI and TUI show where each provider is, and send a key to the cloud only after a yes for that key.
     acceptance:
+      - id: AC1
+        statement: "AC1: Given a cloud key for dev, when /config or onex models list opens, then each provider shows whether it is here, in cloud dev, or both, with its cloud models in order. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_list_places.py -q --no-cov -m \"not kafka\" -k \"test_each_provider_has_its_place_under_its_row\"; uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c1_c2_each_provider_says_where_it_is or test_c1_a_provider_that_is_only_here or test_c4_without_the_list_no_provider_is_only_here\""
       - id: AC3
-        statement: "AC3: Given no answer, Esc, no, no terminal, a signed-out onex, a cloud key of another environment, or only my own models, then no request leaves. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_add.py -q --no-cov -m \"not kafka\" -k \"test_anything_but_a_yes_sends_nothing or test_ctrl_c_sends_nothing or test_without_a_terminal_only_the_flag_is_a_yes or test_no_request_leaves_when_cloud_work_cannot_start or test_without_the_accounts_name_there_is_no_question\""
+        statement: "AC3: Given no answer, Esc, no, no terminal, a signed-out onex, a cloud key of another environment, or only my own models, then no request leaves. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_add.py -q --no-cov -m \"not kafka\" -k \"test_anything_but_a_yes_sends_nothing or test_ctrl_c_sends_nothing or test_without_a_terminal_only_the_flag_is_a_yes or test_no_request_leaves_when_cloud_work_cannot_start or test_without_the_accounts_name_there_is_no_question\"; uv run pytest tests/unit/nodes/node_onex_setup_effect/test_key_in_cloud_too_omn27629.py -q --no-cov -m \"not kafka\" -k \"test_k2_not_now_is_the_default_and_sends_nothing or test_k8_k12_k27_without_the_list_nothing_is_asked_or_sent or test_k28_without_the_accounts_name_nothing_is_asked_or_sent\"; uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_add_in_cloud.py -q --no-cov -m \"not kafka\" -k \"test_a_script_is_not_asked_and_sends_nothing\"; uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c11_before_the_yes_esc_stops_and_no_question_comes or test_c12_before_the_second_question_esc_stops_again\""
       - id: AC4
         statement: "AC4: The key is in the body of that one save request and nowhere else: no log line, event, receipt, error, process list or list payload. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_add.py tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_list.py tests/nodes/node_cloud_provider_sync_effect/test_golden_chain_cloud_provider_sync_effect.py -q --no-cov -m \"not kafka\" -k \"test_a_yes_sends_the_key_once_to_the_environment_in_use or test_a_refusal_gives_the_clouds_reason_without_the_key or test_a_lost_answer_is_looked_up_and_the_key_is_not_sent_again or test_the_kept_answers_are_private_and_hold_no_key or test_json_is_one_document_without_a_key or test_the_key_is_in_the_one_save_request_and_nowhere_else\""
       - id: AC5
         statement: "AC5: Given an account that has a key for the provider, then the question says that it will be replaced and that everyone in the account uses it. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_add.py -q --no-cov -m \"not kafka\" -k \"test_the_question_names_everything_a_yes_means or test_the_question_names_the_account_that_the_cloud_names or test_a_cloud_key_replaced_while_the_question_is_open or test_the_account_is_asked_for_again_right_before_the_save or test_a_list_that_cannot_be_read_is_no_answer_about_a_replaced_key\""
+      - id: AC6
+        statement: "AC6: Given a changed model order in onex, then the environment in use gets it with its version; after a switch to another environment nothing is sent by itself. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_order.py -q --no-cov -m \"not kafka\" -k \"test_a_new_order_goes_to_the_environment_in_use_with_its_version or test_after_a_switch_nothing_is_sent_by_itself or test_a_model_tried_first_goes_to_the_environment_in_use_with_its_version\"; uv run pytest tests/unit/nodes/node_onex_setup_effect/test_undo_and_first_in_cloud_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_u1_a_removed_model_comes_back_in_the_cloud_too\""
+      - id: AC7
+        statement: "AC7: Given a change on both sides, then onex shows both and asks. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_order.py -q --no-cov -m \"not kafka\" -k \"test_both_changed_shows_both_and_asks or test_a_stale_version_is_refused_and_asked_about_again\""
       - id: AC8
         statement: "AC8: Given a save with no answer from the server, then onex reads the list back before it says saved or not saved, and never sends the key twice by itself. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_add.py -q --no-cov -m \"not kafka\" -k \"test_a_lost_answer_is_looked_up_and_the_key_is_not_sent_again or test_a_lost_answer_that_the_list_does_not_settle_is_said_as_it_is or test_a_key_that_was_stored_before_the_problem_is_found or test_after_an_unknown_end_the_next_try_first_says_to_look\""
       - id: AC9
-        statement: "AC9: Given a server without the new routes, as staging and prod have today, then onex shows the provider names and says in one line that models and order are not available there yet; nothing fails. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_list.py -q --no-cov -m \"not kafka\" -k \"test_the_server_of_december_shows_names_and_one_line_about_models\""
+        statement: "AC9: Given a server without the new routes, as staging and prod have today, then onex shows the provider names and says in one line that models and order are not available there yet; nothing fails. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_list.py -q --no-cov -m \"not kafka\" -k \"test_the_server_of_december_shows_names_and_one_line_about_models\"; uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_list_places.py -q --no-cov -m \"not kafka\" -k \"test_the_server_of_december\"; uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c5_the_server_of_december\""
+  - id: req-omn28737-key-to-computer-node
+    statement: One node sends a saved key to one computer once, after the yes of the person who saved it.
+    acceptance:
+      - id: AC15
+        statement: "AC15: Given a cloud key alone, another person of the account, another account, a key without a recorded person, a wrong code, a 'no', no answer, a second use, a sign-in older than 10 minutes or a switch that is off, then no key leaves, locked or readable. -- falsifier: uv run pytest tests/nodes/node_key_to_computer_effect/test_error_chain_key_to_computer.py -q --no-cov; here claims that are not a person's, another person, another account, a wrong code, an old sign-in, a 'no', the end of the time, a replaced or disconnected key, a token on start or collect, a bent request id, a provider that is not known, a second use, a key without a recorded person or for the customer's own server, the limit of starts, the switch and the database's default isolation; only the API's tests have a plan that may not be used in a second place, starts at the same moment, the end of the wait for a lock and the removal of old rows"
+      - id: AC16
+        statement: "AC16: The readable key is in no answer, log, event, database row, process list or error. -- falsifier: uv run pytest tests/nodes/node_key_to_computer_effect/test_golden_chain_key_to_computer.py -q --no-cov; here the answer that carries the locked key; the error chain has an error of the key store that holds the key, in answer and log; the API's tests search its answers, logs, printed text, database rows and usage events; no test looks at a process list, and the node starts no process"
+  - id: req-omn28737-computer-list-stored
+    statement: The list that a signed-in computer reports is stored for its account, and holds names only.
+    acceptance:
+      - id: AC10
+        statement: "AC10: the storing part - given a signed-in computer, when onex reports its providers, then the account's row holds the names, the model order, the last test and the computer name, no field for a key or an address and no name in a usual shape of one, and nothing of them after the sign-out -- falsifier: uv run pytest tests/test_omn28737_computer_providers.py -q, which fails at the merge base; the sending, the routes and the page are separate parts"
   - id: req-omn28737-no-server-address-in-the-cloud
     statement: The cloud takes no server address from a customer, and onex on the person's own computer still takes one.
     acceptance:
@@ -49,6 +67,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_golden_chain_cloud_provider_sync_effect.py -q --no-cov
+        cwd: .
+  - id: dod-omn28737-key-to-computer-node
+    description: "The node's part of AC15 and AC16, on a real Postgres: a key goes from the start in onex to the computer once, through the routes that the contract names; claims that are not a verified person's are refused by the node itself, before it uses the database; of two collects at the same moment, where both hold the key before either marks the request, one gets the key; another secret or account finds nothing. Also: only the exact form of a request id has a code, stands in a start answer or opens the page; another person, a wrong code, the fifth wrong code, an old sign-in, a 'no', the end of the time, and a key replaced or disconnected before or during the collect are refused; a yes and a mark that waited for the row see what changed meanwhile. The key store, the key list and the checked token are stand-ins. onex-api, the web page and onex do not use the node yet, so delivers names neither AC15 nor AC16. The node does not exist at the merge base."
+    source: manual
+    binds_ac: [AC15, AC16]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_key_to_computer_effect/test_golden_chain_key_to_computer.py tests/nodes/node_key_to_computer_effect/test_error_chain_key_to_computer.py -q --no-cov
+        cwd: .
+  - id: dod-omn28737-computer-list-stored
+    description: "The tests of the event, the publisher and the writer: names only, a report with an unknown field, or with a name in a usual shape of a key or an address, refused without repeating it, a late list that cannot undo a sign-out, the limit for an account, old rows emptied, and a missing table that stops only this list, not the saved keys. The files do not exist at the merge base."
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn28737_computer_providers.py -q --no-cov
         cwd: .
   - id: dod-omn28737-no-server-address-in-the-cloud
     description: "The tests of the refusal: a save with a server address, public or not, is refused with one sentence at onex-api's function, at the runtime's route and at the gateway, before a name is looked up or anything is sent or stored; an own server is never asked for its models; where a saved row has an address all the same, routing and the request let work go to a public address only, also when a name moves or a server redirects; onex on the person's own computer still takes an address of the home network, in the CLI and in the TUI, for Local Provider and for OpenAI-Compatible. The three test files do not exist at the merge base. The model list route of onex-api, which AC13 also names, is in another repository and stays open here, so delivers stays empty."
@@ -82,6 +116,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_add.py -q --no-cov -m \"not kafka\" -k \"test_anything_but_a_yes_sends_nothing or test_ctrl_c_sends_nothing or test_without_a_terminal_only_the_flag_is_a_yes or test_no_request_leaves_when_cloud_work_cannot_start or test_without_the_accounts_name_there_is_no_question\""
         cwd: .
+  - id: dod-omn28737-sync-no-yes-tui
+    description: "The box of the TUI: Enter on Not now and Esc send no key. When the account's list or its name cannot be read, onex asks nothing and sends no key, and says why."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_key_in_cloud_too_omn27629.py -q --no-cov -m \"not kafka\" -k \"test_k2_not_now_is_the_default_and_sends_nothing or test_k8_k12_k27_without_the_list_nothing_is_asked_or_sent or test_k28_without_the_accounts_name_nothing_is_asked_or_sent\""
+        cwd: .
   - id: dod-omn28737-sync-key-nowhere-else
     description: "A planted key, on a good answer, a refusal and a dropped connection: it is in the body of the one save, and not in the address, the headers, the output, the log, the error, a started command, the JSON list or a file that onex writes. The local key store and the local delegation database are left out of the file search."
     source: manual
@@ -113,4 +155,44 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_list.py -q --no-cov -m \"not kafka\" -k \"test_the_server_of_december_shows_names_and_one_line_about_models\""
+        cwd: .
+  - id: dod-omn28737-sync-places-models-list
+    description: "onex models list with a stand-in cloud: each provider shows if it is here, in cloud dev or both, with its cloud models in order. onex models list against a stand-in server with the answers of 8 December still shows the list."
+    source: manual
+    binds_ac: [AC1, AC9]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_list_places.py -q --no-cov -m \"not kafka\" -k \"test_each_provider_has_its_place_under_its_row or test_the_server_of_december\""
+        cwd: .
+  - id: dod-omn28737-sync-question-after-add
+    description: "onex models add with a stand-in cloud: a passed test is followed by one question, a yes sends the key once, and --cloud is the yes for the key that the command adds. The web page is not covered. onex models add without a terminal and without --cloud asks nothing and sends no key."
+    source: manual
+    binds_ac: [AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_add_in_cloud.py -q --no-cov -m \"not kafka\" -k \"test_a_passed_test_is_followed_by_one_question or test_the_flag_is_a_yes_for_this_key_without_a_terminal or test_a_script_is_not_asked_and_sends_nothing\""
+        cwd: .
+  - id: dod-omn28737-sync-places-config
+    description: "/config in the TUI with a stand-in cloud: each provider shows if it is here, in the cloud or both. Without the cloud's list no provider is called only here. /config against a stand-in server with the answers of 8 December. t on a key that is only here, in /config with a stand-in cloud: before the yes Esc stops the test and the reading, also before a second question, and no key is sent. After the yes Esc does not stop the save, the page no longer offers it, and the end is said: saved, refused, or may or may not be saved."
+    source: manual
+    binds_ac: [AC1, AC3, AC9]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c1_c2_each_provider_says_where_it_is or test_c1_a_provider_that_is_only_here or test_c4_without_the_list_no_provider_is_only_here or test_c5_the_server_of_december or test_c11_before_the_yes_esc_stops_and_no_question_comes or test_c12_before_the_second_question_esc_stops_again or test_c10_after_the_yes_esc_does_not_stop_the_save_and_its_end_is_said\""
+        cwd: .
+  - id: dod-omn28737-sync-order-with-version
+    description: "A changed order goes to the stand-in cloud in use with its version. After a switch to another environment no write leaves by itself. onex models cloud order shows both lists and asks. A stale version is refused by the stand-in cloud, and neither list changes before the answer. The TUI names this command and does not ask itself. onex models first, which the TUI runs for try first, sends the new order to the stand-in cloud in use with its version. When the models changed there too, nothing is sent and onex names the command that asks. Without a new order the cloud is not asked."
+    source: manual
+    binds_ac: [AC6, AC7]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_order.py -q --no-cov -m \"not kafka\" -k \"test_a_new_order_goes_to_the_environment_in_use_with_its_version or test_after_a_switch_nothing_is_sent_by_itself or test_both_changed_shows_both_and_asks or test_a_stale_version_is_refused_and_asked_about_again or test_a_model_tried_first_goes_to_the_environment_in_use_with_its_version or test_a_model_tried_first_does_not_win_over_a_change_there or test_first_without_a_new_order_asks_the_cloud_nothing\""
+        cwd: .
+  - id: dod-omn28737-sync-undo-goes-too
+    description: "x on a model and then u in the window, with a stand-in cloud: the model that is put back goes to the environment in use with the version of the list, and the page says so. A list that somebody changed there meanwhile is not overwritten: the page shows the models of the cloud and how to decide."
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_undo_and_first_in_cloud_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_u1_a_removed_model_comes_back_in_the_cloud_too or test_u2_a_list_changed_there_meanwhile_is_not_overwritten\""
         cwd: .

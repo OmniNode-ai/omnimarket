@@ -264,3 +264,47 @@ async def test_first_limit_is_projectable_and_blocks_the_next_model_before_proje
         and row.refusals == (EnumHarnessRungRefusal.PROVIDER_QUOTA,)
         for row in result.refused_rungs
     )
+
+
+async def test_hand_over_from_a_second_harness_skips_the_stored_plan_limit() -> None:
+    second = next(i for i in _BACKENDS if i.endswith("grok-build"))
+    overlay = load_overlay()
+    open_to_unpinned = tuple(
+        b.model_copy(update={"explicit_pin_only": False})
+        if b.backend_id == _SONNET
+        else b
+        for b in overlay.harness_backends
+    )
+    runner = ScriptedRunner(
+        [receipt(cause="not_logged_in"), receipt("def add(a, b): return a + b")]
+    )
+    costs = ListCostSink()
+    handler = HandlerHarnessBackendCall(
+        runner=runner,
+        gate=AcceptAllGate(),
+        cost_sink=costs,
+        overlay=overlay.model_copy(update={"harness_backends": open_to_unpinned}),
+        quota=HandlerHarnessQuota(
+            agents={
+                "claude-glm": {
+                    "env": {"ANTHROPIC_BASE_URL": f"{GLM_ORIGIN}/api/anthropic"},
+                    "secret_env": {"ANTHROPIC_AUTH_TOKEN": _REF},
+                }
+            },
+            snapshot=_snapshot,
+            sink=Mock(spec=ProtocolProviderQuotaObservationSink),
+            source=EnumProviderQuotaSource.INPROCESS_EFFECT,
+        ),
+    )
+    result = await handler.handle(call_request(pinned_backend_id=second))
+    assert runner.ran == [second, _SONNET]
+    assert [(a.backend_id, a.attempt) for a in result.attempts] == [
+        (second, 1),
+        (_SONNET, 2),
+    ]
+    assert costs.records == list(result.attempts)
+    assert {r.backend_id: r.refusals for r in result.refused_rungs}.items() >= {
+        _FLASH: (EnumHarnessRungRefusal.PROVIDER_QUOTA,),
+        _GLM: (EnumHarnessRungRefusal.PROVIDER_QUOTA,),
+    }.items()
+    assert (result.status, result.backend_id) == ("completed", _SONNET)

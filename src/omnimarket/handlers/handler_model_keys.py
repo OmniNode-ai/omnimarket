@@ -35,11 +35,13 @@ from pydantic import SecretStr
 from omnimarket.handlers import cli_failure
 from omnimarket.handlers import model_key_pending_event as pending_event
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
+from omnimarket.handlers.model_catalog import (
+    discover_model_and_keep_list as discover_byok_model_sync,
+)
 from omnimarket.handlers.model_check_progress import while_checking
 from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
 from omnimarket.handlers.model_provider_labels import KEY_HINTS, MODEL_LABELS
 from omnimarket.handlers.routing import byok_catalog_providers as catalog
-from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
 from omnimarket.handlers.routing.byok_provider_backends import (
     ByokPlanNotPermittedError,
@@ -66,6 +68,9 @@ from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_r
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_result import (
     ModelLocalSecretResult,
 )
+from omnimarket.nodes.node_model_setup_effect.container.container_byok_plan_choice import (
+    BYOK_PLAN_CHOICE,
+)
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     PROVIDERS,
     HandlerModelSetup,
@@ -82,6 +87,9 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     apply_credential_registered,
     apply_credential_revoked,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
@@ -175,13 +183,10 @@ def resolve_plan(
     """The plan this key registers under, decided BEFORE anything is stored.
 
     Returns ``(plan, model)``. ``model`` is the model detection already resolved for the
-    detected plan from the key's own model list, or ``None`` when detection did not run.
+    detected plan from the key's own model list, or ``None`` when detection found none.
 
-    OMN-20157. ``None`` for a provider that is not offered or has one plan:
-    nothing to choose. Otherwise the named plan, checked against the catalogue, or the
-    plan detection finds. When neither yields one the command stops and stores nothing,
-    because a key filed under the wrong product routes to an endpoint that refuses it
-    and reads as a billing failure.
+    OMN-20157. ``None`` for a provider that is not offered or has one plan. Otherwise
+    what ``HandlerByokPlanChoice`` says; without a plan nothing is stored.
 
     A plan the catalogue declares detection-only (z.ai's Coding Plan) is refused with
     its typed code whether it is named with ``--plan`` (no network is used) or found by
@@ -196,35 +201,39 @@ def resolve_plan(
                 "--plan applies to a provider the catalogue offers; this "
                 "reference names none."
             )
-        return None, None
+        return None, None  # a secret such as a certificate may have many lines
+    SENT_KEY_REMOVAL.refuse_unusable(value, ModelKeyRefusedError)
     declared = byok_provider_plans(provider)
     routable = byok_routable_plans(provider)
     if routable != declared:  # AC14: a plan that a customer may not use here
         echo(KEY_HINTS[provider])
-    if plan_option is not None:
-        named = plan_option.strip().lower()
+    named = plan_option and plan_option.strip().lower()
+    if named is not None:
         if named not in declared:
             raise ModelKeyRefusedError(
                 f"{provider} has no plan {plan_option!r}. Choose one of: "
                 f"{', '.join(routable)}. Nothing was stored."
             )
         _refuse_plan_not_permitted(provider, named)
-        return named, None
     if len(byok_automatic_plans(provider)) <= 1:
-        return None, None
+        return named, None
+    # OMN-26688 AC14: a named plan says where the key goes, not what kind of key it is.
+    # So the provider is asked then too, and only its clear word for a barred plan stops
+    # the command: --plan stays the way out when the provider does not answer.
     echo(
         f"{provider} has more than one plan ({', '.join(declared)}). Trying your "
-        "key with a one-token request to find which is yours."
+        "key with a one-token request to find what kind of key it is."
     )
     detection = asyncio.run(detect_byok_plan(provider, value))
-    if detection.refused_plan:
-        _refuse_plan_not_permitted(provider, detection.refused_plan)
-    if detection.plan is not None:
-        _refuse_plan_not_permitted(provider, detection.plan)
-        echo(f"Detected plan: {detection.plan}.")
-        if detection.outcome == "no_credit":
+    choice = BYOK_PLAN_CHOICE.choose(named, detection)
+    for shown in choice.to_check:
+        _refuse_plan_not_permitted(provider, shown)
+    if choice.plan is not None:
+        if detection.plan:
+            echo(f"Detected plan: {detection.plan}.")
+        if choice.lacks_credit:
             echo(cli_failure.say("model_no_credit", provider=MODEL_LABELS[provider]))
-        return detection.plan, detection.model
+        return choice.plan, choice.model
     sentence = _UNDECIDED_PLAN.get(detection.outcome, "model_key_plan_unknown")
     raise ModelKeyRefusedError(
         cli_failure.say(sentence, provider=provider, plans=" or --plan ".join(routable))
@@ -256,8 +265,7 @@ def check_chosen_model(
         echo,
         STILL_CHECKING_SECONDS,
     )
-    refusal = key_check_refusal(provider, discovery)
-    if refusal is not None:
+    if (refusal := key_check_refusal(provider, discovery)) is not None:
         raise ModelKeyRefusedError(refusal)
     if discovery.model is None:
         echo(
@@ -308,8 +316,7 @@ def resolve_model(
         return None
     echo(f"Asking {provider} which models your key can use.")
     discovery = discover_byok_model_sync(backend, value)
-    refusal = key_check_refusal(provider, discovery)
-    if refusal is not None:
+    if (refusal := key_check_refusal(provider, discovery)) is not None:
         raise ModelKeyRefusedError(refusal)
     if discovery.model is None:
         echo(
@@ -599,11 +606,8 @@ def store_key(
         model_handler().handle(ModelModelSetupRequest(operation="forget", provider=new))
     route_ref = result.route_ref
     if receipt and route_ref is not None:
-        details = [
-            f"plan: {plan}" if plan is not None else None,
-            f"model: {model}" if model is not None else None,
-        ]
-        shown = [detail for detail in details if detail is not None]
+        named = (("plan", plan), ("model", model))
+        shown = [f"{word}: {name}" for word, name in named if name is not None]
         suffix = f" ({', '.join(shown)})" if shown else ""
         echo(f"Registered it as your {provider} route key{suffix}: {route_ref}.")
     fold_credential_events(result, store.db_path)
@@ -706,6 +710,7 @@ def add_key(
     """
     # OMN-26688; OMN-27629: a provider no longer offered is refused the same way.
     catalog.refuse_turned_off(provider, ModelKeyRefusedError)
+    SENT_KEY_REMOVAL.refuse_unusable(key, ModelKeyRefusedError)
     # Credentials-page updates an earlier change could not apply go first, in order.
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
@@ -728,10 +733,7 @@ def refuse_last_usable(provider: str) -> None:
     leave none is refused before anything changes, in the terminal and for any
     other caller of :func:`remove_key` (OMN-20816 decision (c)).
     """
-    statuses = list_providers()
-    if not any(s.provider == provider and catalog.usable(s) for s in statuses):
-        return
-    if any(s.provider != provider and catalog.usable(s) for s in statuses):
+    if {s.provider for s in list_providers() if catalog.usable(s)} != {provider}:
         return
     label = MODEL_LABELS.get(provider, provider)
     raise LastUsableModelRefusedError(

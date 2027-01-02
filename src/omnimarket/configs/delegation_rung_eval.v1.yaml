@@ -1,21 +1,14 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
+# A local rung's backend id is read from the delegation routing record
+# (rung_eval_backends), by rung_id.
 rungs:
   - rung_id: lab-201
     kind: local
-    base_url_env: RUNG_EVAL_LAB_201_BASE_URL
-    model_env: RUNG_EVAL_LAB_201_MODEL
-    api_key_env: null
   - rung_id: lab-202
     kind: local
-    base_url_env: RUNG_EVAL_LAB_202_BASE_URL
-    model_env: RUNG_EVAL_LAB_202_MODEL
-    api_key_env: null
-  - rung_id: planner-200
-    kind: planner
-    base_url_env: RUNG_EVAL_PLANNER_200_BASE_URL
-    model_env: RUNG_EVAL_PLANNER_200_MODEL
-    api_key_env: null
+  # OMN-28910: the planner-200 rung is removed: no declared backend serves it, and
+  # another server's answers recorded under its label would not measure it.
   # OMN-20173: the cloud-glm rung is removed. The nightly eval called z.ai's
   # GLM Coding Plan directly, which the plan's terms bar (knowledge-base-internal
   # reference/zai-glm-coding-plan-terms.md, OMN-20154).

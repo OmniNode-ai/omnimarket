@@ -1,0 +1,103 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28875
+title: "Every coding job of the engine leaves one row on the ledger with its attempts and checks"
+summary: "A code job that ends publishes one traced event after the ended event, with every attempt in order (number, run, model, tokens, how it ended) and every check (name, result, time); a call that was started and ended in an error is one of them, an error before any call is none; an interrupted job that is resumed publishes one further traced event for its next segment, with only its own calls and checks, so segment, turn and attempt name one call and the row of the last segment states how the job stands; a failed publish never costs the job its result and the two older events are unchanged. The delegation mirror recognises the traced event and answers one STATUS row that names step, run, outcome, attempts, models, tokens, checks, lane and ticket, with no text of the job in it; the same event twice becomes the same row and two segments become two rows. Not covered: a process that dies between a call and its receipt, and the older ended event, which stays that of the first segment. AC3, the integrated read-back on the lab host, stays open."
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28875-trace-event:
+      - label: AC1
+        criterion_hash: "sha256:0409db5635518112d8d7b60a698404339ab5dacfed88a09f13b3a29d4652731b"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
+    dod-omn28875-every-started-call:
+      - label: AC1
+        criterion_hash: "sha256:0409db5635518112d8d7b60a698404339ab5dacfed88a09f13b3a29d4652731b"
+        proposed_by: lane=q-rsd-tracelost-0228
+        accepted_by: lane=q-rsd-traceread7-0442
+        accepted_at: "2027-01-01T10:25:43Z"
+    dod-omn28875-ledger-row:
+      - label: AC2
+        criterion_hash: "sha256:ad0234926c3594b5a160830985da5710329e2f2ae433cbd66c4aa1917c16bfa7"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
+    dod-omn28875-sender-receiver-together:
+      - label: AC1
+        criterion_hash: "sha256:0409db5635518112d8d7b60a698404339ab5dacfed88a09f13b3a29d4652731b"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
+      - label: AC2
+        criterion_hash: "sha256:ad0234926c3594b5a160830985da5710329e2f2ae433cbd66c4aa1917c16bfa7"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
+requirements:
+  - id: req-code-job-trace-row
+    statement: One traced event per run of a code job, a resume being a run of its own, and one ledger row from each. Its checks are the last whole suite of that run and, apart from it, every other check that ran, with the turn it ran after; a formatter run is no check.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: a job that ends sends one trace event with every attempt in order and every check, a failed send never costs the job its result, and the two older events stay byte for byte as they were -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -q -k code_job_trace turns red when an attempt is missing"
+      - id: AC2
+        statement: "AC2: isolated: one trace event becomes one row that names step, run, outcome, attempts, models, tokens, checks, lane and ticket, the same event twice becomes the same row, and no text of the job stands in it -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_bus_mirror -q -k code_job_trace_row turns red when a check is missing in the row"
+evidence_requirements:
+  - kind: tests
+    description: Run the two falsifier suites of the ticket.
+    command: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator tests/unit/nodes/node_work_ledger_bus_mirror -q --no-cov -n 0 -p no:randomly -k code_job_trace
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28875-trace-event
+    description: The traced event carries every attempt in order and every check, a resumed segment carries only its own, a failed publish keeps the job's result, and the two older events stay as they were.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -n 0 -p no:randomly -k code_job_trace
+        cwd: .
+  - id: dod-omn28875-ledger-row
+    description: One traced event becomes one row naming step, run, outcome, attempts, models, tokens, checks, lane and ticket; the same event twice is the same row.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror -q --no-cov -n 0 -p no:randomly -k code_job_trace_row
+        cwd: .
+  - id: dod-omn28875-sender-receiver-together
+    description: The bytes the announcer publishes at the end of a job with two attempts and two checks go unchanged through the mirror's handle_payload, and the row holds exactly those attempts and checks.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_code_job_trace_end_to_end.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28875-every-started-call
+    description: A delegate call that was started and raised keeps its place with the call asked before it, an error before any call adds none, and a prompt file that cannot be removed does not replace the answer.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegated_code_edit/test_loop_ports.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28875-integration-proof
+    description: Run the traced-event suites at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28875 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator tests/unit/nodes/node_work_ledger_bus_mirror -q --no-cov -n 0 -p no:randomly -k code_job_trace'
+        cwd: .

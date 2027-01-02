@@ -20,6 +20,18 @@ context:
         proposed_by: lane=q-rsd-marketorigin-2000
         accepted_by: lane=q-rsd-marketoriginread-2330
         accepted_at: "2026-12-31T01:05:14Z"
+    dod-omn28794-recombined-no-record:
+      - label: AC2
+        criterion_hash: "sha256:51b297cc628d2c76f22047d8eb1fdc772dd10678ea40cb0448699d6c3ec307a6"
+        proposed_by: lane=q-rsd-shrinkjoin2-0620
+        accepted_by: lane=q-rsd-shrinkread2-1110
+        accepted_at: "2026-12-31T11:54:30Z"
+    dod-omn28794-refused-keeps-origin:
+      - label: AC2
+        criterion_hash: "sha256:51b297cc628d2c76f22047d8eb1fdc772dd10678ea40cb0448699d6c3ec307a6"
+        proposed_by: lane=q-rsd-shrinkjoin2-0620
+        accepted_by: lane=q-rsd-shrinkread2-1110
+        accepted_at: "2026-12-31T11:54:30Z"
 requirements:
   - id: req-omn28794-answer-origin
     statement: A receipt names the origin of an answer only as the reply itself reported it.
@@ -49,6 +61,30 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q -k 'receipt_names_answer_origin and not in_process_command'"
+        cwd: .
+  - id: dod-omn28794-recombined-no-record
+    description: >-
+      A recombined answer carries no record of the rejected reply: the shrink path's accepted whole sets no raw record
+      on the result and none on the receipt's evidence block. AC2 accepted by a second reader at head
+      4360e58cd5b1d537a986bff3739c2087456ef37b.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q -k recombined_whole_carries_no_record
+        cwd: .
+  - id: dod-omn28794-refused-keeps-origin
+    description: >-
+      A failed run reached after a reply still carries that reply's record, and an earlier draft it hands back keeps its
+      own record rather than a later reply's. AC2 accepted by a second reader at head
+      4360e58cd5b1d537a986bff3739c2087456ef37b.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q -k 'keeps_first_reply or returned_draft_keeps_its_own_record'"
         cwd: .
   - id: dod-omn28794-deploy-head-content
     description: >-

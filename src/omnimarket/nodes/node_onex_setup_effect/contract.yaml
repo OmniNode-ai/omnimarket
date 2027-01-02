@@ -171,6 +171,10 @@ tui_bounds:
   gate_seconds: 3.0
   update_poll_seconds: 0.4
   tests_poll_seconds: 2.0
+  # How often a model server's row reads whether this computer is connected (OMN-28703).
+  own_computer_look_seconds: 1.0
+  # How long onex may take to end by itself once its window has closed (OMN-26620 AC186).
+  hung_up_seconds: 5
   # The window /update: how often it looks for running tasks, how long a question must have been
   # read before enter answers it, how long a task of another window is waited for at the switch,
   # and the bytes a second below which a long load is called slow (OMN-26620 AC231 to AC233).
@@ -253,11 +257,21 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command"
         class: "HandlerOnexCommand"
       description: "Runs the installed onex for the TUI: palette commands, delegations and setup, streamed or captured; a cancelled run stops its process."
+    - operation: "cloud_call_failure_line"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_call_failure"
+        class: "HandlerCloudCallFailure"
+      description: "OMN-27629 AC7: the one line for a failed cloud call; for a gateway that does not answer, by whether the task was sent or accepted."
+    - operation: "cloud_failure_cause"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_failure_cause"
+        class: "HandlerCloudFailureCause"
+      description: "OMN-27629 AC7: why a cloud task that ran has failed, and the one line that says it in the CLI, the TUI and Claude Code."
     - operation: "tui_account_watch"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch"
         class: "HandlerSetupAccountWatch"
-      description: "OMN-27629 AC13: what the TUI does when another window signed in or out, or switched environment."
+      description: "OMN-27629 AC13: what the TUI does when another window signed in or out, or switched environment, and what it says when the person is gone."
     - operation: "tui_settings_page"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page"
@@ -283,6 +297,46 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key"
         class: "HandlerSetupCloudKey"
       description: "OMN-27629 AC16: offers a provider key that passed its test for the cloud too, and sends it on a yes."
+    - operation: "tui_provider_rows"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_provider_rows"
+        class: "HandlerSetupProviderRows"
+      description: "OMN-26620: the rows of the provider list on /config, for a search."
+    - operation: "tui_cloud_places"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_places"
+        class: "HandlerSetupCloudPlaces"
+      description: "OMN-28737: what /config says about a provider and the cloud, and the offer after a passed test."
+    - operation: "tui_save_on_its_way"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_on_its_way"
+        class: "HandlerSetupSaveOnItsWay"
+      description: "OMN-28737: from a yes in the middle of a test on, Esc does not stop the save."
+    - operation: "tui_cloud_end"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_end"
+        class: "HandlerSetupCloudEnd"
+      description: "OMN-28737: reads from a command's output how the cloud part of a change of models ended."
+    - operation: "tui_undo_removal"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_undo_removal"
+        class: "HandlerSetupUndoRemoval"
+      description: "OMN-28737: a removed model that is put back goes to the cloud too, and the page says how that ended."
+    - operation: "tui_header_text"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_header_text"
+        class: "HandlerSetupHeaderText"
+      description: "OMN-26620: the two header rows, with the version, the model and the folder."
+    - operation: "tui_stored_status"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_stored_status"
+        class: "HandlerSetupStoredStatus"
+      description: "OMN-26620: a found model that is set up already shows its stored status."
+    - operation: "tui_computer_on_page"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_computer_on_page"
+        class: "HandlerSetupComputerOnPage"
+      description: "OMN-28737 AC10: shows what an account will see of this computer before its first list leaves."
     - operation: "tui_same_cloud"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_same_cloud"
@@ -293,6 +347,11 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer"
         class: "HandlerSetupKeyAnswer"
       description: "OMN-27629 AC16: reads the cloud's answer to a provider key, and says a refusal in the server's words without the key, or that the key may or may not be saved."
+    - operation: "tui_own_computer"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_own_computer_cli"
+        class: "HandlerSetupOwnComputer"
+      description: "OMN-28703: connects this computer from a model server's row, so that it answers cloud tasks, and disconnects it."
     - operation: "tui_result_line"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_result_line"

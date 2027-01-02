@@ -137,6 +137,7 @@ def sweep(fake: host_units.Runner, tmp_path: Path) -> host_units.HostUnitsSweep:
         local_command=["python"],
         local_names=["driver"],
         roots=["/srv/registry"],
+        reach=["h1", "h2"],
     )
 
 
@@ -369,6 +370,9 @@ def reconcile(
     monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", ledger_name)
     fake = Recorded()
     monkeypatch.setattr(host_units, "run_bounded", fake)
+    monkeypatch.setattr(
+        host_units, "read_reach", lambda *_a, **_k: (frozenset({"h1", me}), "")
+    )
     out = tmp_path / "rows"
     writer = tmp_path / "append.py"
     writer.write_text(
@@ -921,6 +925,7 @@ def test_the_units_contract_holds_the_declared_sweep_policy() -> None:
     assert REAL_POLICY.excluded_roles == ("launcher",)
     assert REAL_POLICY.installable_kinds == ("registry_module_tick",)
     assert REAL_POLICY.protected == {
+        *REAL_POLICY.carries_other_work["ordered_steps"],
         "lab-rollout",
         "stability-rollout",
         "stability-refresh-serve-systemd",
@@ -933,5 +938,6 @@ def test_the_units_contract_holds_the_declared_sweep_policy() -> None:
         "temporal-worker-systemd",
         "agent-message-relay-systemd",
         "test-selector-collect-serve-systemd",
+        "host-disk-evict-serve-systemd",
         "k3s-agent-systemd",
     }

@@ -1,0 +1,167 @@
+{
+ "skill_name": "node_dod_verify",
+ "node_name": "node_dod_verify",
+ "status": "failed",
+ "correlation_id": "ba07a35a-803b-4924-a9ca-bc76554eaea9",
+ "run_id": "396b5386-624d-40e8-b268-460fff7feda3",
+ "exit_code": 1,
+ "result_model": "omnibase_infra.cli.model_receipt_runtime_summary.ModelReceiptRuntimeSummary",
+ "result": {
+  "terminal_payload": {
+   "ticket_id": "OMN-18892",
+   "status": "skipped",
+   "total_checks": 9,
+   "verified_count": 8,
+   "failed_count": 0,
+   "skipped_count": 1,
+   "superseded_count": 0,
+   "non_probative_count": 0,
+   "checks": [
+    {
+     "evidence_id": "dod-omn18892-ac1-derived-scope",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC1"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac2-no-unsuffixed-reach",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC2"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac3-no-existing-role-altered",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC3"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac4-bounded-identity",
+     "status": "skipped",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC4"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac5-forward-migration-targets",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC5"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac6-unset-identical",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC6"
+     ]
+    },
+    {
+     "evidence_id": "durable_gate::receipt_tracked",
+     "status": "verified",
+     "proof_class": "indeterminate",
+     "binds_ac": []
+    },
+    {
+     "evidence_id": "durable_gate::contract_cites_merge_commit",
+     "status": "verified",
+     "proof_class": "indeterminate",
+     "binds_ac": []
+    },
+    {
+     "evidence_id": "durable_gate::contract_on_occ_main",
+     "status": "verified",
+     "proof_class": "indeterminate",
+     "binds_ac": []
+    }
+   ]
+  },
+  "handler_result": {
+   "ticket_id": "OMN-18892",
+   "status": "skipped",
+   "total_checks": 9,
+   "verified_count": 8,
+   "failed_count": 0,
+   "skipped_count": 1,
+   "superseded_count": 0,
+   "non_probative_count": 0,
+   "checks": [
+    {
+     "evidence_id": "dod-omn18892-ac1-derived-scope",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC1"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac2-no-unsuffixed-reach",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC2"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac3-no-existing-role-altered",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC3"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac4-bounded-identity",
+     "status": "skipped",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC4"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac5-forward-migration-targets",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC5"
+     ]
+    },
+    {
+     "evidence_id": "dod-omn18892-ac6-unset-identical",
+     "status": "verified",
+     "proof_class": "behavior",
+     "binds_ac": [
+      "AC6"
+     ]
+    },
+    {
+     "evidence_id": "durable_gate::receipt_tracked",
+     "status": "verified",
+     "proof_class": "indeterminate",
+     "binds_ac": []
+    },
+    {
+     "evidence_id": "durable_gate::contract_cites_merge_commit",
+     "status": "verified",
+     "proof_class": "indeterminate",
+     "binds_ac": []
+    },
+    {
+     "evidence_id": "durable_gate::contract_on_occ_main",
+     "status": "verified",
+     "proof_class": "indeterminate",
+     "binds_ac": []
+    }
+   ]
+  }
+ }
+}
