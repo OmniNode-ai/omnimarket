@@ -28,6 +28,7 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.lab_work.bus import DEFAULT_MAX_COMMAND_AGE_SECONDS
 from omnimarket.models.lab_test_harness import (
     EnumLabTestHarnessKind,
     EnumLabTestHarnessReadingState,
@@ -255,8 +256,16 @@ class HandlerLabTestHarnessEffect:
         started = self._now()
         chain = self._open_chain(overlay, request.run_id, planted=False)
         outcomes: list[ModelLabTestHarnessCaseOutcome] = []
+        # A pool host takes commands in turn and may start one that has waited up to
+        # that age, so the run waits that long for a receipt too (OMN-23588).
+        waits = overlay.model_copy(
+            update={
+                "receipt_slack_seconds": overlay.receipt_slack_seconds
+                + DEFAULT_MAX_COMMAND_AGE_SECONDS
+            }
+        )
         try:
-            async with opener(overlay) as runner:
+            async with opener(waits) as runner:
                 for case in overlay.cases:
                     outcomes.append(
                         await self.run_case(runner, case, request.run_id, overlay.lane)

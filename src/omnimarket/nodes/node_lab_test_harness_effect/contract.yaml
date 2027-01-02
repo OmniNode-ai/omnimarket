@@ -53,7 +53,7 @@ descriptor:
   node_archetype: effect
   purity: effectful
   idempotent: true
-  timeout_ms: 900000
+  timeout_ms: 2700000
   runtime_profiles: [effects]
 terminal_event: onex.evt.omnimarket.lab-test-harness-read.v1
 event_bus:
@@ -72,7 +72,7 @@ externally_consumed_topics:
 schedule:
   unit_name: onex-central-test-harness
   state_directory: .onex_state/lab-test-harness
-  timeout_seconds: 900
+  timeout_seconds: 2700
   boot_delay: 120s
   randomized_delay: 30s
   persistent: true
