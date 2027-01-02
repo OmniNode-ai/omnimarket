@@ -83,6 +83,7 @@ def _limits(**changed: Any) -> dict[str, Any]:
         "outside_lifetime_minutes": 1500,
         "look_every_seconds": 60,
         "price_micro_usd_per_minute": 5000,
+        "cost_micro_usd_per_day": 1_000_000_000_000,
         "keep_minutes": 60,
         "workflow": {
             "sleep_seconds": 20,

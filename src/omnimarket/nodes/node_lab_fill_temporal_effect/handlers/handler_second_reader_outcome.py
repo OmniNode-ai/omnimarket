@@ -16,6 +16,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
+    ModelSecondReaderLine,
     ModelSecondReaderOutcome,
     ModelSecondReaderOutcomeRequest,
 )
@@ -50,21 +51,41 @@ class HandlerSecondReaderOutcome:
                 accepted.add(pr)
             return found
 
-        result = second_reader_lines(
-            read, request.read_delivers, carried, held=holder, settled=settled
-        )
-        text = "".join(f"{line.raw}\n" for line in result.lines)
+        # A dry read counts every waiting head, even when this pass has no places.
+        bound = len(read.drafts) if request.dry_run else read.max_lines
+        lines: list[ModelSecondReaderLine] = []
+        unread: list[str] = []
+        for rows in (request.priority_rows, read.rows):
+            result = second_reader_lines(
+                read.model_copy(update={"rows": rows, "max_lines": bound - len(lines)}),
+                request.read_delivers,
+                carried,
+                held=holder,
+                settled=settled,
+            )
+            lines.extend(result.lines)
+            unread.extend(result.unread)
+        eligible = len(lines)
+        if request.dry_run:
+            return ModelSecondReaderOutcome(
+                eligible=eligible,
+                would_load=min(eligible, read.max_lines),
+                unread=tuple(unread),
+            )
+        text = "".join(f"{line.raw}\n" for line in lines)
         refused = request.load(text) if text else ()
         for each in refused:
             sys.stderr.write(f"lane-queue SECOND-READER-REFUSED {each.reason}\n")
         # A refused line has its own ledger row; it is settled too, so a head is answered once.
-        for line in result.lines:
+        for line in lines:
             request.settle(line.key, line.lane)
 
-        explained = {line.key.partition("@")[0] for line in result.lines}
-        explained |= {why.partition(": ")[0] for why in result.unread}
+        explained = {line.key.partition("@")[0] for line in lines}
+        explained |= {why.partition(": ")[0] for why in unread}
         passed_over: list[str] = []
-        for pr, (named_head, _, _) in asked(read.rows, read.phrase).items():
+        for pr, (named_head, _, _) in asked(
+            (*request.priority_rows, *read.rows), read.phrase
+        ).items():
             facts = read.drafts.get(pr, ModelSecondReaderDraft())
             waiting = (
                 facts.state.upper() == "OPEN"
@@ -88,11 +109,13 @@ class HandlerSecondReaderOutcome:
 
         not_stored = {each.lane for each in refused}
         return ModelSecondReaderOutcome(
-            loaded=tuple(x.lane for x in result.lines if x.lane not in not_stored),
+            eligible=eligible,
+            would_load=eligible,
+            loaded=tuple(x.lane for x in lines if x.lane not in not_stored),
             refused=tuple(f"{each.lane}: {each.reason}" for each in refused),
             held=tuple(f"{pr}: held by {who}" for pr, who in held.items()),
             passed_over=tuple(passed_over),
-            unread=result.unread,
+            unread=tuple(unread),
         )
 
 

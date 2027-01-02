@@ -178,7 +178,7 @@ def test_no_census_preserves_containers_and_runs_prunes(tmp_path: Path) -> None:
         in result.errors
     )
     assert not any(call[1] == "rm" for call in docker.calls)
-    assert {step.step for step in result.steps} == {"images", "build_cache", "volumes"}
+    assert {step.step for step in result.steps} == {"images", "build_cache"}
 
 
 @pytest.mark.parametrize("absolute", [False, True])

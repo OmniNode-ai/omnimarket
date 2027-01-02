@@ -308,7 +308,7 @@ def test_work_drive_state_from_rows_refused_verdict_is_refused() -> None:
     answer = ask((WRITTEN, refused))
     assert answer.reader.reason == "refused"
     assert (answer.step.due, answer.step.reason, answer.owner) == (
-        False,
+        True,
         "refused",
         "writer",
     )
@@ -421,6 +421,134 @@ def test_work_drive_state_from_rows_too_short_head_is_refused(head: str) -> None
         now(head=head)
 
 
+REFUSED = ModelWorkRow(
+    stamp="2026-12-31T04:10:00Z",
+    row_id="r05",
+    kind="TERMINAL",
+    lane="read-one",
+    outcome="done",
+    head=HEAD,
+    verdict="refused",
+)
+
+
+def claim(lane: str, stamp: str, *, ended: bool) -> ModelWorkRow:
+    return ModelWorkRow(
+        stamp=stamp,
+        row_id=f"claim-{lane}",
+        kind="CLAIM",
+        lane=lane,
+        outcome=None,
+        head=None,
+        verdict=None,
+        lane_ended=ended,
+    )
+
+
+def test_work_drive_next_step_refused_head_wants_a_writer() -> None:
+    answer = ask((WRITTEN, REFUSED))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "refused",
+        "writer",
+    )
+    assert answer.obligation_id != ask((WRITTEN,)).obligation_id
+
+
+def test_work_drive_next_step_refused_head_no_writer_ended_still_wants_a_writer() -> (
+    None
+):
+    """The only end at this head is a refusal: the head needs a repair although no row names who wrote it."""
+    answer = ask((REFUSED,))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "refused",
+        "writer",
+    )
+    assert answer.reader.writer is None
+
+
+def test_work_drive_next_step_refused_head_with_a_live_writer_is_claimed() -> None:
+    live = claim("fix-one", "2026-12-31T05:00:00Z", ended=False)
+    answer = ask((WRITTEN, REFUSED, live))
+    assert (answer.step.due, answer.step.reason) == (False, "claimed")
+
+
+def test_work_drive_next_step_writer_that_died_wants_a_writer_again() -> None:
+    dead = claim("fix-one", "2026-12-31T05:00:00Z", ended=True)
+    answer = ask((WRITTEN, REFUSED, dead))
+    assert (answer.step.due, answer.step.reason) == (True, "refused")
+
+
+def test_work_drive_next_step_refusal_of_an_old_head_wants_nobody_new() -> None:
+    answer = ask((WRITTEN, REFUSED), now(head=NEXT_HEAD))
+    assert (answer.step.due, answer.step.reason) == (False, "head_moved")
+
+
+def test_work_drive_next_step_red_check_wants_a_writer_not_a_reader() -> None:
+    answer = ask((WRITTEN,), now(draft=False, required_red=True))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "check_red",
+        "writer",
+    )
+
+
+@pytest.mark.parametrize("draft", [True, None])
+def test_work_drive_next_step_red_check_of_a_draft_wants_a_reader_not_a_writer(
+    draft: bool | None,
+) -> None:
+    """A draft's required checks are red until it is marked ready, so they say nothing about a repair."""
+    answer = ask((WRITTEN,), now(draft=draft, required_red=True))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "reader_due",
+        "reader",
+    )
+
+
+def test_work_drive_next_step_red_check_with_no_row_wants_a_writer() -> None:
+    answer = ask((), now(draft=False, required_red=True))
+    assert (answer.step.due, answer.step.reason) == (True, "check_red")
+    assert answer.obligation_id is not None
+
+
+def test_work_drive_next_step_red_check_with_a_live_lane_is_claimed() -> None:
+    live = claim("fix-one", "2026-12-31T05:00:00Z", ended=False)
+    answer = ask((WRITTEN, live), now(draft=False, required_red=True))
+    assert (answer.step.due, answer.step.reason) == (False, "claimed")
+
+
+@pytest.mark.parametrize("unread", [{"fresh": False}, {"holds": None}])
+def test_work_drive_next_step_red_check_of_an_unread_change_is_not_due(
+    unread: dict[str, object],
+) -> None:
+    answer = ask((), now(draft=False, required_red=True, **unread))
+    assert answer.step.due is False
+
+
+def test_work_drive_next_step_red_check_of_a_held_change_is_held() -> None:
+    answer = ask((WRITTEN,), now(draft=False, required_red=True, holds=("stop",)))
+    assert (answer.step.due, answer.step.reason) == (False, "held")
+
+
+def test_work_drive_next_step_one_writer_key_for_refusal_and_red() -> None:
+    assert (
+        ask((WRITTEN, REFUSED)).obligation_id
+        == ask((WRITTEN, REFUSED), now(draft=False, required_red=True)).obligation_id
+    )
+
+
+def test_work_drive_next_step_blocked_writer_goes_to_the_orchestrator() -> None:
+    blocked = row("20:22:40", "r02", outcome="blocked")
+    answer = ask((START, blocked))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        False,
+        "writer_blocked",
+        "orchestrator",
+    )
+
+
 @pytest.mark.parametrize("verdict", ["REFUSED", "Refused"])
 def test_work_drive_state_from_rows_refused_in_any_case_goes_to_the_writer(
     verdict: str,
@@ -429,7 +557,7 @@ def test_work_drive_state_from_rows_refused_in_any_case_goes_to_the_writer(
     answer = ask((WRITTEN, refused))
     assert answer.reader.reason == "refused"
     assert (answer.step.due, answer.step.reason, answer.owner) == (
-        False,
+        True,
         "refused",
         "writer",
     )
@@ -460,6 +588,20 @@ def test_work_drive_state_from_rows_head_of_a_row_that_ends_nothing_is_not_taken
     )
     reader = ask((WRITTEN, beat)).reader
     assert (reader.reason, reader.head) == ("reader_needed", HEAD)
+
+
+@pytest.mark.parametrize("verdict", ["REFUSED", "Refused"])
+def test_work_drive_next_step_unseen_writer_refused_in_any_case_is_refused(
+    verdict: str,
+) -> None:
+    refused = row("21:00:00", "r03", lane="read-one", verdict=verdict)
+    answer = ask((refused,))
+    assert (answer.reader.reason, answer.reader.writer) == ("refused", None)
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "refused",
+        "writer",
+    )
 
 
 @pytest.mark.parametrize(
@@ -535,6 +677,20 @@ def test_work_drive_state_from_rows_recorded_late_row_of_an_older_head(
     assert (answer.step.due, answer.step.reason) == (True, "reader_due")
 
 
+def test_work_drive_next_step_late_reading_of_an_old_head_keeps_the_writer_step() -> (
+    None
+):
+    repaired = row("21:00:00", "r03", lane="fix-one", head=NEXT_HEAD)
+    refused = row("21:30:00", "r04", lane="read-one", head=NEXT_HEAD, verdict="refused")
+    late = row("22:00:00", "r05", lane="read-two", verdict="accepted")
+    answer = ask((WRITTEN, repaired, refused, late), now(head=NEXT_HEAD))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "refused",
+        "writer",
+    )
+
+
 def test_work_drive_state_from_rows_no_end_at_the_live_head_folds_the_newest_end() -> (
     None
 ):
@@ -558,6 +714,109 @@ def test_work_drive_state_from_rows_row_that_ends_nothing_does_not_name_the_head
     )
     answer = ask((WRITTEN, beat), now(head=NEXT_HEAD))
     assert (answer.reader.head, answer.step.reason) == (HEAD, "head_moved")
+
+
+def lane_end(lane: str, stamp: str) -> ModelWorkRow:
+    return ModelWorkRow(
+        stamp=stamp,
+        row_id=f"end-{lane}-{stamp}",
+        kind="TERMINAL",
+        lane=lane,
+        outcome="done",
+        head=None,
+        verdict=None,
+    )
+
+
+@pytest.mark.parametrize("stamp", ["2026-12-31T03:00:00Z", "2026-12-31T04:10:00Z"])
+def test_work_drive_next_step_claim_of_a_lane_that_ended_is_released(
+    stamp: str,
+) -> None:
+    taken = claim("read-one", stamp, ended=False)
+    answer = ask((WRITTEN, taken, REFUSED))
+    assert (answer.step.due, answer.step.reason) == (True, "refused")
+    red = ask((WRITTEN, taken, REFUSED), now(draft=False, required_red=True))
+    assert (red.step.due, red.step.reason) == (True, "refused")
+
+
+def test_work_drive_next_step_newest_end_of_a_lane_releases_its_claim() -> None:
+    rows = (
+        WRITTEN,
+        REFUSED,
+        claim("fix-one", "2026-12-31T05:00:00Z", ended=False),
+        lane_end("fix-one", "2026-12-31T06:00:00Z"),
+        lane_end("fix-one", "2026-12-31T04:00:00Z"),
+    )
+    answer = ask(rows)
+    assert (answer.step.due, answer.step.reason) == (True, "refused")
+
+
+def test_work_drive_next_step_claim_after_the_lanes_end_still_holds() -> None:
+    rows = (
+        WRITTEN,
+        REFUSED,
+        claim("read-one", "2026-12-31T05:00:00Z", ended=False),
+    )
+    answer = ask(rows)
+    assert (answer.step.due, answer.step.reason) == (False, "claimed")
+
+
+def test_work_drive_next_step_red_check_of_a_blocked_writer_gets_no_new_writer() -> (
+    None
+):
+    blocked = row("20:22:40", "r02", outcome="blocked")
+    answer = ask((START, blocked), now(draft=False, required_red=True))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        False,
+        "writer_blocked",
+        "orchestrator",
+    )
+
+
+def test_work_drive_next_step_only_a_claim_row_holds_the_writer_step() -> None:
+    beat = row(
+        "23:00:00", "r03", kind="STATUS", lane="fix-one", outcome=None, head=None
+    )
+    assert ask((WRITTEN, REFUSED, beat)).step.reason == "refused"
+
+
+def test_work_drive_next_step_red_check_of_a_merged_change_is_closed() -> None:
+    merged = now(state=EnumChangeState.MERGED, draft=False, required_red=True)
+    answer = ask((WRITTEN,), merged)
+    assert (answer.step.due, answer.step.reason) == (False, "closed")
+
+
+@pytest.mark.parametrize("unread", [{"head": None}, {"state": None}])
+def test_work_drive_next_step_red_check_with_no_head_or_state_is_not_due(
+    unread: dict[str, object],
+) -> None:
+    answer = ask((), now(draft=False, required_red=True, **unread))
+    assert answer.step.due is False
+
+
+@pytest.mark.parametrize(
+    ("older", "newest", "reason"),
+    [("accepted", "refused", "refused"), ("refused", "accepted", "writer_unseen")],
+)
+def test_work_drive_state_from_rows_newest_verdict_of_an_unseen_writer_decides(
+    older: str, newest: str, reason: str
+) -> None:
+    first = row("21:00:00", "r03", lane="read-one", verdict=older)
+    second = row("22:00:00", "r04", lane="read-two", verdict=newest)
+    assert ask((first, second)).reader.reason == reason
+
+
+def test_work_drive_state_from_rows_blocked_is_a_finish_when_the_words_say_so() -> None:
+    blocked = row("20:22:40", "r02", outcome="blocked")
+    answer = ask((blocked,), words=frozenset({"done", "blocked"}))
+    assert answer.reader.reason == "reader_needed"
+
+
+def test_work_drive_next_step_writer_key_is_only_for_a_due_writer_step() -> None:
+    failed = row("20:22:40", "r02", outcome="failed")
+    answer = ask((failed,))
+    assert (answer.step.due, answer.owner) == (False, "writer")
+    assert answer.obligation_id == ask((WRITTEN,)).obligation_id
 
 
 def test_work_drive_state_from_rows_end_row_with_no_head_folds_nothing() -> None:

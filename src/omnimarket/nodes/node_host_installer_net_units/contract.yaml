@@ -142,6 +142,11 @@ nut_low_battery:
     - "    ignorelb"
     - "    override.battery.charge.low = {charge_low_percent}"
     - "    override.battery.runtime.low = {runtime_low_seconds}"
+# A server restarted with its card gone serves from the processor and still answers its health check; with this line it does not start.
+card_guard:
+  variable: CUDA_VISIBLE_DEVICES
+  no_card_values: ["", "-1"]
+  command: /usr/bin/nvidia-smi --id={card} --query-gpu=uuid --format=csv,noheader
 # A GPU's power limit (OMN-28167) is an operating limit: only the settings store holds it (`gpu_power_limits`, by host and
 # card name). The units file names each card with a `name_prefix` value; the pin of the file is checked first, then the
 # matching `watts_prefix` value is taken from the store, whatever number the file carries. A card with none there is refused.

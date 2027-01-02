@@ -30,6 +30,14 @@ NOW = datetime.now(UTC) - timedelta(hours=1)
 SINCE = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+@pytest.fixture(autouse=True)
+def _times_of_this_test() -> None:
+    """Take the time when the test runs: one taken at load ages past the limit."""
+    global NOW, SINCE
+    NOW = datetime.now(UTC) - timedelta(hours=1)
+    SINCE = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class _Tick:
     def __init__(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.home = home

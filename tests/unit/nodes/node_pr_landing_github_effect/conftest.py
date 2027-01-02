@@ -6,10 +6,16 @@ The final check before a write honours the orchestrator contract's mode, whose
 shipped defaults send no write.
 """
 
+import time
+from datetime import UTC, datetime
+
 import pytest
 
 from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
     handler_pr_landing_github as handler_module,
+)
+from tests.unit.nodes.node_pr_landing_github_effect import (
+    test_pr_landing_window_road_omn_28609 as road,
 )
 
 
@@ -26,3 +32,9 @@ def _ordinary_merge_lane(monkeypatch: pytest.MonkeyPatch) -> None:
     The contract ships ``windowed``; a window test overrides this fixture.
     """
     monkeypatch.setattr(handler_module, "read_merge_lane", lambda: "ordinary")
+
+
+@pytest.fixture(autouse=True)
+def _judgment_made_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The handler judges a goal's age on the real clock; stamp it for this test."""
+    monkeypatch.setattr(road, "JUDGED_AT", datetime.fromtimestamp(time.time(), UTC))

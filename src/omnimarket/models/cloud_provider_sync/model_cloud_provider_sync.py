@@ -8,12 +8,12 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
-from omnimarket.models.model_contract_section_layering import (
-    lay_contract_section_under,
-)
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
+from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
     EnumCloudSyncStatus,
     EnumCloudSyncWhy,
+)
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
 )
 
 __all__ = [
@@ -49,8 +49,12 @@ class ModelCloudProviderSyncSettings(_Frozen):
 
     enabled: bool
     timeout_seconds: float = Field(gt=0)
+    #: For a list of providers on the screen, which must not wait long.
+    show_timeout_seconds: float = Field(gt=0)
     read_back_tries: int = Field(ge=1)
     read_back_wait_seconds: float = Field(ge=0)
+    #: How long one onex waits for another that writes to the same small file.
+    keep_wait_seconds: float = Field(gt=0)
     #: Providers that are an address the person gives, not a hosted service.
     address_providers: frozenset[str]
     routes: dict[str, ModelCloudRoute]
@@ -67,6 +71,8 @@ class ModelCloudProviderListRequest(_Frozen):
     environment: str = Field(min_length=1)
     #: The providers set up on this computer, in the order onex shows them.
     here: tuple[str, ...] = ()
+    #: A person waits for the answer: each request gets ``show_timeout_seconds``.
+    soon: bool = False
 
 
 class ModelCloudProvider(_Frozen):

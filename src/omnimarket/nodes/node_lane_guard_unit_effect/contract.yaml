@@ -30,7 +30,9 @@ description: >
   from the settings store (the cap the lane host pool counts), or with that cap unread, is a typed
   refusal. A launcher takes the same admission in the foreground with
   python -m omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_start
-  [--host-name H] run <guard program run flags> -- <command>, which exits 75 on a refusal.
+  [--host-name H] run <guard program run flags> -- <command>, which exits 75 on a refusal. write_fence
+  runs a lane's command so the kernel refuses every write outside the lane's own folders and the paths
+  declared for its host, and names each refused write in the guard's end record.
 input_model:
   name: "ModelLaneGuardUnitRequest"
   module: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit"
@@ -53,6 +55,51 @@ handler_routing:
         module: "omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_lane_guard_unit"
       input_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit.ModelLaneGuardUnitRequest"
       output_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit.ModelLaneGuardUnitResult"
+    - operation: "write_fence"
+      handler:
+        name: "HandlerWriteFence"
+        module: "omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_write_fence"
+      input_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_write_fence.ModelWriteFenceRequest"
+      output_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_write_fence.ModelWriteFenceResult"
+# OMN-28167: the write fence of a lane. It is switched on for a host by the lane environment variable
+# ONEX_LANE_WRITE_FENCE, a JSON word list the guard program puts before the lane's command (python -m
+# ...runtime_lane_write_fence --), and by the host's row of the settings record lane_write_fence, which
+# holds the shared folders, the temp root and a path on the system drive. A host with no row runs unfenced and says so.
+# The row's closed_sockets are local service sockets the command must not reach, and socket_profile the AppArmor profile
+# that denies them (apparmor/onex-lane-sockets beside this file; a host's declared install loads it, as root). The fence
+# tries each socket after taking the profile, and starts nothing while one is not refused.
+# Nothing is started while one path of the list lies on the system drive, so the list cannot give that drive back. A lab
+# work unit takes the same fence from the same variable of its serve's environment; its runner adds --host, --store-root
+# and --temp-dir before the last "--", because a unit may set HOME and every other variable itself. Give the
+# interpreter -I in the word list, so a unit's PYTHONPATH or working folder does not choose the fence's code.
+write_fence:
+  settings_overlay_id: lane_write_fence
+  store_snapshot_root: $HOME/.local/state/onex/overlay-store
+  host_name_env: ONEX_HOST_NAME
+  unit_env: ONEX_LANE_GUARD
+  report_env: ONEX_LANE_WRITE_FENCE_REPORT
+  fenced_env: ONEX_LANE_WRITE_FENCED
+  # {cwd} is the folder the lane starts in (its run folder), {lane} its name; $VAR is the lane's own.
+  # A path whose variable is not set is left out. lane_paths are given only to a guard unit, which has a lane name.
+  own_paths: ["{cwd}", "$PYTEST_DEBUG_TEMPROOT"]
+  lane_paths: ["{cwd}.ctx", "$OMNI_HOME/omni_worktrees/{lane}"]
+  device_paths:
+    - /dev/null
+    - /dev/zero
+    - /dev/full
+    - /dev/random
+    - /dev/urandom
+    - /dev/tty
+    - /dev/ptmx
+    - /dev/pts
+    - /dev/shm
+  temp_env_names: [TMPDIR, TMP, TEMP, CLAUDE_CODE_TMPDIR]
+  max_named: 200
+  # the links one look-up follows before the name counts as a circle, as in the kernel (MAXSYMLINKS)
+  max_links: 40
+  # the first Landlock ABI that can refuse a truncate; an older kernel starts nothing
+  min_landlock_abi: 3
+  poll_ms: 100
 descriptor:
   node_archetype: effect
   purity: effectful

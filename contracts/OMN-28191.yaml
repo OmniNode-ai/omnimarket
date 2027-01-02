@@ -146,6 +146,17 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k project_folder_instructions
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-onex-0012-pins
+  description: The customer package omninode-onex 0.0.12 pins omnimarket 0.4.370 or newer, the first release that has the notes of 0.0.12
+    and every part they name, and no pin below it is accepted. This ticket's own code is whole since 0.4.369. This reads the package
+    file only; it proves no install.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -q -k "pinned_exactly or onex_012"
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28191-integration-proof
   description: The pushed head, run on a lab host, passes the whole hook suite. Hosted CI cannot reach the lab, so only the local Done
     gate runs this unbound check.

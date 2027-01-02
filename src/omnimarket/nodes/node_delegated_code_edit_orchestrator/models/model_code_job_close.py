@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.model_code_job_event import (
     EnumCodeJobFinalTests,
@@ -18,7 +18,11 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
     ModelTurnReply,
 )
 
-__all__ = ["ModelCodeJobClose", "ModelCodeJobClosed"]
+__all__ = ["ChecksWithTurn", "ModelCodeJobClose", "ModelCodeJobClosed"]
+
+
+#: A check and the number of the turn it ran after.
+ChecksWithTurn = tuple[tuple[int, ModelCheckResult], ...]
 
 
 class ModelCodeJobClose(BaseModel):
@@ -33,6 +37,11 @@ class ModelCodeJobClose(BaseModel):
     replies: tuple[ModelTurnReply, ...] = ()
     checks: tuple[ModelCheckResult, ...] = ()
     final_tests: EnumCodeJobFinalTests | None = None
+    segment: int = Field(default=1, ge=1)
+    #: The turn of the first reply; a resumed job goes on counting.
+    first_turn: int = Field(default=1, ge=1)
+    #: What ran outside ``checks``, in order, each with the number of the turn it ran after.
+    other_checks: ChecksWithTurn = ()
 
 
 class ModelCodeJobClosed(BaseModel):

@@ -1111,7 +1111,9 @@ class HandlerGithubRepoWriteEffect:
         else:
             try:
                 credential = await self._credential(
-                    request.repo, request.credential_operation
+                    request.repo,
+                    request.credential_operation,
+                    app_only=request.writer_app_only,
                 )
             except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
                 return self._preflight_refusal(
@@ -1306,14 +1308,22 @@ class HandlerGithubRepoWriteEffect:
             return f"no live claim on {request.pr_key}; pr_close needs one"
         return carried_claim_refusal(request.claim, request, now)
 
-    async def _credential(self, repo: str, operation: str) -> GithubCredential:
+    async def _credential(
+        self, repo: str, operation: str, *, app_only: bool = False
+    ) -> GithubCredential:
         """The credential one write is sent with (OMN-27927).
 
         The writer App's installation token for ``repo``, unless the contract's
         ``github_identity.personal_operations`` names ``operation`` or the App's
         refs are absent; see :mod:`omnimarket.handlers.github_app_installation_token`.
+        ``app_only`` refuses a choice of the personal token, which is then never sent.
         """
         credential = await github_credential_async(_CONTRACT_PATH, operation, repo=repo)
+        if app_only and credential.identity is not EnumGithubIdentity.APP:
+            raise GitHubAppCredentialMissingError(
+                "only the writer App may send this write, and the choice was the "
+                f"personal token ({credential.reason}); nothing is sent"
+            )
         secret = credential.token
         if credential.identity is EnumGithubIdentity.APP:
             return credential

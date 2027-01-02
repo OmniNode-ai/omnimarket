@@ -9776,6 +9776,7 @@
         "node_delegation_events_defect_scan_effect",
         "node_delegation_events_defect_scan_scheduled_effect",
         "node_delegation_receipt_verdict_compute",
+        "node_delegation_routing_reducer",
         "node_delegation_second_arm_scheduled_effect",
         "node_dev_deploy_reading_effect",
         "node_dev_identity_provision_effect",
@@ -9833,6 +9834,7 @@
         "node_landing_ready_limit_effect",
         "node_landing_temporal_workflow",
         "node_lane_fill_tick_effect",
+        "node_lane_guard_unit_effect",
         "node_lane_result_sweep_scheduled_effect",
         "node_ledger_outbox_drain_scheduled_effect",
         "node_llm_delegation_call_effect",
@@ -12829,6 +12831,7 @@
       "readers": [
         "node_beacon_trace_capture_effect",
         "node_build_loop_orchestrator",
+        "node_delegated_code_edit_orchestrator",
         "node_delegation_check_probe_effect",
         "node_generation_consumer",
         "node_jarvis_turn_capture_effect",
