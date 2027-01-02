@@ -106,6 +106,15 @@ settable_settings:
     document_model: "omnimarket.models.pr_landing_window.model_pr_landing_window_setting:ModelPrLandingWindowSetting"
     first_document: {}
     whole_document: true
+  # OMN-22871: the broker load reading's whole record (metrics source, consumer probe, bars, schedule). No key has a default, so
+  # a set writes the whole document and the model refuses a partial one. It names commands and the environment of a unit a host runs.
+  - overlay_id: node_broker_load_reading_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_broker_load_reading_effect.overlay:ModelBrokerLoadOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28247: the hosts the capture silence watch expects, each a canonical name with its aliases. The list lives only in
   # the store; the watch ends its run failed without it.
   - overlay_id: capture_expected_hosts

@@ -6,6 +6,7 @@
 # (cluster partitions, topics, shards, partitions that never carried a record), and the time a consumer
 # takes to start on a probe topic. The bars are overlay values. It writes reading rows and nothing else:
 # a reading is never a gate, a stop or an admission, and the node never changes the broker.
+# The metrics are read over ssh or with a plain HTTP GET, as the overlay's metrics_source says.
 name: node_broker_load_reading_effect
 contract_name: node_broker_load_reading_effect
 node_name: node_broker_load_reading_effect
@@ -26,8 +27,19 @@ handler:
   class: HandlerBrokerLoad
   input_model: omnimarket.nodes.node_broker_load_reading_effect.models.model_broker_load.ModelBrokerLoadCommand
 
-# HandlerBrokerLoad takes the overlay, host, metrics source, consumer probe, appender and clock as
-# constructor parameters, so the node runs through its own CLI, not handler_routing.
+# The node runs through its own CLI, which builds both handlers from the overlay; no runtime dispatches them.
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_broker_load_reading_effect.handlers.handler_broker_load:HandlerBrokerLoad
+  handlers:
+    - operation: broker_load
+      handler:
+        name: HandlerBrokerLoad
+        module: omnimarket.nodes.node_broker_load_reading_effect.handlers.handler_broker_load
+    - operation: broker_metrics_read
+      handler:
+        name: HandlerBrokerMetricsRead
+        module: omnimarket.nodes.node_broker_load_reading_effect.handlers.handler_broker_metrics_read
 
 descriptor:
   node_archetype: effect
@@ -61,6 +73,13 @@ topics:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+
+lab_proof_surface:
+  runs_by: command
+  reason: "A systemd user timer on a lab host runs this node's read verb; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one probe run there against the dev broker, which writes no row"
+    host_classes: [lab]
 
 externally_consumed_topics:
   - onex.evt.omnimarket.broker-load-written.v1
