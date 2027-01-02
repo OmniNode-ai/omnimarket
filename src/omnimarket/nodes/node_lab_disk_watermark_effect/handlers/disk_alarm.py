@@ -1,16 +1,17 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The disk alarm: one ledger row per disk fault of a host, once until the fault clears (OMN-28171).
+"""The disk alarm: one ledger message to the owner per disk fault of a host, once until the fault clears (OMN-28171).
 
 A page used to be a line in the host's own journal and an exit code: on 2026-12-22 two lab hosts had paged for hours and
-over a day, and no row, message or repair followed. Three faults now write a row on the route the inode alarm uses: a
-volume past its page mark, a volume that at its growth over the declared span passes its mark within the declared
+over a day, and no row, message or repair followed. Three faults now write a MSG row to the declared owner, on the route
+the inode alarm uses: a volume past its page mark, a volume that at its growth over the declared span passes its mark within the declared
 horizon, and a cleanup unit that is dead. A volume's row names the folder class that grew most over the span, or says
 which classes could not be measured, so its reader knows where to look first.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -20,9 +21,7 @@ from typing import NamedTuple
 import yaml
 
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
-    HISTORY_LIMIT,
     HistoryEntry,
-    dump_history,
     load_history,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
@@ -61,24 +60,6 @@ def baseline_of(
     """The newest kept reading that is at least the declared span old."""
     old = [e for e in entries if now - e[0] >= timedelta(minutes=min_span_minutes)]
     return max(old, key=lambda entry: entry[0]) if old else None
-
-
-def remember(
-    path: Path,
-    entries: Sequence[HistoryEntry],
-    now: datetime,
-    values: Mapping[str, int],
-    min_span_minutes: int,
-) -> None:
-    """Keep the baseline and what is newer, thinned so that the span always fits the history's length."""
-    spacing = timedelta(minutes=min_span_minutes / (HISTORY_LIMIT / 2))
-    if entries and timedelta(0) <= now - entries[-1][0] < spacing:
-        return
-    baseline = baseline_of(entries, now, min_span_minutes)
-    kept = [
-        e for e in entries if e[0] <= now and (baseline is None or e[0] >= baseline[0])
-    ]
-    _write_atomic(path, dump_history([*kept, (now, dict(values))][-HISTORY_LIMIT:]))
 
 
 def grower(
@@ -215,10 +196,12 @@ def undeclared_volume_faults(
 def alarm_row(
     declaration: ModelDiskAlarmDeclaration, host_name: str, fault: DiskFault, stamp: str
 ) -> str:
+    # The ledger takes an id once, and an id is the row's second and its sender: one run raises several faults in one
+    # second, on several hosts, so the sender names the host and the fault.
+    sender = f"{declaration.lane}.{host_name}.{hashlib.sha256(fault.key.encode()).hexdigest()[:8]}"
     return (
-        f"{stamp} | FRICTION | lane={declaration.lane} | ticket={declaration.ticket}"
-        f" | cost=est ~0.5 lane-hours; a full volume refuses every lane and build on the host; ({declaration.ticket})"
-        f" | owner={declaration.owner} | host={host_name} | actor={ACTOR} | {fault.text}"
+        f"{stamp} | MSG | from={sender} | to={declaration.owner} | id={stamp}-{sender}"
+        f" | ticket={declaration.ticket} | host={host_name} | actor={ACTOR} | {fault.text}"
     )
 
 
@@ -237,7 +220,6 @@ __all__ = [
     "grower",
     "load_disk_alarm",
     "load_history",
-    "remember",
     "undeclared_volume_faults",
     "volume_faults",
 ]

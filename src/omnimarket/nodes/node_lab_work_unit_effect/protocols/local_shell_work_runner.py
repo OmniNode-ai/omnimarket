@@ -137,8 +137,10 @@ class LocalShellLabWorkExecutor:
         self._url_base = url_base.rstrip("/")
 
     def _git(self, *args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        # A fetch's auto maintenance detaches, outlives the cache lock and prunes a
+        # worktree another unit's add has only half written.
         return subprocess.run(
-            ["git", *args],
+            ["git", "-c", "maintenance.auto=false", *args],
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
@@ -230,8 +232,7 @@ class LocalShellLabWorkExecutor:
         before, failure = self._tag_listing(git_dir, env)
         if failure:
             return failure
-        fetch_env = dict(env)
-        fetch_env["GIT_NO_LAZY_FETCH"] = "1"
+        fetch_env = {**env, "GIT_NO_LAZY_FETCH": "1"}
         fetched = self._git(
             "-C",
             str(bare),
@@ -552,7 +553,7 @@ class LocalShellLabWorkExecutor:
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"worktree add failed: {added.stderr.strip()[:500]}",
                 )
-            unit_env, command = split_env_prefix(request.argv)
+            _, command = split_env_prefix(request.argv)
             if not command:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
@@ -564,19 +565,18 @@ class LocalShellLabWorkExecutor:
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"{command[0]!r} is not on this host's PATH",
                 )
-            env.update(unit_env)
             test_run = load_test_run_config()
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            # pytest reads its own temp root before TMPDIR.
-            env["TMPDIR"] = env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_dir)
-            env["PYTEST_ADDOPTS"] = (
-                f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
+            refused = HandlerLabWorkUnitEffect.prepare_unit(
+                request,
+                tree,
+                tmp_dir,
+                env,
+                pytest_addopts=test_run.pytest_addopts,
+                uv_python_install_dir=test_run.uv_python_install_dir,
             )
-            env.update(
-                HandlerLabWorkUnitEffect.unit_environment(
-                    request, test_run.uv_python_install_dir
-                )
-            )
+            if refused:
+                return receipt(EnumLabWorkUnitStatus.REFUSED, detail=refused)
             if request.code_draft is not None:
                 for seed in request.code_draft.seed_files:
                     target = tree / seed.path
@@ -588,14 +588,8 @@ class LocalShellLabWorkExecutor:
             ]
             started = time.monotonic()
             with log.open("wb") as out:
-                process = subprocess.Popen(
-                    [exe, *argv[1:]],
-                    cwd=tree,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    env=env,
-                    start_new_session=True,
+                process = HandlerLabWorkUnitEffect.start_unit(
+                    [exe, *argv[1:]], tree, tmp_dir, host_name, env, out
                 )
                 deadline = started + request.timeout_seconds
 

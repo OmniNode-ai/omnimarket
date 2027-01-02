@@ -14,10 +14,13 @@ next pass prints how far a pass got that was killed before it could.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.models.model_operating_limits import ModelFillPodLimits
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     REASON_CHARS,
     LaneQueueError,
@@ -44,7 +47,9 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     ProtocolLanePlanner,
     ProtocolLaneRowsReader,
     ProtocolLaneSettler,
+    ProtocolPendingLines,
     ProtocolPlacerFactory,
+    ProtocolReaderLoader,
     ProtocolSettingsReader,
 )
 
@@ -52,6 +57,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 SETTINGS_ABSENT_TEXT = "holds none"
 #: A placer factory that finds this host without the runner starts its text with this.
 RUNNER_ABSENT_PREFIX = "runner:"
+_MIB = 1024 * 1024
 
 
 def _not_a_worker(name: str, prefixes: tuple[str, ...]) -> bool:
@@ -159,6 +165,47 @@ def _left(lane: str, reason: str) -> str:
     return f"{lane}: {' '.join(reason.split())[:REASON_CHARS]}"
 
 
+def stored_lines(queue: ProtocolPendingLines) -> int | None:
+    """The lines waiting in the queue's store; one that cannot be read is named on stderr and warns of nothing."""
+    try:
+        return len(queue.pending())
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(f"fill-tick STORED-UNREAD {type(exc).__name__}: {exc}\n")
+        return None
+
+
+def reader_loader(
+    env: Mapping[str, str],
+    config: Mapping[str, Any],
+    load_config: Callable[[str], Mapping[str, Any]],
+    load_lines: Callable[..., object],
+    open_changes: object,
+) -> ProtocolReaderLoader:
+    """The queue's second-reader read as this pass runs it (OMN-27838).
+
+    This pass's own config is rooted at its state directory, which holds no clone: the read's ``pr_state`` alone is
+    rooted at ``OMNI_HOME``. Customer changes go first, by the words the open-change step orders by.
+    """
+
+    def load(
+        free: int, lanes: ModelLaneRows, window: tuple[datetime, datetime], /
+    ) -> None:
+        registry_root = env.get("OMNI_HOME", "").strip()
+        if not registry_root:
+            sys.stderr.write("lane-queue SECOND-READER-OFF: OMNI_HOME is not set\n")
+            return
+        ordered = cast("Mapping[str, Sequence[Sequence[str]]]", open_changes)
+        load_lines(
+            config={**config, "pr_state": load_config(registry_root)["pr_state"]},
+            lanes=lanes,
+            lanes_window=window,
+            free_places=free,
+            first_terms=tuple(ordered["order_terms"][0]),
+        )
+
+    return load
+
+
 class HandlerLaneFillTick:
     """The whole pass. Every collaborator is a constructor parameter, so a test runs it with no host and no store."""
 
@@ -189,6 +236,7 @@ class HandlerLaneFillTick:
         queue_low_seconds: int | None = None,
         read_stored: Callable[[], int | None] = lambda: None,
         not_workers: tuple[str, ...] = (),
+        load_readers: ProtocolReaderLoader = lambda _free, _lanes, _window: None,
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -214,6 +262,42 @@ class HandlerLaneFillTick:
         self._queue_low_seconds = queue_low_seconds
         self._read_stored = read_stored
         self._not_workers = not_workers
+        self._load_readers = load_readers
+
+    @staticmethod
+    def runner_capacity(
+        limits: ModelFillPodLimits,
+        *,
+        limit_bytes: int | None,
+        used_bytes: int | None,
+    ) -> int:
+        """Each placement leaves a runner in this pod, including across queue waves."""
+        if limit_bytes is None or used_bytes is None:
+            return limits.max_runners
+        left = limit_bytes - used_bytes - limits.reserve_mib * _MIB
+        return min(limits.max_runners, max(0, left // (limits.runner_mib * _MIB)))
+
+    @staticmethod
+    def memory_fields(
+        stage: str,
+        limits: ModelFillPodLimits,
+        *,
+        used_bytes: int | None,
+        peak_bytes: int | None,
+        limit_bytes: int | None,
+    ) -> str:
+        """Report the budget once and the current working set at each stage."""
+        fields = "" if used_bytes is None else f" mem_mib={used_bytes // _MIB}"
+        if peak_bytes is not None:
+            fields += f" peak_mib={peak_bytes // _MIB}"
+        if stage.startswith("settings-read "):
+            fields += (
+                f" runner_mib={limits.runner_mib} reserve_mib={limits.reserve_mib}"
+                f" max_runners={limits.max_runners}"
+            )
+            if limit_bytes is not None:
+                fields += f" memory_limit_bytes={limit_bytes}"
+        return fields
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
@@ -309,10 +393,9 @@ class HandlerLaneFillTick:
 
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = self._now + timedelta(minutes=1)
+        since = until - timedelta(seconds=self._lookback_seconds)
         try:
-            lanes = self._read_lanes(
-                until - timedelta(seconds=self._lookback_seconds), until
-            )
+            lanes = self._read_lanes(since, until)
             record.done("lane-rows-read")
             # The hosts' processes are the count: a CLAIM says a lane was sent, never that it still runs (OMN-26673).
             settled = self._settle_lanes(lanes)
@@ -366,6 +449,10 @@ class HandlerLaneFillTick:
                 dry_run=True,
                 **reading,
             )
+
+        # Before the lease, so this pass can take a reading line; before the start time is judged, so its read counts.
+        if free:
+            self._load_readers(free, lanes, (since, until))
 
         late = ""
         capacity, left = self._placeable()
@@ -473,4 +560,4 @@ class HandlerLaneFillTick:
         return result.model_copy(update={"floor": floor})
 
 
-__all__ = ["HandlerLaneFillTick"]
+__all__ = ["HandlerLaneFillTick", "reader_loader", "stored_lines"]

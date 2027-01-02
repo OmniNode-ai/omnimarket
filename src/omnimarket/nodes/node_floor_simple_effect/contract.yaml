@@ -77,6 +77,14 @@ event_bus:
     - onex.evt.omnimarket.floor-node-succeeded.v1
     - onex.evt.omnimarket.floor-node-failed.v1
 
+# The cycle subscribes to no topic: the factory floor publish runs it as a step.
+lab_proof_surface:
+  runs_by: command
+  reason: "The factory floor publish tick on a lab host runs one cycle as a step; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests at the change's exact head on a lab host, and the branch installed on a lab host whose timer writes the front page"
+    host_classes: [lab]
+
 externally_consumed_topics:
   - onex.evt.omnimarket.floor-simple-written.v1
   # The emission topics leave the ONEX node graph here (OMN-24298): no contract subscribes to them. node_floor_emissions_publish_effect

@@ -74,6 +74,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     empty_endings_reader,
     lane_rows,
     load_queue_config,
+    load_second_reader_lines,
     placement_settings,
     plan_lines,
     runner_placer,
@@ -99,6 +100,8 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle impo
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick import (
     RUNNER_ABSENT_PREFIX,
     HandlerLaneFillTick,
+    reader_loader,
+    stored_lines,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill import (
     HandlerOpenChangeBackfill,
@@ -380,15 +383,6 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
         return ()
 
 
-def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
-    """The lines waiting in the queue's store; one that cannot be read is named on stderr and warns of nothing."""
-    try:
-        return len(queue.pending())
-    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
-        sys.stderr.write(f"fill-tick STORED-UNREAD {type(exc).__name__}: {exc}\n")
-        return None
-
-
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
     """The stored mark, an empty one when none is stored. None for one that cannot be read: it is named on stderr, the
     pass fills to the floor alone and writes over it only once it has placed."""
@@ -641,7 +635,6 @@ def main(
             "omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick",
             *given,
         )
-    memory = pass_memory_settings()
     try:
         if store is None:
             from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
@@ -652,8 +645,9 @@ def main(
         queue = HandlerFloorFillWorkQueue(
             store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
         )
-        # Read before anything is leased: a pass that cannot read its parallel limit places nothing and says why.
+        # Read both the queue and resident runner limits before leasing any work.
         config = with_store_limits(config, env, limits_store)
+        memory = pass_memory_settings(limits_store)
         batch = LedgerRowBatch(config, env, clock)
         report = WaitingReport(
             queue,
@@ -753,11 +747,26 @@ def main(
             read_previous=lambda: previous_pass(queue),
             keep_previous=lambda mark: keep_pass(queue, mark),
             stage=stage_writer(memory, clock),
-            runner_fit=lambda: runners_that_fit(memory),
+            runner_fit=partial(runners_that_fit, memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
             queue_low_seconds=config["lane_bounds"]["queue_low_seconds"],
             read_stored=lambda: stored_lines(queue),
+            load_readers=reader_loader(
+                env,
+                config,
+                load_queue_config,
+                partial(
+                    load_second_reader_lines,
+                    queue=queue,
+                    env=env,
+                    now=clock,
+                    limits_store=limits_store,
+                ),
+                load_packaged_contract_section(
+                    "node_lane_fill_tick_effect", "open_changes"
+                ),
+            ),
             not_workers=tuple(
                 cast(
                     "Mapping[str, Sequence[str]]",

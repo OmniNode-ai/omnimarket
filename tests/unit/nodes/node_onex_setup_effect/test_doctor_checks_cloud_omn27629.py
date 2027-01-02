@@ -136,6 +136,54 @@ def test_doctor_checks_cloud_a_silent_gateway_fails_only_someone_set_up_for_it(
     assert set_up.status is EnumHealthStatusValue.UNHEALTHY
 
 
+def _sign_in_to(environment: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+        load_sign_in_environments,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+        StoreSignInSession,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
+        ModelSignInSession,
+    )
+
+    there = load_sign_in_environments()[1][environment]
+    StoreSignInSession(onex_home=Path.home() / ".onex").save(
+        ModelSignInSession(
+            environment=environment,
+            issuer=there.issuer,
+            client_id=there.client_id,
+            email="you@example.com",
+            subject="s",
+            token_endpoint=f"{there.issuer}/token",
+            revocation_endpoint=f"{there.issuer}/revoke",
+            access_token="a",
+            refresh_token="r",
+            access_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+
+
+@pytest.mark.parametrize("signed_in_to", ["dev", "staging", "prod"])
+def test_doctor_checks_cloud_a_sign_in_names_the_account_in_its_own_environment_only(
+    signed_in_to: str, probed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A signed-in person sees their account; a sign-in saved for one environment is
+    not shown on another (Amendment 13 A4: A4-1, A4-2)."""
+    _sign_in_to(signed_in_to)
+    for environment in ("dev", "staging", "prod"):
+        monkeypatch.setenv("ONEX_ENV", environment)
+        row = CheckOnexSignIn().run()
+        if environment == signed_in_to:
+            assert row.status is EnumHealthStatusValue.HEALTHY
+            assert row.message == "Signed in as you@example.com."
+        else:
+            assert row.status is EnumHealthStatusValue.UNKNOWN
+            assert row.message.startswith("Not signed in.")
+
+
 def test_doctor_checks_cloud_an_unreadable_sign_in_is_said_not_raised(
     probed: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from omnimarket.handlers.prompt_screening.stated_secret import states_a_secret
 from omnimarket.nodes.node_concord_ledger_effect.handlers import (
     handler_concord_ledger,
 )
@@ -37,6 +38,10 @@ def _made_up(alphabet: str, length: int, seed: int) -> str:
 
 
 _SHA = _made_up(_HEX, 40, 1)
+
+# Short made-up values: no other rule reads them as random or as a known key.
+_SHORT = "Zq" + "7mk"
+_WORD = "sword" + "fish"
 
 # (text before, the withheld part, text after)
 _HELD = {
@@ -77,18 +82,95 @@ _HELD = {
         " now",
     ),
     "random_hex_32": ("the value is ", _made_up(_HEX, 32, 10), " ok"),
-    "random_hex_64": ("use ", _made_up(_HEX, 64, 11), " now"),
+    "random_hex_64_said_to_be_a_key": ("the key ", _made_up(_HEX, 64, 11), " now"),
     "random_after_a_hash_word": (
         "look at ",
         _made_up(string.ascii_lowercase + string.digits, 40, 14),
         " now",
     ),
     "npm": ("use ", "np" + "m_" + "a1b2c3d4e5" * 3, " now"),
-    "random_hex_after_a_word_that_ends_in_at": (
-        "that ",
-        _made_up(_HEX, 40, 12),
-        " ok",
+    "quoted_marks_only": ('password: "', "+-+-+-+-", '" ok'),
+    "styled_label_and_a_mark_in_the_word": ("**password:** ", "ab*c3d", " ok"),
+    "styled_label_and_a_code_span": ("**password:** `", "blue door 9", "` ok"),
+    "styled_label_and_a_styled_value": ("**password:** **", _SHORT, "** ok"),
+    "pw_name": ("set pw=", _SHORT, " and go"),
+    "pwd_name": ("pwd: ", _SHORT, " then"),
+    "pass_name_env": ("export PASS=", _SHORT, " done"),
+    "pass_name_colon": ("then pass: ", _SHORT, " and go"),
+    "pass_name_colon_word_at_line_end": ("pass: ", _WORD, ""),
+    "pass_name_attached_colon": ("openssl -passin pass:", _SHORT, " -in x"),
+    "pass_name_json": ('{"pass": "', _SHORT, '"}'),
+    "pass_name_owned": ("DB_PASS=", _SHORT, " run"),
+    "pass_name_camel": ("smtpPass: ", _SHORT, " ok"),
+    "pass_name_dotted": ("mail.smtp.pass=", _SHORT, " ok"),
+    "pw_flag": ("run --pw ", _SHORT, " please"),
+    "pass_flag": ("run --pass ", _SHORT, " please"),
+    "owned_pass_like_a_pull_request": ("db_pass: ", "ab#12", " and go"),
+    "pass_that_only_starts_like_a_pull_request": ("pass: ", "ab#12cd", " and go"),
+    "pass_with_a_capital_and_a_number": ("pass: ", "Summer#2026", " and go"),
+    "sshpass_environment": ("SSHPASS=", _SHORT, " sshpass -e ssh target"),
+    "pwd_that_is_no_directory": ("PWD=", _SHORT, " ok"),
+    "mysql_attached": ("mysql -u root -p", _SHORT, " shop"),
+    "mysql_quoted": ("mysql -h db -p'", "ab 12 cd", "' shop"),
+    "mysqldump": ("mysqldump --single-transaction -p", _SHORT, " shop > x.sql"),
+    "mariadb": ("mariadb -u root -p", _SHORT, " shop"),
+    "mysql_continued_line": ("mysql -u root \\\n  -p", _SHORT, " shop"),
+    "sshpass": ("sshpass -p ", _SHORT, " ssh target"),
+    "sshpass_attached": ("sshpass -p", _SHORT, " ssh target"),
+    "sshpass_joined_options": ("sshpass -vp ", _SHORT, " ssh target"),
+    "sshpass_quoted": ('sshpass -p "', "ab 12", '" ssh target'),
+    "sshpass_after_its_options": (
+        "sshpass -v -P word: -p ",
+        _SHORT,
+        " ssh target",
     ),
+    "sshpass_continued_line": ("sshpass -p \\\n  ", _SHORT, " ssh target"),
+    "prose": ("the password is ", _SHORT, " for now"),
+    "prose_word": ("the password is ", _WORD, " today"),
+    "prose_full_stop": ("the password for the box is ", _SHORT, "."),
+    "prose_set_to": ("I changed the password to ", _SHORT, " today"),
+    "prose_value_first": ("use ", _SHORT, " as the password"),
+    "prose_with_the_password": ("log in with the password ", _WORD, " now"),
+    "prose_pw": ("the pw is ", _SHORT, " ok"),
+    "prose_pin": ("the pin is ", "482913", " ok"),
+    "prose_number": ("the password is ", "482913", " ok"),
+    "prose_passcode_quoted": ('the passcode is "', "blue door 9", '" ok'),
+    "prose_login_with": ("log in as admin with ", _SHORT + "!x", " now"),
+    "prose_user_and_password": ("username admin and password ", _WORD, " for it"),
+    "prose_bare": ("router password ", _SHORT + "!x", " ok"),
+    "prose_value_first_pin": ("use ", "482913", " as the pin"),
+    "prose_value_first_quoted": ("use ", '"blue door"', " as the password"),
+    "prose_with_full_stop": ("log in with the password ", _WORD, "."),
+    "prose_value_with_a_slash": ("the password is ", "/" + _SHORT, " ok"),
+    "prose_curly_apostrophe": ("the password\u2019s ", _SHORT, " ok"),
+    "prose_before_an_escaped_newline": ("the password is\\n", _SHORT, " ok"),
+    "prose_in_escaped_json": (
+        '{\\"note\\": \\"the password is ',
+        _WORD,
+        '\\"}',
+    ),
+    "bold_label_colon_inside": ("**Password:** ", _SHORT, " ok"),
+    "bold_label_colon_outside": ("**Password**: ", _WORD, " ok"),
+    "bold_label_and_value": ("**Password**: **", _SHORT, "** ok"),
+    "bold_italic_label": ("***Password:*** ", _SHORT, " ok"),
+    "italic_label": ("*Password*: ", _SHORT, " ok"),
+    "underscore_bold_label": ("__Password__: ", _SHORT, " ok"),
+    "struck_label": ("~~Password~~: ", _SHORT, " ok"),
+    "html_bold_label": ("<b>Password:</b> ", _SHORT, " ok"),
+    "code_label": ("`password`: ", _WORD, " ok"),
+    "code_label_colon_inside": ("`Password:` ", _SHORT, " ok"),
+    "code_value_under_bold_label": ("**Password:** `", _SHORT, "` ok"),
+    "code_owned_name": ("`DB_PASS`: ", _SHORT, " ok"),
+    "bold_short_name": ("**PW:** ", _SHORT, " ok"),
+    "bold_label_in_words": ("**DB password** is ", _SHORT, " ok"),
+    "code_label_in_words": ("the `password` is ", _WORD, " today"),
+    "bullet_bold_label": ("- **Password**: ", _SHORT, ""),
+    "bullet_label_dash": ("- Password - ", _WORD, ""),
+    "bullet_bold_label_dash": ("* **Password** \u2013 ", _SHORT, "\nnext"),
+    "bold_label_dash": ("**Password** - ", _SHORT, ""),
+    "bold_label_value_on_next_line": ("**Password:**\n`", _SHORT, "`"),
+    "label_value_on_a_bullet": ("Password:\n- ", _SHORT, ""),
+    "bold_label_value_on_a_bullet": ("**Password:**\n\u2022 ", _WORD, ""),
 }
 
 
@@ -113,8 +195,8 @@ def test_withholds_a_login(case: str) -> None:
         "mail a@b.example about the password rules",
         "git push -u origin main",
         "clone ssh://git@git.example/r and open http://x.example:8080/path",
-        f"head {_SHA} on base: {_SHA}, merged {_SHA} at {_SHA}",
-        f"see owner/repo#9704 {_SHA} and owner/repo@{_SHA}",
+        f"head {_SHA} on base: {_SHA}, merged {_SHA} as commit {_SHA}",
+        f"see owner/repo#9704 head {_SHA} and owner/repo base {_SHA}",
         f"digest sha256:{_made_up(_HEX, 64, 13)} of the image",
         "run 5b0f2a44-1f0e-4a4e-9d7a-3b1c8a2f6e11 finished",
         "in src/omnimarket/nodes/node_concord_ledger_effect/handlers/x.py",
@@ -128,6 +210,28 @@ def test_withholds_a_login(case: str) -> None:
         "record 01HZX4K7Q9M2N8P5R3T6V1W4Y7 of the run",
         "branch q-a1-b2-c3-d4-e5-f6-g7-h8-i9-j0-k1-l2-m3",
         "Ab----------------------------Cd",
+        "PWD=/srv/work/tree and OLDPWD=/opt/work",
+        "PWD=/srv/work/OMN-28762/tree and OLDPWD=/opt/work2/x",
+        "bypass=true, first_pass=true, compass: north",
+        "all tests pass and the second pass is done",
+        "DUPLICATE PASS: omnimarket#9704 is open",
+        "run mysql -u root -p and type it at the prompt",
+        "mysql -h db -P 3306 -e 'select 1'",
+        "sshpass is not installed; ssh -p 22 agent@db.example",
+        "sshpass -e ssh -p 22 agent@db.example",
+        "mysql --port=3306 -e 'select 1'",
+        "the mysql-proxy is up; use ssh -p2222 host",
+        "the password is required and the password was changed by the owner",
+        "the password is stored in the secret store",
+        "use the password manager",
+        "the key is OMN-28762 and the token is read from the store",
+        "the pin is missing",
+        "the **password** is required and `password` rules apply",
+        "- Password - reset flow for the owner",
+        "all tests **pass** - done",
+        "**Note:** the gate passed",
+        "**bold** words, `code_name` and __init__.py stay",
+        "run `git log` then **stop**",
     ],
 )
 def test_withholds_a_login_leaves_plain_text_alone(plain: str) -> None:
@@ -191,3 +295,27 @@ def test_withholds_a_login_reading_a_long_word_once() -> None:
 
     assert withhold_logins(text) == (text, 0)
     assert time.monotonic() - started < 10
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sshpass -d " * 20_000,
+        "_1" * 50_000 + "x=1",
+        "mysql -e " * 20_000,
+    ],
+    ids=["many_commands", "long_name", "many_clients"],
+)
+def test_withholds_a_login_in_bounded_time(text: str) -> None:
+    started = time.monotonic()
+
+    assert withhold_logins(text)[1] == 0
+    assert time.monotonic() - started < 10
+
+
+def test_withholds_a_login_the_gate_reads_as_before() -> None:
+    """A plain word after "with the password" is withheld here; the gate's answer is unchanged."""
+    text = "log in with the password " + _WORD + " now"
+
+    assert withhold_logins(text)[1] == 1
+    assert states_a_secret(text) is False

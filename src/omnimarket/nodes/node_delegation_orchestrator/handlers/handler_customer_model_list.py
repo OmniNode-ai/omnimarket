@@ -12,7 +12,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 
-from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
+from omnibase_core.models.delegation.wire.model_quality_gate import (
+    ModelQualityRuleEvaluation,
+)
+
+from omnimarket.enums.enum_chosen_model_failure import (
+    CHOSEN_MODELS_WITHOUT_ANSWER_RULE,
+    EnumChosenModelFailure,
+)
 from omnimarket.enums.enum_delegation_failure_class import (
     EnumDelegationFailureClass,
 )
@@ -22,6 +29,9 @@ from omnimarket.inference.provider_finish_reason import (
 from omnimarket.inference.provider_response_error import (
     IN_BODY_ERROR_MESSAGE_PREFIX,
     failure_class_for_status,
+)
+from omnimarket.models.model_cloud_quality_rule_evaluation import (
+    ModelCloudQualityRuleEvaluation,
 )
 
 #: Asking the same model again can help only after one of these.
@@ -162,8 +172,53 @@ class HandlerCustomerModelList:
         """Add each chosen model's own reason when more than one was asked."""
         if len(failures) < 2:
             return reason
-        tried = "; ".join(f"{model}: {_WORDS[why]}" for model, why in failures.items())
-        return f"{reason} Models tried: {tried}."
+        return self.name_every_model_asked(reason, failures)
+
+    def name_every_model_asked(
+        self, reason: str, failures: Mapping[str, EnumChosenModelFailure]
+    ) -> str:
+        """The same for a reason that names no model itself, so one model is named too."""
+        if not failures:
+            return reason
+        return f"{reason} Models tried: {_each_with_its_reason(failures)}."
+
+    def without_answer(
+        self, failures: Mapping[str, EnumChosenModelFailure], *, answered_by: str
+    ) -> ModelQualityRuleEvaluation | None:
+        """The record that an answered task keeps of the other models it asked.
+
+        It is a scored rule because the receipt already carries those. It is added after
+        the verdict, so it changes no score. ``None`` when no other model was asked.
+        """
+        others = {m: why for m, why in failures.items() if m != answered_by}
+        if not others:
+            return None
+        return ModelQualityRuleEvaluation(
+            rule=CHOSEN_MODELS_WITHOUT_ANSWER_RULE,
+            enforcement="scored",
+            passed=False,
+            detail=_each_with_its_reason(others),
+        )
+
+    def in_plain_words(
+        self, record: ModelCloudQualityRuleEvaluation, answered_by: str | None
+    ) -> tuple[str, ...]:
+        """That record as a person reads it: a fact about a good answer, not a FAIL.
+
+        Which model answered, and why each one asked before it did not. Nothing for the
+        record of any other rule.
+        """
+        if record.rule != CHOSEN_MODELS_WITHOUT_ANSWER_RULE or not record.detail:
+            return ()
+        return (
+            f"{answered_by or 'Another model'} answered. "
+            "Asked before it, without an answer:",
+            *(f"  {each}" for each in record.detail.split("; ")),
+        )
+
+
+def _each_with_its_reason(failures: Mapping[str, EnumChosenModelFailure]) -> str:
+    return "; ".join(f"{model}: {_WORDS[why]}" for model, why in failures.items())
 
 
 __all__ = ["HandlerCustomerModelList"]

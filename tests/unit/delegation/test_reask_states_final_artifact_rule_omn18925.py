@@ -180,9 +180,13 @@ class _RuleCase:
     deterministic: tuple[str, ...]
     heuristic: tuple[str, ...]
     phrase: str
+    # What AC41 states beside the rule: the limit and the refused count.
+    numbers: tuple[str, ...] = ()
 
 
-def _summary_case(rule: str, limit: str, phrase: str) -> _RuleCase:
+def _summary_case(
+    rule: str, limit: str, phrase: str, numbers: tuple[str, ...]
+) -> _RuleCase:
     return _RuleCase(
         rule=rule,
         task_type="summarization",
@@ -191,12 +195,29 @@ def _summary_case(rule: str, limit: str, phrase: str) -> _RuleCase:
         deterministic=("response_non_empty",),
         heuristic=("no_refusal", rule, "semantic_adequacy"),
         phrase=phrase,
+        numbers=numbers,
     )
 
 
 _RULE_CASES = (
-    _summary_case("within_sentence_limit", "2 sentences", "sentence limit"),
-    _summary_case("within_word_limit", "12 words", "word limit"),
+    _summary_case(
+        "within_sentence_limit",
+        "2 sentences",
+        "sentence limit",
+        (
+            "Keep the whole answer to at most 2 sentences.",
+            "The refused answer had 3 sentences.",
+        ),
+    ),
+    _summary_case(
+        "within_word_limit",
+        "12 words",
+        "word limit",
+        (
+            "Keep the whole answer to at most 12 words.",
+            "The refused answer had 24 words.",
+        ),
+    ),
     _RuleCase(
         rule="uses_pytest_mark_unit",
         task_type="test",
@@ -280,8 +301,10 @@ async def test_reask_states_each_declared_rule(case: _RuleCase) -> None:
     assert second.system_prompt == first.system_prompt
     added = second.prompt.removeprefix(first.prompt)
     assert case.phrase in added
-    # Rule text only: exactly the contract's line, none of the refused answer.
-    assert added == f"\n\n{_declared_directive(case.rule)}"
+    # Contract lines and numbers only, none of the refused answer.
+    assert added == "".join(
+        f"\n\n{line}" for line in (_declared_directive(case.rule), *case.numbers)
+    )
     for marker in _ANSWER_MARKERS:
         assert marker not in _outbound(second).lower()
 

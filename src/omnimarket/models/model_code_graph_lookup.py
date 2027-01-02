@@ -92,7 +92,7 @@ class EnumLookupFallbackReason(StrEnum):
     READ_TIMED_OUT = "read-timed-out"
     #: Any other transport failure (no route, reset, protocol handshake lost).
     UNREACHABLE = "unreachable"
-    #: The question reads the imports as written, which Memgraph does not hold yet.
+    #: The stored revision predates the schema holding the data this question reads.
     QUESTION_NOT_IN_MEMGRAPH = "question-not-in-memgraph"
 
 

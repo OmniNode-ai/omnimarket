@@ -22,7 +22,9 @@ description: >
   takes room = the floor less the running count plus the lanes that ended since the previous pass, never below zero and
   never above the ceiling less the running count, leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
-  with nothing pending). A line whose brief declares a test run (lab-task: test-run) is leased only while the pool
+  with nothing pending). Before the lease, a pass with free places (ceiling less running) stores the second-reader lines
+  of the waiting drafts, customer changes first and then the oldest, never more than those places or the stored limit
+  (node_lab_fill_temporal_effect's second_reader_lines). A line whose brief declares a test run (lab-task: test-run) is leased only while the pool
   placement judge admits a test unit on some host, read from the capacity advertisements on the lab host table's bus lane
   and listened to for two cadences; otherwise it stays stored under the judge's reason. The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
   it holds them, else --min-lanes and --max-lanes, and the FILL line names which. Where that record holds
@@ -118,13 +120,15 @@ pass_budget:
   # room (ceiling less running, never more than max_parallel), so a wave may pass the floor and never the ceiling (OMN-19998).
   lease_factor: 1000
 
-# The pod's memory (OMN-28003 AC12). Each placement starts a runner that stays in the pod following its lane. Measured
-# 2026-12-24: a runner process held 238 to 262 MiB of private memory (one 354), and a pass placing up to 12 at once took the
-# pod to 2277 MiB of its 4Gi; earlier passes were OOMKilled. The floor step read on a lab host peaked at 265 MiB with a git
-# child of 232 MiB. A pass starts no more runners than (limit less working set less reserve_mib) / runner_mib.
+# Each placement leaves a runner in the pod. The fill_pod_limits record supplies runner_mib,
+# reserve_mib and max_runners at pass start. The cgroup reports the deployed limit and working set.
+# What each stored value rests on. A pass's STAGE lines carry mem_mib and peak_mib; count the runs from those.
+# - runner_mib: readings of 238 to 262 MiB of private memory, one of 354 (2026-12-24); number of runs not recorded.
+# - reserve_mib: not measured. The nearest reading is a floor step peak of 265 MiB; number of runs not recorded.
+# - max_runners: not measured. The largest pass read placed up to 12, at 2277 MiB; number of runs not recorded.
+# - limits.memory of the fill-tick container (the runtime_resources record): not measured, 0 runs at a stored limit.
 pass_memory:
-  runner_mib: 260
-  reserve_mib: 768
+  limits_overlay: fill_pod_limits
   cgroup_dir: /sys/fs/cgroup
 
 # The floor step runs as its own process (AC12): this is its data limit, so a backfill that outgrows it fails alone.
@@ -243,10 +247,9 @@ floor_decision:
 timeouts:
   git_s: 120
 
-# OMN-28066: CPU and memory of the containers of the lab fill-tick CronJob, which names this node.
-# node_runtime_resources_render_compute writes these into the manifest; the settings store's runtime_resources record
-# overrides them per environment. Quantities are those the CronJob ran with; the fill-tick need is the measured
-# container peak of 451 MiB on a lab host (2026-12-21).
+# The fill-tick container declares a measured memory need without a default limit.
+# The renderer requires runtime_resources.<environment>.node_lane_fill_tick_effect.fill-tick.limits.memory.
+# The need is the measured container peak on a lab host (2026-12-21).
 runtime_resources:
   containers:
     prepare:
@@ -254,7 +257,7 @@ runtime_resources:
       limits: {cpu: 1000m, memory: 1Gi}
     fill-tick:
       requests: {cpu: 100m, memory: 1Gi}
-      limits: {cpu: 1000m, memory: 4Gi}
+      limits: {cpu: 1000m}
       need: {memory: 451Mi}
 
 topics:

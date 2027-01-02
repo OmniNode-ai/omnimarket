@@ -11,6 +11,8 @@ machine that was away when it was routed is named in the decision's rationale.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 from dataclasses import dataclass
 
 from omnibase_core.container import ModelONEXContainer
@@ -27,10 +29,17 @@ from omnimarket.handlers.routing.backend_placement import (
     spread_groups,
     spread_weights,
 )
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
+from omnimarket.handlers.routing.customer_key_terminus import (
+    CustomerKeyRefusedError,
+)
 from omnimarket.handlers.routing.endpoint_load_reader import skipping_silent
 from omnimarket.handlers.routing.input_exclusion import bounded_members
 from omnimarket.handlers.routing.routing_tiers_path import delegation_routing_block
 from omnimarket.handlers.routing.spread_load_snapshot import read_spread_load_snapshot
+from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
 from omnimarket.handlers.tenant_runtime_models import (
     container_tenant_runtime_models,
 )
@@ -59,6 +68,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider imp
 from omnimarket.protocols.protocol_user_runtime_models import (
     ProtocolTenantServedModels,
 )
+from omnimarket.routing.tenant_overlay_resolver import TENANT_CREDENTIALS_TABLE
+
+logger = logging.getLogger(__name__)
 
 
 def shared_when_named() -> frozenset[str]:
@@ -224,25 +236,83 @@ class HandlerRoutingIntent(RoutingIntentDecider):
         """
         machine = await self._tenant_machine(intent.payload.tenant_id)
         # The decision reads its overlay, quota and secret stores with blocking clients.
-        decision = await asyncio.to_thread(
-            self._decide_shared, intent, tenant_machine=machine
+        try:
+            decision = await asyncio.to_thread(
+                self._decide_with_workspace, intent, tenant_machine=machine
+            )
+        except CustomerKeyRefusedError as refused:
+            # OMN-28703: the refusal keeps its own cause and also says that the machine was away. When
+            # that cannot be read now, the refusal goes out as it is.
+            with contextlib.suppress(Exception):
+                if machine is None and await self._away_machine(intent) is not None:
+                    refused.args = (
+                        f"{refused}{OWN_MACHINE_AWAY_MARKER}The connected machine was away when "
+                        "this request was routed.",
+                    )
+            raise
+        away = await self._away_machine(intent) if machine is None else None
+        if away is None:
+            return decision
+        said = (
+            f"{OWN_MACHINE_AWAY_MARKER}The connected machine {away!r} was away when this request "
+            "was routed, so it went to another model."
         )
+        return decision.model_copy(update={"rationale": decision.rationale + said})
+
+    async def _away_machine(self, intent: ModelRoutingIntent) -> str | None:
+        """The tenant's machine that went away; None too when the request names its own backend."""
+        tenant_id = intent.payload.tenant_id
+        if not tenant_id or self._served is None or intent.payload.backend_id:
+            return None
+        return await self._served.away_machine(tenant_id)
+
+    def _decide_with_workspace(
+        self,
+        intent: ModelRoutingIntent,
+        *,
+        tenant_machine: ModelTenantMachineModel | None,
+    ) -> ModelRoutingDecision:
+        """The decision, with the workspace of its key where the provider asks for it (OMN-26688 AC10).
+
+        A provider with workspaces answers the key of one only when a header names it. The key is chosen before this
+        and does not change. A key without a workspace, or one whose row cannot be read, sends no header.
+        """
+        decision = self._decide_shared(intent, tenant_machine=tenant_machine)
+        store = self._tenant_overlay_db
+        tenant_id = intent.payload.tenant_id
         if (
-            machine is None
-            and intent.payload.tenant_id
-            and self._served is not None
-            and not intent.payload.backend_id
+            decision.tier_name != TENANT_OVERLAY_TIER_NAME
+            or not decision.api_key_ref
+            or not tenant_id
+            or store is None
         ):
-            away = await self._served.away_machine(intent.payload.tenant_id)
-            if away is not None:
-                said = (
-                    f"{OWN_MACHINE_AWAY_MARKER}The connected machine {away!r} was away when this request "
-                    "was routed, so another model answers it."
-                )
-                return decision.model_copy(
-                    update={"rationale": decision.rationale + said}
-                )
-        return decision
+            return decision
+        row = resolve_byok_provider_backend(decision.provider or "")
+        if row is None or row.workspace_header is None:
+            return decision
+        workspace: object = None
+        try:
+            for form in sync_tenant_identity_forms(store, tenant_id):
+                for key in store.query(
+                    TENANT_CREDENTIALS_TABLE,
+                    filters={
+                        "tenant_id": form,
+                        "provider": decision.provider,
+                        "api_key_ref": decision.api_key_ref,
+                    },
+                ):
+                    workspace = workspace or key.get("workspace_id")
+        except Exception:
+            logger.warning(
+                "the workspace of a key cannot be read for tenant_id=%s",
+                tenant_id,
+                exc_info=True,
+            )
+        if not workspace:
+            return decision
+        return decision.model_copy(
+            update={"extra_headers": {row.workspace_header: str(workspace)}}
+        )
 
     def _decide_shared(
         self,

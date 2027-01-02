@@ -227,6 +227,23 @@ def test_lab_unit_waits_for_a_place_but_a_record_without_a_document_is_unread(
     assert pool.settings.reads == ["lab_unit_wait_limits"]
 
 
+def test_notice_of_own_bus_an_unmarked_notice_never_lets_a_unit_wait(
+    pool: Pool,
+) -> None:
+    pool.notice_lane = None  # this pool's serving process publishes no bus-lane word
+    _full(pool, "worker-a", "worker-b")
+    plain = pool.run(wait=None)
+    done = pool.run(wait=100)
+    assert pool.sent == [], done.result.output
+    assert done.code == 75, done.result.output
+    assert done.ended_at == FIRST_PLACEMENT, done.result.output
+    assert PRIVATE_MARKER not in done.result.stdout
+    assert PRIVATE_MARKER not in done.result.stderr
+    assert done.result.stdout == plain.result.stdout == ""
+    assert _added(done, plain) == [], done.result.stderr
+    assert pool.settings.reads == [], pool.settings.reads
+
+
 @pytest.mark.parametrize("asked", [0, -1])
 @pytest.mark.parametrize(
     "document",

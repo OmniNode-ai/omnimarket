@@ -25,6 +25,10 @@ class ModelSetupAccountSeen(BaseModel):
     agreed: bool = False
     #: Cloud is to be checked again as soon as no task runs.
     recheck_due: bool = False
+    #: How that person was signed in, or why nobody was, in the sign-in node's word.
+    kind: str = ""
+    #: The last sign-out was made in this window, and nobody has signed in since.
+    own_sign_out: bool = False
 
 
 class ModelSetupAccountLook(BaseModel):
@@ -47,6 +51,12 @@ class ModelSetupAccountLook(BaseModel):
     #: The timed look, or one at the end of a task or a status read: each can fall in
     #: the moment another window changes its sign-in.
     glance: bool = False
+    #: How the person is signed in, or why nobody is, in the sign-in node's word: "long"
+    #: for a long-lived sign-in; "left" when nobody is, and neither a short sign-in that
+    #: ended nor a damaged file is why.
+    kind: str = ""
+    #: The start screen opens if nobody is signed in.
+    start_screen_next: bool = False
 
 
 class ModelSetupAccountStep(BaseModel):
@@ -59,6 +69,10 @@ class ModelSetupAccountStep(BaseModel):
     #: Draw the status line, the open page's tab row and the next step again.
     draw: bool = False
     recheck_cloud: bool = False
+    #: The word of a notice that the person is gone, not by this window; "": none.
+    notice: str = ""
+    #: The word for the start screen that opens now; "": its own.
+    gate_notice: str = ""
     #: The environment and account an open Settings page is told; None: nothing new.
     tell_settings: tuple[str, str | None] | None = None
     #: Nobody was found while the TUI names somebody: look once more before the sign-in

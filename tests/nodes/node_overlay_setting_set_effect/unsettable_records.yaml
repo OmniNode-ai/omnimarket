@@ -360,9 +360,6 @@ records:
   - record: node_hook_tool_outcome_compute
     read_by: nodes/node_hook_tool_outcome_compute/overlay.py
     decides: no-row-yet
-  - record: node_host_disk_orchestrator
-    read_by: nodes/node_host_disk_orchestrator/handlers/handler_host_disk_low_reported.py
-    decides: no-row-yet
   - record: node_host_down_reading_effect
     read_by: nodes/node_host_down_reading_effect/overlay.py
     decides: no-row-yet
@@ -435,20 +432,11 @@ records:
   - record: node_integration_reading_publish_effect
     read_by: nodes/node_integration_reading_publish_effect/runtime_integration_reading_publish.py
     decides: no-row-yet
-  - record: node_item_owner_dispatch_effect
-    read_by: nodes/node_item_owner_dispatch_effect/overlay.py
-    decides: no-row-yet
   - record: node_job_start_source_effect
     read_by: nodes/node_job_start_source_effect/overlay.py
     decides: no-row-yet
   - record: node_join_j0_effect
     read_by: nodes/node_join_j0_effect/overlay.py
-    decides: no-row-yet
-  - record: node_join_j16_effect
-    read_by: nodes/node_join_j16_effect/overlay.py
-    decides: no-row-yet
-  - record: node_join_refusal_effect
-    read_by: nodes/node_join_refusal_effect/overlay.py
     decides: no-row-yet
   - record: node_lab_alarm_deliver_effect
     read_by: nodes/node_lab_alarm_deliver_effect/overlay.py
@@ -549,9 +537,6 @@ records:
   - record: node_overlay_drift_compute
     read_by: nodes/node_overlay_drift_compute/overlay.py
     decides: no-row-yet
-  - record: node_overlay_drift_effect
-    read_by: nodes/node_overlay_drift_effect/overlay.py
-    decides: no-row-yet
   - record: node_overlay_merge_order_compute
     read_by: nodes/node_overlay_merge_order_compute/overlay.py
     decides: no-row-yet
@@ -592,7 +577,7 @@ records:
     read_by: nodes/node_pr_landing_orchestrator/overlay.py
     decides: no-row-yet
   - record: node_pr_landing_snapshot_effect
-    read_by: nodes/node_pr_landing_snapshot_effect/runtime_snapshot.py
+    read_by: nodes/node_pr_landing_snapshot_effect/handlers/handler_snapshot_overlay_load.py
     decides: no-row-yet
   - record: node_pr_landing_tick_orchestrator
     read_by: nodes/node_pr_landing_tick_orchestrator/handlers/tick_sources.py
@@ -910,7 +895,7 @@ unresolved:
     decides: no-row-yet
   - read_by: nodes/node_host_disk_orchestrator/handlers/handler_host_disk_scheduled.py
     argument: decision_overlay_id()
-    decides: no-row-yet
+    decides: which folders each host removes
   - read_by: nodes/node_idle_slot_fill_effect/handlers/ruling_live_checks.py
     argument: str(overlay_id)
     decides: no-row-yet

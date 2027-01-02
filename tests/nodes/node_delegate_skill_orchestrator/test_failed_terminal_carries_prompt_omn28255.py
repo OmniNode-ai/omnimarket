@@ -31,6 +31,9 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillFailed,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_terminal_topics import (
+    TERMINAL_TOPICS,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers import (
     handler_delegate_skill,
     handler_delegation_reaper,
@@ -54,7 +57,6 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_cla
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
-    _local_terminal_topic,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
@@ -269,7 +271,7 @@ async def _dispatch_local(port: LocalDelegationDispatchPort) -> None:
 
 def _assert_published_failure_carries_prompt(publisher: _RecordingPublisher) -> None:
     (published,) = publisher.published
-    assert published["topic"] == _local_terminal_topic(success=False)
+    assert published["topic"] == TERMINAL_TOPICS.handle(success=False)
     assert published["payload"]["prompt_text"] == _PROMPT
 
 

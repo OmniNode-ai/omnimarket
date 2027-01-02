@@ -433,3 +433,37 @@ def test_active_worker_stays_busy_after_setup(monkeypatch: pytest.MonkeyPatch) -
     assert state.is_idle("runner-a") is False
     assert state.between_jobs("runner-a", 1) is False
     assert state.between_jobs("runner-a", 3) is True
+
+
+@pytest.mark.parametrize(("volume_full", "told_code"), [(False, 0), (True, 2)])
+def test_a_dead_cleanup_unit_ends_the_run_with_2_only_while_nobody_was_told(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    volume_full: bool,
+    told_code: int,
+) -> None:
+    """The dead unit is its own fault: the reading succeeded, so its delivered alarm does not fail this run."""
+    overlay = disk.load_overlay(_run_args(tmp_path)[-1])
+    monkeypatch.setattr(disk, "read_snapshot_overlay", lambda *_: overlay)
+    args = ["run", "--host", "pool-a"]
+    channel = _Channel(delivered=False)
+    probe = handler(
+        tmp_path,
+        InMemoryHostDiskPublisher(),
+        **({"used_bytes": 95 * GIB} if volume_full else {}),
+    )
+    probe.open_channel = lambda _timeout: channel
+    probe.cleanup_units = lambda: (("onex-cleanup-a.service", ("failed-last-3",)),)
+    monkeypatch.setattr(watermark, "HandlerLabDiskWatermark", lambda **_: probe)
+
+    assert watermark.main(args) == 2
+    channel.delivered = True
+    assert watermark.main([*args, "--dry-run"]) == 2
+    capsys.readouterr()
+    for _posted_now_then_earlier in range(2):
+        assert watermark.main(args) == told_code
+        err = capsys.readouterr().err
+        assert "PAGE-CLEANUP-UNITS pool-a: onex-cleanup-a.service" in err
+        assert "DISK-ALARM cleanup:onex-cleanup-a.service" in err
+    assert len([p for p in channel.posts if "onex-cleanup-a.service" in p]) == 1

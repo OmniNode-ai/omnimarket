@@ -60,7 +60,6 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, TypedDict, cast
 from uuid import UUID
 
-import yaml
 from omnibase_core.enums.enum_delegation_content_verdict import (
     EnumDelegationContentVerdict,
 )
@@ -381,11 +380,23 @@ from omnimarket.models.model_harness_backend_call import (
     ModelHarnessBackendCallResult,
 )
 from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_chat_messages import (
+    CHAT_MESSAGES,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_files_read import (
     FILES_READ,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_local_transport_cause import (
     LOCAL_TRANSPORT_CAUSE,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_terminal_evidence import (
+    TERMINAL_EVIDENCE,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_terminal_topics import (
+    TERMINAL_TOPICS,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_usage_projection_by_model_day import (
+    USAGE_PROJECTION_BY_MODEL_DAY,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     current_dispatch_progress,
@@ -540,9 +551,6 @@ from omnimarket.nodes.node_projection_llm_cost.handlers.handler_projection_llm_c
 )
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     apply_credential_last_used,
-)
-from omnimarket.nodes.node_projection_usage_by_model_day.handlers.handler_projection_usage_by_model_day import (
-    HandlerProjectionUsageByModelDay,
 )
 from omnimarket.nodes.node_projection_usage_by_model_day.handlers.handler_usage_by_model_day_store import (
     apply_usage_call,
@@ -1778,15 +1786,6 @@ def _resolve_class_sampling_call_values(
     )
 
 
-def _chat_messages(system_prompt: str | None, prompt: str) -> list[dict[str, str]]:
-    """The chat messages one attempt sends: the system turn when there is one, then the user turn (OMN-26640)."""
-    messages: list[dict[str, str]] = []
-    if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-    messages.append({"role": "user", "content": prompt})
-    return messages
-
-
 def _attempt_configuration(
     backend: ModelResolvedDelegationBackend,
     *,
@@ -2418,12 +2417,17 @@ class LocalDelegationDispatchPort:
         # string is refused instead of routed as its ``str()``.
         prompt = _required_prompt(kwargs)
         prompt_token = _ACTIVE_PROMPT.set(prompt)
+        attempt_usage: list[_AttemptUsage] = []
         try:
             token = _RUNG_SKIPS.set(skipped_rungs)
             local_notes: list[str] = []
             notes_token = _LOCAL_NOTES.set(local_notes)
             try:
-                result = await self._dispatch_rungs(**kwargs)
+                result = await _RUN_PRICE_SOURCE.receipt_of(
+                    self._dispatch_rungs(attempt_usage=attempt_usage, **kwargs),
+                    attempt_usage,
+                    current_dispatch_progress.get(),
+                )
             finally:
                 _RUNG_SKIPS.reset(token)
                 _LOCAL_NOTES.reset(notes_token)
@@ -2462,6 +2466,7 @@ class LocalDelegationDispatchPort:
         named_tests: ModelNamedTestSpec | None = None,
         trace_id: UUID | None = None,
         queue_wait_ms: int | None = None,
+        attempt_usage: list[_AttemptUsage],
     ) -> dict[str, object]:
         dispatch_started = time.monotonic()
         # OMN-24061: the overlay's sampling values for this task class stand in for a
@@ -3022,10 +3027,9 @@ class LocalDelegationDispatchPort:
         # a rejected metered tier's real cost is never dropped (bus
         # ``_bank_attempt_spend`` parity). Projected as the row's cost_usd.
         cumulative_cost_usd = Decimal("0")
-        # OMN-20006: what each banked call consumed, on the model that served
-        # it, so the usage rows split the run's cost per model. Appended
-        # wherever cumulative_cost_usd is, so the two always agree.
-        attempt_usage: list[_AttemptUsage] = []
+        # OMN-20006: ``attempt_usage`` takes what each banked call consumed, on the
+        # model that served it, so the usage rows split the run's cost per model.
+        # Appended wherever cumulative_cost_usd is, so the two always agree.
         # OMN-17427: the ladder is kept on the request's dispatch progress, so
         # a run the handler's budget cancels still reports every rung settled
         # so far. The list is the port's own, appended in place.
@@ -3044,6 +3048,9 @@ class LocalDelegationDispatchPort:
         # failure so a successful authorship is never silently discarded.
         best_content: str = ""
         best_content_score: float = -1.0
+        # OMN-28794: the draft's own contract evidence, and the latest reply's.
+        best_evidence: ModelDelegationContractEvidence | None = None
+        response_contract_evidence: ModelDelegationContractEvidence | None = None
         # OMN-14234 (retry-local / best-of-N): per-free-tier count of $0 re-draft
         # retries already issued. The local coder is non-deterministic (a trivial
         # refactor scored 0.8/0.64/1.0 at the 0.85 bar), so ~2/3 of first drafts
@@ -3482,6 +3489,11 @@ class LocalDelegationDispatchPort:
                 return {
                     "status": "failed",
                     "content": best_content,
+                    **TERMINAL_EVIDENCE.handle(
+                        draft=best_content,
+                        draft_evidence=best_evidence,
+                        latest_evidence=response_contract_evidence,
+                    ),
                     "delegated_to": backend.endpoint_ref,
                     "model_name": backend.model_id,
                     "quality_gate_passed": False,
@@ -3637,6 +3649,11 @@ class LocalDelegationDispatchPort:
                     return {
                         "status": "failed",
                         "content": best_content,
+                        **TERMINAL_EVIDENCE.handle(
+                            draft=best_content,
+                            draft_evidence=best_evidence,
+                            latest_evidence=response_contract_evidence,
+                        ),
                         "delegated_to": backend.endpoint_ref,
                         "model_name": backend.model_id,
                         "quality_gate_passed": False,
@@ -3758,6 +3775,11 @@ class LocalDelegationDispatchPort:
                         return {
                             "status": "failed",
                             "content": best_content,
+                            **TERMINAL_EVIDENCE.handle(
+                                draft=best_content,
+                                draft_evidence=best_evidence,
+                                latest_evidence=response_contract_evidence,
+                            ),
                             "delegated_to": backend.endpoint_ref,
                             "model_name": backend.model_id,
                             "quality_gate_passed": False,
@@ -3956,11 +3978,7 @@ class LocalDelegationDispatchPort:
                 if local_next is not None:
                     cumulative_cost_usd += transport_result.actual_cost_usd
                     attempt_usage.append(
-                        _AttemptUsage.of(
-                            transport_result,
-                            model_id=backend.model_id,
-                            backend=backend,
-                        )
+                        _AttemptUsage.of(transport_result, backend=backend)
                     )
                     attempts.append(
                         _local_rung_attempt(
@@ -4064,11 +4082,7 @@ class LocalDelegationDispatchPort:
                 # post-success banking below without requiring a gate verdict.
                 cumulative_cost_usd += transport_result.actual_cost_usd
                 attempt_usage.append(
-                    _AttemptUsage.of(
-                        transport_result,
-                        model_id=backend.model_id,
-                        backend=backend,
-                    )
+                    _AttemptUsage.of(transport_result, backend=backend)
                 )
                 attempts.append(
                     {
@@ -4288,6 +4302,11 @@ class LocalDelegationDispatchPort:
                     # than nothing — a final transport failure (e.g. 429) must not
                     # discard a correct earlier-tier authorship.
                     "content": best_content,
+                    **TERMINAL_EVIDENCE.handle(
+                        draft=best_content,
+                        draft_evidence=best_evidence,
+                        latest_evidence=response_contract_evidence,
+                    ),
                     # OMN-18696: carry the typed credential refusal, when the
                     # terminating attempt was one, so the CLI and the skill read
                     # the reference name and the remediation as fields. The key
@@ -4345,13 +4364,7 @@ class LocalDelegationDispatchPort:
             # BEFORE deciding pass/fail so a rejected metered tier's spend is
             # counted even if we escalate away from it (OMN-13849).
             cumulative_cost_usd += result.actual_cost_usd
-            attempt_usage.append(
-                _AttemptUsage.of(
-                    result,
-                    model_id=result.served_model_id or backend.model_id,
-                    backend=backend,
-                )
-            )
+            attempt_usage.append(_AttemptUsage.of(result, backend=backend))
 
             attempt_tier = _routing_tier_name(backend)
 
@@ -4685,6 +4698,7 @@ class LocalDelegationDispatchPort:
                 and gate_result.quality_score > best_content_score
             ):
                 best_content = result.content
+                best_evidence = response_contract_evidence
                 best_content_score = gate_result.quality_score
 
             # OMN-20172: a rubric failure climbs the ladder before the chain
@@ -4772,7 +4786,20 @@ class LocalDelegationDispatchPort:
                         and settled.answer is not None
                     ):
                         gate_result = shrink_ports.whole_gate_result
-                        result = result.model_copy(update={"content": settled.answer})
+                        # OMN-28794: no server sent the recombined text, so it
+                        # carries no raw record, never the rejected reply's and
+                        # never one rebuilt from it; the evidence copy of that
+                        # record goes the same way.
+                        result = result.model_copy(
+                            update={"content": settled.answer, "raw_response": None}
+                        )
+                        response_contract_evidence = (
+                            response_contract_evidence.model_copy(
+                                update={"raw_response": None}
+                            )
+                            if response_contract_evidence is not None
+                            else None
+                        )
                         quality_passed = True
                         acceptance_decision = EnumDelegationAcceptanceDecision.ACCEPT
                         logger.info(
@@ -5270,10 +5297,11 @@ class LocalDelegationDispatchPort:
                     # gate's verdict on it -- what the bus path records, and
                     # what the CLI requires on a completed terminal whose
                     # request declared a response contract.
-                    "response_contract_evidence": (
-                        response_contract_evidence.model_dump(mode="json")
-                        if response_contract_evidence is not None
-                        else None
+                    "response_contract_evidence": None,
+                    **TERMINAL_EVIDENCE.handle(
+                        draft=best_content,
+                        draft_evidence=best_evidence,
+                        latest_evidence=response_contract_evidence,
                     ),
                     # OMN-18696 (second pass): a quality terminal is the case
                     # the absent-key measurement actually produced -- the ladder
@@ -6287,7 +6315,9 @@ class LocalDelegationDispatchPort:
                     backend_id=backend.backend_id,
                     endpoint_ref=backend.endpoint_ref,
                     model_id=backend.model_id,
-                    messages=_chat_messages(outbound_system_prompt, outbound_prompt),
+                    messages=CHAT_MESSAGES.handle(
+                        outbound_system_prompt, outbound_prompt
+                    ),
                     requested=max_tokens,
                     meter=self._input_token_meter,
                     files=False,
@@ -7161,11 +7191,8 @@ class LocalDelegationDispatchPort:
                 "total_tokens": result.tokens_in + result.tokens_out,
                 "latency_ms": result.latency_ms,
                 "cost_usd": float(cost_usd),
-                "cost_measured": (
-                    any(
-                        call.cost_usage_source is EnumUsageSource.MEASURED
-                        for call in [u.result for u in attempt_usage] or [result]
-                    )
+                "cost_measured": _RUN_PRICE_SOURCE.recorded_as_measured(
+                    attempt_usage, result
                 ),
                 "cost_savings_usd": (
                     baseline_savings.savings_usd
@@ -7340,7 +7367,9 @@ class LocalDelegationDispatchPort:
                     prompt_tokens=result.tokens_in,
                     completion_tokens=result.tokens_out,
                     total_tokens=result.tokens_in + result.tokens_out,
-                    estimated_cost_usd=float(cost_usd),
+                    estimated_cost_usd=_RUN_PRICE_SOURCE.run_cost(
+                        cost_usd, attempt_usage, self._evidence_db
+                    ),
                     # Token telemetry; unknown pricing remains separate in the
                     # terminal's cost_measured and cost usage rollup below.
                     usage_source=result.usage_source,
@@ -7603,13 +7632,17 @@ class LocalDelegationDispatchPort:
                     prompt_tokens=usage.result.tokens_in if is_deciding else 0,
                     completion_tokens=usage.result.tokens_out if is_deciding else 0,
                     estimated_cost_usd=float(usage.result.actual_cost_usd),
-                    usage_source=usage.result.cost_usage_source,
+                    usage_source=_RUN_PRICE_SOURCE.usage_source(
+                        usage, self._evidence_db
+                    ),
                     cost_tier_name=run_cost_tier_name,
                     backend=usage.backend,
                     timestamp=emitted_at,
                 )
                 apply_usage_call(
-                    HandlerProjectionUsageByModelDay().handle(usage_event),
+                    # OMN-28794: the projection handler the container holds,
+                    # never one built at this call site (handler-di-gate K1).
+                    USAGE_PROJECTION_BY_MODEL_DAY.handle(usage_event),
                     self._evidence_db,
                 )
             except Exception:
@@ -7689,7 +7722,9 @@ class LocalDelegationDispatchPort:
     def _publish_terminal(
         self, payload: Mapping[str, object], *, quality_passed: bool
     ) -> None:
-        topic = _local_terminal_topic(success=quality_passed)
+        # OMN-28794: the declared terminal topic comes from the handler the
+        # container holds, never from this module reading its own contract.
+        topic = TERMINAL_TOPICS.handle(success=quality_passed)
         if topic is None:
             return
         correlation = str(payload.get("correlation_id") or "")
@@ -7715,24 +7750,13 @@ _EVIDENCE_ATTRIBUTION_KEYS: frozenset[str] = frozenset(
 )
 
 
-def _local_terminal_topic(*, success: bool) -> str | None:
-    """This node's declared terminal topic for the outcome (OMN-20154)."""
-    contract = Path(__file__).resolve().parents[1] / "contract.yaml"
-    try:
-        raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
-        terminals = raw["runtime_dispatch"]["terminal_events"]
-        topic = terminals["success" if success else "failure"]
-    except Exception:
-        logger.warning("delegate-skill terminal topic unresolved from %s", contract)
-        return None
-    return str(topic)
-
-
 @dataclass(frozen=True, slots=True)
 class _AttemptUsage:
     """What one banked effect call consumed, on the model that served it."""
 
     model_id: str
+    # OMN-26688 AC3: the model the call was priced as, which the provider need not serve.
+    asked_model_id: str
     # OMN-25861: the alias the attempt reached its model through: the backend_id of a
     # customer's own BYOK route (byok-reflection, a registered named connection), else
     # the model itself, which the usage row counts as direct and lists nothing for (D1).
@@ -7749,9 +7773,9 @@ class _AttemptUsage:
         cls,
         result: ModelLlmDelegationCallResult,
         *,
-        model_id: str,
         backend: ModelResolvedDelegationBackend,
     ) -> _AttemptUsage:
+        model_id = result.served_model_id or backend.model_id
         # The provider has answered and its cost is banked by now: classifying the route
         # (which may read the credential store) must not break the run (OMN-25861).
         alias: str | None
@@ -7767,6 +7791,7 @@ class _AttemptUsage:
             alias = None
         return cls(
             model_id=model_id,
+            asked_model_id=backend.model_id,
             backend=alias,
             tier=_routing_tier_name(backend),
             result=result,

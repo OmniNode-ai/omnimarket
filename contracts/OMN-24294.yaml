@@ -5,6 +5,9 @@ summary: The Valkey adapter of the board's source read cache caught only a timeo
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC1
+- AC2
 requirements:
 - id: req-omn24294-never-fail-a-step
   statement: An unexpected failure from the store client never stops a board step; the step reads its source and its record counts the store as unavailable.
@@ -70,6 +73,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn24294_contract_acceptance.py -q --no-cov
+    cwd: .
+- id: dod-omn24294-any-error-type
+  description: 'AC1 and AC2: a store client that raises a type outside a fixed list (TypeError from a GET answered with an integer or an array, KeyError, EOFError) on a connect, a get or a set gives the typed unavailable error once, is not tried again, and the reader still reads its source and counts the read as unavailable. These cases fail at the merge base.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_source_read_cache_effect/test_backend_valkey_unexpected_error.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 context:
   ac_binding_provenance:

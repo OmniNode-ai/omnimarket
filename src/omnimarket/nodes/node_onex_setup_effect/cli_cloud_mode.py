@@ -13,8 +13,17 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
+        _Environment,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_cloud_failure_cause import (
+        ModelCloudFailureCause,
+    )
 
 __all__ = [
     "CLOUD_KEPT_OUT",
@@ -23,6 +32,8 @@ __all__ = [
     "cloud_blocker",
     "cloud_failure_line",
     "cloud_failure_turns_off",
+    "cloud_key_page",
+    "cloud_run_failure",
     "cloud_runs_dir",
     "next_task_type",
     "run_environment",
@@ -37,11 +48,28 @@ CLOUD_OWN_LINES: Final[tuple[str, ...]] = (
     "onex cannot tell which gateway",
     " did not accept your cloud key: run ",
     "Cloud work needs you to sign in to ",
+    " did not answer: check ",
+    " gave no clear answer, so your task may have started: ",
+    " stopped answering, but your task may still finish: ",
+    " did not send its result: get it later with ",
 )
 #: The words key for "sign in first" (OMN-27629 E1, E2, E4, E9, E10).
 CLOUD_SIGN_IN_FIRST: Final[str] = "cloud_sign_in_first"
 #: The words key for "every task stays on own models" (OMN-26620 AC220).
 CLOUD_KEPT_OUT: Final[str] = "cloud_own_models_only"
+#: The words key for each of CLOUD_OWN_LINES, in the same order. The TUI has its own
+#: words for them, because it never shows a terminal command.
+CLOUD_OWN_WORDS: Final[tuple[str, ...]] = (
+    "cloud_needs_setup",
+    "cloud_other_environment",
+    "cloud_unknown_environment",
+    "cloud_key_rejected",  # E15: the gateway refused the saved key
+    CLOUD_SIGN_IN_FIRST,  # E17's onex CLI refusal, reached from the TUI
+    "cloud_no_answer",  # AC7: a gateway that does not answer
+    "cloud_no_clear_answer",
+    "cloud_stopped_answering",
+    "cloud_ended_no_result",
+)
 _FIRST_MANUAL_TASK_TYPE: Final[str] = "summarization"
 
 
@@ -50,8 +78,8 @@ def cloud_runs_dir() -> Path:
     return Path.home() / ".onex" / "cloud-runs"
 
 
-def run_environment() -> tuple[str, str | None]:
-    """(environment name, its dashboard) this onex uses; prod when unreadable."""
+def _this_environment() -> tuple[str, _Environment | None]:
+    """The environment this onex uses, by name and as the file declares it."""
     from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
         chosen_environment_name,
     )
@@ -65,10 +93,15 @@ def run_environment() -> tuple[str, str | None]:
     try:
         default, environments = load_sign_in_environments()
         saved = StoreSignInSession(onex_home=Path.home() / ".onex").chosen_environment()
-    except Exception:  # an unreadable file: customers' prod, no dashboard link
+    except Exception:  # an unreadable file: customers' prod, with no address
         return "prod", None
     name = chosen_environment_name(saved, default)
-    environment = environments.get(name)
+    return name, environments.get(name)
+
+
+def run_environment() -> tuple[str, str | None]:
+    """(environment name, its dashboard) this onex uses; prod when unreadable."""
+    name, environment = _this_environment()
     return name, environment.dashboard if environment else None
 
 
@@ -113,46 +146,48 @@ def save_cloud(on: bool, environment: str | None = None) -> None:
 
 
 def cloud_where_and_flag(environment: str | None = None) -> tuple[str, str]:
-    """("DEV", " --dev") off prod; ("OmniNode", "") on prod."""
+    """("DEV", " --dev") off prod; ("OmniNode", "") on prod. A name of a person's own has no flag."""
     from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+        FLAG_OFF_PROD,
         badge_for,
     )
 
     name = environment or run_environment()[0]
-    badge = badge_for(name)
-    return (badge, f" --{name}") if badge else ("OmniNode", "")
+    return badge_for(name) or "OmniNode", FLAG_OFF_PROD.get(name, "")
 
 
 def run_gateway() -> str | None:
     """The gateway of the environment this onex uses; None when unreadable."""
-    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
-        load_sign_in_environments,
-    )
-
-    name, _dashboard = run_environment()
-    try:
-        _default, environments = load_sign_in_environments()
-    except Exception:
-        return None
-    environment = environments.get(name)
+    environment = _this_environment()[1]
     return environment.gateway if environment else None
 
 
-def cloud_ready() -> bool:
-    """Whether a cloud sign-in is saved for this environment's gateway."""
+def cloud_key_page() -> str:
+    """Where a person makes a cloud key for the environment this onex uses."""
+    environment = _this_environment()[1]
+    return environment.key_page if environment else "your OmniNode dashboard"
+
+
+def _saved_cloud_key() -> object | None:
+    """The cloud key saved on this computer; None when there is none, or it is unreadable."""
     from omnibase_infra.gateway.client.store_gateway_credential import (
         StoreGatewayCredential,
     )
 
+    try:
+        return StoreGatewayCredential(
+            onex_home=Path.home() / ".onex"
+        ).load_read_credential()
+    except Exception:
+        return None
+
+
+def cloud_ready() -> bool:
+    """Whether a cloud sign-in is saved for this environment's gateway."""
     gateway = run_gateway()
     if not gateway:
         return False
-    try:
-        saved = StoreGatewayCredential(
-            onex_home=Path.home() / ".onex"
-        ).load_read_credential()
-    except Exception:  # nothing saved, or unreadable: not ready
-        return False
+    saved = _saved_cloud_key()
     return str(getattr(saved, "base_url", "")).rstrip("/") == gateway.rstrip("/")
 
 
@@ -178,10 +213,6 @@ def cloud_blocker() -> str | None:
         signed_in = False
     if not signed_in:
         return CLOUD_SIGN_IN_FIRST
-    from omnibase_infra.gateway.client.store_gateway_credential import (
-        StoreGatewayCredential,
-    )
-
     from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
         load_sign_in_environments,
     )
@@ -189,13 +220,9 @@ def cloud_blocker() -> str | None:
     gateway = run_gateway()
     if not gateway:
         return "cloud_not_set_up"
-    try:
-        saved = StoreGatewayCredential(
-            onex_home=Path.home() / ".onex"
-        ).load_read_credential()
-    except Exception:  # nothing saved, or unreadable (E3)
-        return "cloud_not_set_up"
-    if getattr(saved, "api_key", None) is None:  # not the key cloud work sends
+    saved = _saved_cloud_key()
+    # Nothing saved, or unreadable (E3), or not the key cloud work sends.
+    if getattr(saved, "api_key", None) is None:
         return "cloud_not_set_up"
     stored = str(getattr(saved, "base_url", "")).rstrip("/")
     if stored == gateway.rstrip("/"):
@@ -242,30 +269,16 @@ def next_task_type(current: str, types: list[str]) -> str:
     return types[(types.index(current) + 1) % len(types)]
 
 
-#: Gateway failure codes the onex TUI says in its own words, and the words key.
-CLOUD_REFUSALS: Final[dict[str, str]] = {
-    "ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT": "cloud_no_provider_key",
-}
-
-
-#: Run failure reasons (the text before the first colon) the onex TUI says in
-#: its own words, for a failed run whose code is empty (run 40bb81de, 2026-12-15).
-CLOUD_FAILURE_REASONS: Final[dict[str, str]] = {
-    "provider_key_rejected": "cloud_provider_key_rejected",
-}
-
-
-def cloud_refusal_line(code: object, where: str, reason: object = None) -> str | None:
-    """The onex TUI's own words for a cloud run the gateway refused, by its code,
-    else by the name its failure reason starts with."""
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
+def cloud_run_failure(
+    document: Mapping[str, object], where: str
+) -> ModelCloudFailureCause:
+    """Why a cloud run failed, as ``onex cloud delegate --json`` told it, and the line that
+    says it: the same in the onex TUI and in the Claude Code hook (OMN-27629 AC7)."""
+    from omnimarket.nodes.node_onex_setup_effect.container.container_cloud_failure_cause import (
+        CLOUD_FAILURE_CAUSE,
     )
 
-    key = CLOUD_REFUSALS.get(str(code)) if code else None
-    if key is None and isinstance(reason, str):
-        key = CLOUD_FAILURE_REASONS.get(reason.split(":", 1)[0].strip())
-    return str(tui_design().words[key]).format(where=where) if key else None
+    return CLOUD_FAILURE_CAUSE.of_document(document, where)
 
 
 def cloud_failure_line(err: str, where: str) -> str | None:
@@ -277,26 +290,12 @@ def cloud_failure_line(err: str, where: str) -> str | None:
 
     words = tui_design().words
     said = err.replace("Error: ", " ")
-    if CLOUD_OWN_LINES[0] in said:
-        return str(words["cloud_needs_setup"])
-    if CLOUD_OWN_LINES[1] in said:
-        return str(words["cloud_other_environment"]).format(where=where)
-    if CLOUD_OWN_LINES[2] in said:
-        return str(words["cloud_unknown_environment"])
-    if CLOUD_OWN_LINES[3] in said:  # E15: the gateway refused the saved key
-        return str(words["cloud_key_rejected"]).format(where=where)
-    if CLOUD_OWN_LINES[4] in said:  # E17's onex CLI refusal, reached from the TUI
-        return str(words[CLOUD_SIGN_IN_FIRST]).format(where=where)
+    for own_line, key in zip(CLOUD_OWN_LINES, CLOUD_OWN_WORDS, strict=True):
+        if own_line in said:
+            return str(words[key]).format(where=where)
     from omnimarket.handlers.gateway_prompt import TOO_LONG
 
     return str(words["cloud_too_long"]) if TOO_LONG in said else None
-
-
-def cloud_reason_turns_off(reason: object) -> bool:
-    """A run the provider refused for the team's key turns Cloud off (C5)."""
-    return isinstance(reason, str) and (
-        reason.split(":", 1)[0].strip() == "provider_key_rejected"
-    )
 
 
 def cloud_failure_turns_off(err: str) -> bool:

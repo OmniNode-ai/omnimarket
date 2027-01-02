@@ -14,11 +14,12 @@ runtime_profiles:
 - effects
 contract_version:
   major: 1
-  minor: 0
+  minor: 1
   patch: 0
-node_version: 1.0.0
+node_version: 1.1.0
 description: Decides what each lab host evicts and raises the low-disk alarm, on a schedule and on a low-disk event;
-  one typed command per decision, each result or failure collected, each run recorded.
+  one typed command per decision, each result or failure collected, each run recorded. Under the decision's fill rule
+  each host's pass reads done or failed, and a full drive whose pass freed nothing alarms.
 contract_name: node_host_disk_orchestrator
 node_name: node_host_disk_orchestrator
 handler_routing:
@@ -93,14 +94,12 @@ published_events:
 externally_produced_topics:
 - topic: onex.evt.omnimarket.host-disk-low-reported.v1
   producer: the host disk reporter, which reports a host below its floor; not a node contract in this graph
-- topic: onex.evt.omnimarket.host-disk-evict-completed.v1
-  producer: the host eviction executor that takes host-disk-evict-requested commands and reports each result; not a node contract in this graph
-- topic: onex.evt.omnimarket.host-disk-evict-failed.v1
-  producer: the host eviction executor that takes host-disk-evict-requested commands and reports each failure; not a node contract in this graph
 externally_consumed_topics:
+# OMN-28939: read by the serve process of each host (node_lab_disk_watermark_effect runtime_dispatch.command_topic), not
+# by a subscribe_topics entry: a shared runtime attaches nothing to another host's folders.
+- onex.cmd.omnimarket.host-disk-evict-requested.v1
 - onex.evt.omnimarket.host-disk-run-completed.v1
 - onex.evt.omnimarket.schedule-run.v1
-- onex.cmd.omnimarket.host-disk-evict-requested.v1
 config:
   host_disk_orchestrator:
     decision_overlay_id: node_host_disk_decision_compute

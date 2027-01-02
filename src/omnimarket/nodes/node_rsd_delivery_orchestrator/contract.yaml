@@ -1,0 +1,121 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rsd_delivery_orchestrator
+lifecycle: experimental
+node_type: ORCHESTRATOR_GENERIC
+contract_version: {major: 2, minor: 0, patch: 0}
+node_version: {major: 2, minor: 0, patch: 0}
+description: Select one next action without dispatching it.
+input_model:
+  name: ModelRsdDeliveryOrchestratorRequest
+  module: omnimarket.models.rsd_delivery.model_rsd_delivery_orchestrator_request
+output_model:
+  name: ModelRsdDeliveryOrchestratorResult
+  module: omnimarket.models.rsd_delivery.model_rsd_delivery_orchestrator_result
+handler:
+  module: omnimarket.nodes.node_rsd_delivery_orchestrator.handlers.handler_rsd_delivery_orchestrator
+  class: HandlerRsdDeliveryOrchestrator
+  input_model: omnimarket.models.rsd_delivery.model_rsd_delivery_orchestrator_request.ModelRsdDeliveryOrchestratorRequest
+  output_model: omnimarket.models.rsd_delivery.model_rsd_delivery_orchestrator_result.ModelRsdDeliveryOrchestratorResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_rsd_delivery_orchestrator.handlers.handler_rsd_delivery_orchestrator:HandlerRsdDeliveryOrchestrator
+  handlers:
+    - operation: plan_rsd_delivery
+      handler:
+        name: HandlerRsdDeliveryOrchestrator
+        module: omnimarket.nodes.node_rsd_delivery_orchestrator.handlers.handler_rsd_delivery_orchestrator
+descriptor:
+  node_archetype: orchestrator
+  purity: impure
+  idempotent: true
+  timeout_ms: 5000
+  runtime_profiles: []
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: local
+runtime_dispatch:
+  external_trigger: Direct Python invocation of the orchestrator with one request; nothing on the bus starts it.
+  on_demand:
+    command: uv run onex node node_rsd_delivery_orchestrator --input <request.json>
+    owner: OmniNode Platform Team
+replay:
+  deterministic: true
+
+workflow_coordination:
+  execution_mode: sequential
+  state_persistence_enabled: false
+  workflow_definition:
+    workflow_metadata:
+      workflow_name: rsd_delivery
+      workflow_version: {major: 1, minor: 0, patch: 0}
+      description: Fold the ordered observations and select one action.
+    execution_graph:
+      nodes:
+        - node_id: delivery
+          node_type: REDUCER_GENERIC
+          description: Project the state of one work item.
+          step_config:
+            node: node_rsd_delivery_reducer
+            operation: reduce_rsd_delivery
+    coordination_rules:
+      execution_mode: sequential
+      parallel_execution_allowed: false
+      failure_recovery_strategy: fail_fast
+      recovery_enabled: false
+
+next_actions:
+  awaiting_checks:
+    owner: ci_owner
+    command: wait_for_current_checks
+    description: Wait for current required checks on the exact head.
+  repair_needed:
+    owner: repair_owner
+    command: repair_current_failure
+    description: Fix the named failure before a new attempt.
+  awaiting_merge:
+    owner: merge_owner
+    command: observe_landing
+    description: Observe the existing landing controller and record the merge revision.
+  awaiting_reader:
+    owner: independent_reader
+    command: place_independent_reading
+    description: Place the independent reading of this head and record its outcome.
+  awaiting_adoption:
+    owner: rollout_owner
+    command: confirm_adoption
+    description: Confirm the target worker has loaded the merged change.
+  awaiting_handoff:
+    owner: independent_reader
+    command: verify_real_handoff
+    description: Read the first qualifying real handoff on that worker.
+
+work_policy:
+  observation_only: [awaiting_checks, awaiting_merge]
+  requires_lab: [awaiting_adoption, awaiting_handoff]
+  requires_job: [awaiting_handoff]
+  resume_on:
+    awaiting_checks: Required checks settle or the revision changes.
+    repair_needed: The owner supplies a new revision or fresh check results.
+    awaiting_merge: A merge revision arrives or the checks change.
+    awaiting_reader: The independent reading of this head arrives or the revision changes.
+    awaiting_adoption: The target worker reports its loaded revision.
+    awaiting_handoff: The first qualifying job arrives on the adopted worker.
+  priority: [1, 2, 3, 4]
+
+repair_policy:
+  limit_field: repair_limit
+  limit_source: the caller reads the settings store
+  limit_unit: repairs
+  history_field: repair_history
+  unknown_history_reason: history_unknown
+  at_limit:
+    owner: repair_owner
+    command: diagnose_cause
+    description: Diagnose the repeated failure before another repair attempt.
+  at_unknown_history:
+    owner: repair_owner
+    command: diagnose_cause
+    description: The repair history is unknown. Diagnose the cause before another repair attempt.

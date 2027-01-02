@@ -48,7 +48,6 @@ SANCTIONED = POLICY.sanctioned_handler_dir
 # The sites measured on dev when the check landed. The contract baseline may
 # only lose entries or lower counts against this list; it never gains one.
 MEASURED_BASELINE = {
-    ("benchmarks/delegation_false_pass_growth/grade.sh", "cli_exec", "claude"): 1,
     (
         "src/omnimarket/nodes/node_demo_fanout_orchestrator/handlers/handler_fanout.py",
         "cli_exec",

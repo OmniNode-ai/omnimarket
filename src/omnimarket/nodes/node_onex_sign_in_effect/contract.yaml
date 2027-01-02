@@ -38,6 +38,25 @@ handler:
   input_model: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment.ModelSignInEnvironment
   output_model: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session.ModelSignInSession
 
+# Handlers that onex calls in its own process. They are not in handler_routing: no
+# message starts them, and a routing table would have to hold HandlerOnexSignIn too.
+in_process_handlers:
+  # OMN-27629 AC3: the launcher asks it for the [DEV] or [STAGING] line above a command's output.
+  environment_label:
+    handler:
+      module: omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_environment_label
+      class: HandlerEnvironmentLabel
+  # OMN-27629 AC1: `onex login` asks it for the one line about a sign-in that failed.
+  failure_line:
+    handler:
+      module: omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_sign_in_failure
+      class: HandlerSignInFailure
+  # OMN-27629 AC13: who is signed in to the chosen environment, and how, or why nobody is; read from disk only, no token in the answer.
+  stored_sign_in:
+    handler:
+      module: omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_stored_sign_in
+      class: HandlerStoredSignIn
+
 # The requests the handler makes, all to the environment's own Keycloak realm,
 # at the endpoints its discovery document advertises.
 endpoints:

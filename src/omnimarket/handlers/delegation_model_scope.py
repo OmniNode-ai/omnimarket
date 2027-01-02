@@ -14,7 +14,9 @@ resolved tier configs/delegation_model_scope.v1.yaml lists as local (a named
 connection has no ladder entry, only its resolved tier). A free model is
 a local one, or one the provider catalogue declares free: a plan billed as a
 free tier, a model the catalogue tags ``free`` (an OpenRouter ``:free`` id), or
-a model whose declared price is zero. Anything else counts as paid.
+a model whose declared price is zero. Anything else counts as paid, and so does
+each of these once the provider's own kept list states a price above zero
+(OMN-26688 AC20).
 
 The record itself is in ``model_scope_record`` (OMN-26620 AC220).
 """
@@ -29,6 +31,7 @@ from typing import Final
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.handlers.model_catalog import listed_as_paid
 from omnimarket.handlers.model_scope_record import (
     MODEL_SCOPE_RULES,
     SCOPE_RECORD,
@@ -121,11 +124,12 @@ def is_local_model(
 def is_free_model(
     backend: ModelResolvedDelegationBackend, *, is_local_rung: Callable[[str], bool]
 ) -> bool:
-    """A local model, or one the provider catalogue declares free."""
+    """A local model, or one the provider catalogue declares free and whose
+    provider's own kept list states no price above zero."""
     if is_local_model(backend, is_local_rung=is_local_rung):
         return True
     row = resolve_byok_backend_by_id(backend.backend_id)
-    if row is None:
+    if row is None or listed_as_paid(row.provider, backend.model_id):
         return False
     if row.limit_model.billing == "free_tier":
         return True
@@ -135,8 +139,10 @@ def is_free_model(
         for preference in row.model_preference
     ):
         return True
-    price = byok_declared_price_per_1m(row.endpoint_url, backend.model_id)
-    return price is not None and price == (Decimal(0), Decimal(0))
+    return byok_declared_price_per_1m(row.endpoint_url, backend.model_id) == (
+        Decimal(0),
+        Decimal(0),
+    )
 
 
 def model_scope_skip_reason(

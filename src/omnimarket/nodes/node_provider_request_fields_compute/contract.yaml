@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_provider_request_fields_compute
+contract_name: node_provider_request_fields_compute
+node_name: node_provider_request_fields_compute
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Leaves out of a chat request the fields that its provider or its model does not take, and gives back all others
+  unchanged. The provider is found by the address; for an address that no provider of the catalogue has, the backend's
+  row names it. A server on the user's own computer or network keeps the thinking switches of a vLLM server, and every
+  other address gets them only when its row says provider vllm. The rules, each with its page and the day it was read,
+  are request_field_rules in the overlay byok_provider_models.v1.yaml. It sends nothing. It writes one log line when a temperature is left out.
+
+handler:
+  module: omnimarket.handlers.handler_provider_request_fields
+  class: HandlerProviderRequestFields
+  input_model: omnimarket.models.delegation.model_provider_request_fields.ModelProviderRequestFieldsRequest
+  output_model: omnimarket.models.delegation.model_provider_request_fields.ModelProviderRequestFieldsResult
+
+input_model:
+  name: ModelProviderRequestFieldsRequest
+  module: omnimarket.models.delegation.model_provider_request_fields
+  description: The body of one chat request, with the address and the model it is for.
+output_model:
+  name: ModelProviderRequestFieldsResult
+  module: omnimarket.models.delegation.model_provider_request_fields
+  description: The same body with only the fields that may be sent there.
+
+# No topic on purpose: it is the last step before sending, in the process that sends.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python call, in the same process, by both call steps of node_llm_delegation_call_effect (OMN-26688)."
+  callers:
+    - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_inference_intent.py
+    - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_llm_delegation_call.py
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  ticket: OMN-26688
+  tags: [compute, delegation, providers]

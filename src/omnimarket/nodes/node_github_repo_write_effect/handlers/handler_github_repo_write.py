@@ -101,6 +101,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import difflib
 import hashlib
 import hmac
 import json
@@ -108,11 +109,13 @@ import logging
 import os
 import re
 import time
+import tomllib
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
@@ -134,6 +137,7 @@ from omnimarket.github_landing.github_landing_requests import (
     create_pull_request_request,
     create_review_comment_reply_request,
     edit_pull_request_request,
+    git_commit_request,
     git_ref_request,
     issue_comments_request,
     mark_ready_request,
@@ -174,7 +178,10 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
-    needs_base_contract,
+)
+from omnimarket.nodes.node_dod_verify.services.occ_replay import (
+    OCC_WRITER_AUTHORS,
+    classify_writer_app_exemption,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -270,13 +277,21 @@ from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration
     list_runner_group_runners_request,
     list_runners_request,
 )
+from omnimarket.occ_content_probe import (
+    DEPENDENCY_LOCK_BASENAMES,
+    DEPENDENCY_MANIFEST_BASENAMES,
+    PLUGIN_MANIFEST_BASENAMES,
+    PLUGIN_MANIFEST_DIR,
+    classify_dependency_pin_only,
+)
 
 _log = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 # The contract's own declaration of who may mark ready (OMN-28340).
-_READY_RIGHT = ModelRepoWriteReadyRight.model_validate(
-    yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))["ready_right"]
-)
+_CONTRACT = yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))
+_READY_RIGHT = ModelRepoWriteReadyRight.model_validate(_CONTRACT["ready_right"])
+_RELEASE_TICKET: str = _CONTRACT["evidence_diff"]["release_ticket"]
+_COMPOSE_PATH_SHA256: str = _CONTRACT["evidence_diff"]["runner_compose_path_sha256"]
 _SECRET_NAME = "GITHUB_TOKEN"
 _CLAIMS_DIR_ENV = "ONEX_PR_CLAIMS_DIR"
 # How many completed writes the in-process idempotency record keeps.
@@ -1096,7 +1111,9 @@ class HandlerGithubRepoWriteEffect:
         else:
             try:
                 credential = await self._credential(
-                    request.repo, request.credential_operation
+                    request.repo,
+                    request.credential_operation,
+                    app_only=request.writer_app_only,
                 )
             except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
                 return self._preflight_refusal(
@@ -1291,14 +1308,22 @@ class HandlerGithubRepoWriteEffect:
             return f"no live claim on {request.pr_key}; pr_close needs one"
         return carried_claim_refusal(request.claim, request, now)
 
-    async def _credential(self, repo: str, operation: str) -> GithubCredential:
+    async def _credential(
+        self, repo: str, operation: str, *, app_only: bool = False
+    ) -> GithubCredential:
         """The credential one write is sent with (OMN-27927).
 
         The writer App's installation token for ``repo``, unless the contract's
         ``github_identity.personal_operations`` names ``operation`` or the App's
         refs are absent; see :mod:`omnimarket.handlers.github_app_installation_token`.
+        ``app_only`` refuses a choice of the personal token, which is then never sent.
         """
         credential = await github_credential_async(_CONTRACT_PATH, operation, repo=repo)
+        if app_only and credential.identity is not EnumGithubIdentity.APP:
+            raise GitHubAppCredentialMissingError(
+                "only the writer App may send this write, and the choice was the "
+                f"personal token ({credential.reason}); nothing is sent"
+            )
         secret = credential.token
         if credential.identity is EnumGithubIdentity.APP:
             return credential
@@ -1461,25 +1486,71 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
         parents, note = load_parent_tickets()
         if note is not None:
             notes = (note,)
+    comparison: dict[str, object] = {}
+    merge_base: str | None = None
+    unread = ""
+    exempt: bool | None = None
     for ticket in tickets:
         text = await _read_contract(run, ticket, sha)
-        # A known gated repository costs the base read only when the refusal
-        # depends on which items are this change's own.
-        base_text = (
-            await _read_contract(run, ticket, base)
-            if text is not None and (gated or needs_base_contract(text))
-            else None
-        )
-        failure = contract_prerequisite(
+        base_text = None
+        if text is not None:
+            # One comparison pins both the evidence baseline and the diff for
+            # every ticket. A newer commit on the target branch owns no part
+            # of this pull request.
+            if merge_base is None and not unread:
+                try:
+                    comparison = (
+                        await run.send(compare_request(c.repo, base, sha))
+                    ).body or {}
+                    candidate = _str_at(comparison, "merge_base_commit", "sha")
+                    if candidate and re.fullmatch(r"[0-9a-fA-F]{40}", candidate):
+                        merge_base = candidate
+                    else:
+                        unread = "the comparison names no valid merge base"
+                except _RefusedError as exc:
+                    unread = exc.failed.detail
+            try:
+                # Only the pre-existing static checks use the target as a
+                # fallback on a failed comparison. It cannot grant an exemption.
+                base_text = await _read_contract(run, ticket, merge_base or base)
+            except _RefusedError as exc:
+                if gated:
+                    raise
+                notes += (
+                    f"{ticket}: carried evidence not judged: the base contract was "
+                    f"not read ({exc.failed.detail})",
+                )
+        judge = partial(
+            contract_prerequisite,
             ticket,
             text,
             base_text=base_text,
             parent_tickets=parents if gated else None,
             cited=tickets,
-            refuse_carried=gated,
         )
+        failure = judge(refuse_carried=False)
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)
+        carried = judge(refuse_carried=True)
+        if carried is None and merge_base is not None:
+            continue
+        if not unread and exempt is None and merge_base is not None:
+            try:
+                exempt = await _diff_exempts_evidence(run, comparison, merge_base, sha)
+            except _RefusedError as exc:
+                unread = exc.failed.detail
+            except ValueError as exc:
+                unread = str(exc)
+        if exempt:
+            continue
+        if unread:
+            unread_note = f"the change's diff was not read ({unread})"
+            if not gated:
+                notes += (f"{ticket}: carried evidence not judged: {unread_note}",)
+                continue
+            carried = f"{carried or ticket}; {unread_note}"
+        if carried:
+            raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, carried)
     # A branch can move while the content reads run. Refuse before creation.
     latest = (await run.send(git_ref_request(c.repo, head))).body or {}
     if _str_at(latest, "object", "sha") != sha:
@@ -1487,6 +1558,401 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             EnumRepoWriteRefusal.HEAD_MOVED, "PR head moved during contract preflight"
         )
     return notes
+
+
+# Only the pin forms in the caller evidence workflow can use its line-swap
+# exemption. Capture every byte around the value, including the line ending.
+_DEPENDENCY_FILES = frozenset(DEPENDENCY_LOCK_BASENAMES + DEPENDENCY_MANIFEST_BASENAMES)
+_PIN_FILES = {".github/sibling-pins.yaml", ".github/omnimarket-contract-pin.yaml"}
+_HOOKS = ".pre-commit-config.yaml"
+_RUNNER_LOCK = "docker/runners/runner-image.lock.json"
+_SHA = r"[0-9a-f]{40}"
+_KEY = r" *(?:- +)?[A-Za-z0-9_.-]+: +"
+_WORKFLOW_PIN = re.compile(
+    rf"( *(?:- +)?(?:ref: +|uses: +[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@))({_SHA})"
+)
+_MAPPING_PIN = re.compile(rf"({_KEY})({_SHA}|v?\d+(?:\.\d+)+)")
+_LOCK_DIGEST = re.compile(rf"({_KEY})([0-9a-f]{{64}})")
+_HOOK_REV = re.compile(r"( *rev: +)(dev-[0-9]{14}-[0-9a-f]{12})")
+_HOOK_OWNER = re.compile(
+    r" *- +repo: +https://github\.com/OmniNode-ai/[A-Za-z0-9_.-]+ *"
+)
+
+
+type _EvidenceContents = dict[str, tuple[str | None, str | None]]
+
+
+def _pin_swaps(
+    path: str, contents: _EvidenceContents, *, lock: str | None, has_manifest: bool
+) -> bool:
+    """Every edit must replace a pin in place, with a pin of the same kind."""
+    new, old = contents[path]
+    if new is None or old is None:
+        return False
+    digests = None
+    if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
+        pattern = _WORKFLOW_PIN
+    elif path in _PIN_FILES:
+        pattern = _MAPPING_PIN
+    elif path == _HOOKS:
+        if not has_manifest:
+            return False
+        pattern = _HOOK_REV
+    else:
+        if lock is None or not path.endswith((".yml", ".yaml")):
+            return False
+        new_lock, old_lock = contents[lock]
+        if old_lock is None or new_lock is None:
+            return False
+        digests = (
+            hashlib.sha256(old_lock.encode()).hexdigest(),
+            hashlib.sha256(new_lock.encode()).hexdigest(),
+        )
+        pattern = _LOCK_DIGEST
+
+    base = old.splitlines(keepends=True)
+    head = new.splitlines(keepends=True)
+    swapped = False
+    for tag, i, end_i, j, end_j in difflib.SequenceMatcher(
+        None, base, head, autojunk=False
+    ).get_opcodes():
+        if tag == "equal":
+            continue
+        if tag != "replace" or end_i - i != end_j - j:
+            return False
+        for offset in range(end_i - i):
+            before, after = base[i + offset], head[j + offset]
+            left, right = pattern.match(before), pattern.match(after)
+            if left is None or right is None or left[1] != right[1]:
+                return False
+            tail = before[left.end() :]
+            if tail != after[right.end() :] or not re.fullmatch(
+                r"(?: +#[^\r\n]*)?(?:\r\n?|\n)?", tail
+            ):
+                return False
+            if left[2] == right[2] or bool(re.fullmatch(_SHA, left[2])) != bool(
+                re.fullmatch(_SHA, right[2])
+            ):
+                return False
+            if digests is not None and (left[2], right[2]) != digests:
+                return False
+            if path == _HOOKS:
+                owner = next(
+                    (
+                        line.rstrip("\r\n")
+                        for line in reversed(head[: j + offset])
+                        if line.lstrip().startswith("- repo:")
+                    ),
+                    "",
+                )
+                if not _HOOK_OWNER.fullmatch(owner):
+                    return False
+            swapped = True
+    return swapped
+
+
+def _writer_diff(paths: list[str], contents: _EvidenceContents) -> bool:
+    """Use the verifier's classifiers, including its changelog insertion rule."""
+    if classify_writer_app_exemption(paths, contents=contents)[0]:
+        return True
+    manifests = [p for p in paths if Path(p).name in _DEPENDENCY_FILES]
+    others = [p for p in paths if p not in manifests]
+    projects = [p for p in manifests if Path(p).name == "pyproject.toml"]
+    if not others:
+        return False
+    if manifests:
+        new, old = contents[projects[0]] if projects else (None, None)
+        if not classify_dependency_pin_only(
+            manifests, pyproject_head=new, pyproject_base=old
+        )[0]:
+            return False
+    locks = [p for p in manifests if Path(p).name == "uv.lock"]
+    lock = locks[0] if len(locks) == 1 else None
+    return all(
+        _pin_swaps(path, contents, lock=lock, has_manifest=bool(manifests))
+        for path in others
+    )
+
+
+def _runner_only(contents: _EvidenceContents, compose: str | None) -> bool:
+    """Reconstruct the allowed digest edits byte for byte."""
+    new, old = contents[_RUNNER_LOCK]
+    if not old or not new or old == new:
+        return False
+    before, after = json.loads(old), json.loads(new)
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    expected = old
+    for key in ("identity_digest", "shared_env_digest"):
+        a, b = before.get(key), after.get(key)
+        if not (
+            isinstance(a, str)
+            and isinstance(b, str)
+            and len(a) == len(b)
+            and re.fullmatch("[0-9a-f]+", b)
+        ):
+            return False
+        expected = expected.replace(f'"{key}": "{a}"', f'"{key}": "{b}"', 1)
+    if expected != new or compose is None:
+        return expected == new
+
+    new, old = contents[compose]
+    if not old or not new:
+        return False
+    image = (
+        Path(compose)
+        .name.removeprefix("docker-compose.runners-")
+        .removesuffix("-ephemeral.yml")
+    )
+    prefix = f"image: omninode-runner-{image}:v{after.get('image_version')}-"
+    before_lines, after_lines = old.split("\n"), new.split("\n")
+    if len(before_lines) != len(after_lines):
+        return False
+    edits = [(a, b) for a, b in zip(before_lines, after_lines, strict=True) if a != b]
+    if len(edits) != 1:
+        return False
+    before_line, after_line = edits[0]
+    match = re.fullmatch(rf"(\s*{re.escape(prefix)})[0-9a-f]+", before_line)
+    return match is not None and after_line == match[1] + after["identity_digest"]
+
+
+def _version_only(contents: _EvidenceContents, compose: str | None) -> bool:
+    """The any-author rule compares parsed documents except for two versions."""
+    new, old = contents["pyproject.toml"]
+    if not old or not new:
+        return False
+    try:
+        before, after = tomllib.loads(old), tomllib.loads(new)
+        name = after["project"]["name"]
+        if not name:
+            return False
+        moved = before["project"]["version"] != after["project"]["version"]
+        before["project"]["version"] = after["project"]["version"]
+        if before != after:
+            return False
+        new, old = contents.get("uv.lock", (None, None))
+        if (old is None) != (new is None):
+            return False
+        if old is not None and new is not None:
+            before, after = tomllib.loads(old), tomllib.loads(new)
+            if before != after:
+                normalized = str(name).lower().replace("_", "-")
+                original, updated = [
+                    [
+                        pkg
+                        for pkg in doc.get("package", [])
+                        if str(pkg.get("name", "")).lower().replace("_", "-")
+                        == normalized
+                    ]
+                    for doc in (before, after)
+                ]
+                if (
+                    len(original) != 1
+                    or len(updated) != 1
+                    or "version" not in original[0]
+                ):
+                    return False
+                original[0]["version"] = updated[0].get("version")
+                if before != after:
+                    return False
+        if _RUNNER_LOCK in contents:
+            return moved and _runner_only(contents, compose)
+        return compose is None
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
+async def _tree_modes(run: _Run, ref: str, paths: set[str]) -> dict[str, str]:
+    """A comparison's 'modified' status alone does not establish unchanged modes."""
+    response = await run.send(
+        ModelGithubHttpRequest(
+            method="GET", path=f"/repos/{run.command.repo}/git/trees/{ref}?recursive=1"
+        )
+    )
+    body = response.body or {}
+    entries = body.get("tree")
+    if body.get("truncated") or not isinstance(entries, list):
+        return {}
+    return {
+        entry["path"]: entry["mode"]
+        for entry in entries
+        if isinstance(entry, dict)
+        and entry.get("path") in paths
+        and isinstance(entry.get("mode"), str)
+    }
+
+
+async def _empty_release(
+    run: _Run,
+    comparison: dict[str, object],
+    merge_base: str,
+    head: str,
+) -> bool:
+    """An empty release needs the release title, one common base and identical trees."""
+    repo = run.command.repo.rsplit("/", 1)[-1]
+    title = re.fullmatch(
+        rf"chore: release {re.escape(repo)} ([0-9]+\.[0-9]+\.[0-9]+) \({re.escape(_RELEASE_TICKET)}\)",
+        run.command.title or "",
+    )
+    if not title:
+        return False
+    tree = _str_at(comparison, "merge_base_commit", "commit", "tree", "sha")
+    if head != merge_base:
+        commit = (await run.send(git_commit_request(run.command.repo, head))).body or {}
+        if not tree or _str_at(commit, "tree", "sha") != tree:
+            return False
+        # The comparison names just one best common ancestor. It is unique
+        # when it is a tip or the empty release commit's only parent.
+        if _str_at(comparison, "base_commit", "sha") != merge_base:
+            parents = commit.get("parents")
+            if not (
+                isinstance(parents, list)
+                and len(parents) == 1
+                and isinstance(parents[0], dict)
+                and parents[0].get("sha") == merge_base
+            ):
+                return False
+    modes = await _tree_modes(run, head, {"pyproject.toml", "CHANGELOG.md"})
+    if "CHANGELOG.md" in modes or modes.get("pyproject.toml") not in {
+        "100644",
+        "100755",
+    }:
+        return False
+    project = await _file_text(run, "pyproject.toml", head)
+    try:
+        version = tomllib.loads(project or "")["project"]["version"]
+        return isinstance(version, str) and version == title[1]
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+async def _diff_exempts_evidence(
+    run: _Run,
+    comparison: dict[str, object],
+    merge_base: str,
+    head: str,
+) -> bool:
+    """Classify the complete change at the same revisions used for ownership."""
+    entries = comparison.get("files")
+    if (
+        not isinstance(entries, list)
+        or len(entries) >= run.lab_parity_limits().compare_files
+    ):
+        raise ValueError("the changed-file list is missing or cut short")
+    paths = set(_filenames(run, entries))
+    paths.update(
+        str(e["previous_filename"]) for e in entries if e.get("previous_filename")
+    )
+    writer = run.identity in OCC_WRITER_AUTHORS
+    if not paths:
+        return writer and await _empty_release(run, comparison, merge_base, head)
+
+    # Reject unrelated paths before requesting blobs. In particular, a file
+    # next to a release artifact cannot be dropped from the classifier input.
+    manifests = {p for p in paths if Path(p).name in _DEPENDENCY_FILES}
+    projects = {p for p in manifests if Path(p).name == "pyproject.toml"}
+    if len(projects) > 1:
+        return False
+    compose = next(
+        (
+            p
+            for p in paths
+            if hashlib.sha256(p.encode()).hexdigest() == _COMPOSE_PATH_SHA256
+        ),
+        None,
+    )
+    version_paths = {"pyproject.toml", "uv.lock", _RUNNER_LOCK}
+    if compose:
+        version_paths.add(compose)
+    version_candidate = paths <= version_paths and all(
+        e.get("status") == "modified" and not e.get("previous_filename")
+        for e in entries
+    )
+    release = "CHANGELOG.md" in paths and paths <= {
+        "CHANGELOG.md",
+        "pyproject.toml",
+        "uv.lock",
+    }
+    plugins = all(
+        Path(p).parent.name == PLUGIN_MANIFEST_DIR
+        and Path(p).name in PLUGIN_MANIFEST_BASENAMES
+        for p in paths
+    )
+    others = paths - manifests
+    digest_paths = {
+        p
+        for p in others
+        if p not in _PIN_FILES
+        and p != _HOOKS
+        and not p.startswith(".github/workflows/")
+    }
+    locks = manifests - projects
+    pins = (
+        all(p.endswith((".yml", ".yaml")) for p in others)
+        and (not digest_paths or len(locks) == 1)
+        and (_HOOKS not in others or bool(manifests))
+    )
+    contents: _EvidenceContents = {}
+    if writer and (release or plugins or pins):
+        # Lock-only changes need no blob unless a YAML digest depends on it.
+        wanted = projects | others
+        if release:
+            wanted.add("pyproject.toml")
+        elif pins and digest_paths:
+            wanted |= locks
+        for path in sorted(wanted):
+            contents[path] = (
+                await _file_text(run, path, head),
+                await _file_text(run, path, merge_base),
+            )
+        for project in projects:
+            if None in contents[project] and any(
+                e["filename"] == project and e.get("status") == "modified"
+                for e in entries
+            ):
+                raise ValueError(f"{project} is unreadable at one or both refs")
+        return _writer_diff(sorted(paths), contents)
+    if not version_candidate:
+        return False
+
+    runner_paths = paths - {"pyproject.toml", "uv.lock"}
+    if runner_paths:
+        if _RUNNER_LOCK not in paths or "pyproject.toml" not in paths:
+            return False
+        old_modes = await _tree_modes(run, merge_base, runner_paths)
+        if old_modes.keys() != runner_paths or old_modes != await _tree_modes(
+            run, head, runner_paths
+        ):
+            return False
+    for path in sorted((paths | {"pyproject.toml", "uv.lock"}) - contents.keys()):
+        contents[path] = (
+            await _file_text(run, path, head),
+            await _file_text(run, path, merge_base),
+        )
+    if any(None in contents[p] for p in paths):
+        return False
+    return _version_only(contents, compose)
+
+
+async def _file_text(run: _Run, path: str, ref: str) -> str | None:
+    """``path`` at ``ref`` as text, or ``None`` when that ref carries none."""
+    response = await _read_manifest(run, quote(path), ref)
+    if response is None:
+        return None
+    # Large files can be returned as metadata only. Resolve the immutable
+    # blob on the same transport before comparing a lock or its digest.
+    if _str_at(response.body, "encoding") == "none":
+        oid = _str_at(response.body, "sha")
+        if oid and re.fullmatch(r"[0-9a-fA-F]{40}", oid):
+            response = await run.send(
+                ModelGithubHttpRequest(
+                    method="GET", path=f"/repos/{run.command.repo}/git/blobs/{oid}"
+                )
+            )
+    content = _str_at(response.body, "content")
+    if content is None or _str_at(response.body, "encoding") != "base64":
+        raise ValueError(f"{path} at {ref}: the content is unreadable")
+    return base64.b64decode("".join(content.split()), validate=True).decode("utf-8")
 
 
 async def _read_contract(run: _Run, ticket: str, ref: str) -> str | None:
