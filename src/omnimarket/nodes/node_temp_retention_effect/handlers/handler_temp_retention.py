@@ -270,14 +270,25 @@ def _kept_name_kinds() -> tuple[
     )
 
 
+@cache
+def _any_kept_name() -> re.Pattern[str]:
+    """One match over every pattern, so a name no kind holds costs one regex and not one per pattern."""
+    return re.compile(
+        "|".join(
+            regex.pattern for _, patterns in _kept_name_kinds() for _, regex in patterns
+        )
+    )
+
+
 def held_name(name: str, words: tuple[str, ...]) -> tuple[int, str, str] | None:
     """``(rank, kind, matched)`` of the first kind or list word that ``name`` holds, or None."""
     folded = name.casefold()
     kinds = _kept_name_kinds()
-    for rank, (kind, patterns) in enumerate(kinds):
-        for pattern, regex in patterns:
-            if regex.match(folded):
-                return rank, kind, pattern
+    if _any_kept_name().match(folded):
+        for rank, (kind, patterns) in enumerate(kinds):
+            for pattern, regex in patterns:
+                if regex.match(folded):
+                    return rank, kind, pattern
     if word := sensitive_name_word(name, words):
         return len(kinds), "sensitive name", word
     return None
