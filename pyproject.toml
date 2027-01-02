@@ -1266,6 +1266,7 @@ node_metering_summary_refresh_compute = "omnimarket.nodes.node_metering_summary_
 node_migration_rls_policy_check_compute = "omnimarket.nodes.node_migration_rls_policy_check_compute"
 node_migration_sync_effect = "omnimarket.nodes.node_migration_sync_effect"
 node_migration_sync_plan_compute = "omnimarket.nodes.node_migration_sync_plan_compute"
+node_migration_view_order_check_effect = "omnimarket.nodes.node_migration_view_order_check_effect"
 node_model_comparison_runner = "omnimarket.nodes.node_model_comparison_runner"
 node_model_eval_orchestrator = "omnimarket.nodes.node_model_eval_orchestrator"
 node_model_overlay_write_effect = "omnimarket.nodes.node_model_overlay_write_effect"

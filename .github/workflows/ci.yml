@@ -1308,7 +1308,11 @@ jobs:
       # A view-before-base-table migration hard-fails the forward-migration
       # runner on a clean node-set apply. SYNC with pre-commit hook
       # 'migration-base-before-view'.
+      # OMN-27064: the same step refuses a view replacement numbered at or below one on the base branch, and
+      # names the open changes on that view; the token is for reading that list.
       - name: Migration base-before-view gate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: uv run python scripts/ci/check_migration_base_before_view.py
       # OMN-24286: a node migration that enables row level security must create
       # its own policy in the same file (omnibase_infra Rule A). SYNC with

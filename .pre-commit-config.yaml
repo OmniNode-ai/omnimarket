@@ -1860,7 +1860,7 @@ repos:
         name: Migration base-table-before-view gate
         language: system
         entry: uv run python scripts/ci/check_migration_base_before_view.py
-        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|scripts/ci/check_migration_base_before_view\.py)$
+        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|src/omnimarket/nodes/node_migration_view_order_check_effect/.*|scripts/ci/check_migration_base_before_view\.py)$
         pass_filenames: false
         stages: [pre-commit]
 
