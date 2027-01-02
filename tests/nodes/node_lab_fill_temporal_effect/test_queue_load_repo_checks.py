@@ -98,7 +98,7 @@ def test_a_src_site_names_the_ratchet_and_an_uncovered_site_does_not(
     _clone(tmp_path)
     store = InMemoryFloorStateStore()
     src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
-    docs = _line("q-docs", 2, "creates: omnimarket@dev:docs/a.md")
+    docs = _line("q-docs", 2, "creates: omnimarket@dev:docs/a.md", "Search: docs; NEW")
     assert _load(tmp_path, store, src, docs) == 0
 
     brief = _stored(store, "q-src")
@@ -265,6 +265,7 @@ def test_marked_hooks_of_this_repository_are_told_to_a_queued_line(
         "creates: omnimarket@dev:src/omnimarket/nodes/node_x/contract.yaml",
         "creates: omnimarket@dev:tests/nodes/test_x.py",
         "creates: omnimarket@dev:contracts/OMN-1.yaml",
+        "Search: node_x; NEW",
     )
     assert _load(tmp_path, store, line) == 0
 

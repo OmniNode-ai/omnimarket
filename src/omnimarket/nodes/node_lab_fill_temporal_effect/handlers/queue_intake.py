@@ -42,14 +42,23 @@ from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
 )
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
+from omnimarket.nodes.node_lab_fill_temporal_effect.container.container_lab_fill_temporal_effect import (
+    QUEUE_BRIEF_LINES,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     FENCES as _FENCE,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
-    second_lane_prs,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     unfenced as _unfenced,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_brief_lines import (
+    CONTINUES_PR as _CONTINUES,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_brief_lines import (
+    SITE_LINE as _SITE_LINE,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_brief_lines import (
+    ModelQueueBriefLinesRequest,
 )
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
@@ -61,7 +70,6 @@ from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_
 from omnimarket.occ_contract_pin import canonical_ac_label, item_text
 
 LAB_INPUT_FIX = "inline the content into the brief or the ticket comment, or run the line where it exists"
-_CONTINUES = re.compile(r"continues-pr=([\w.-]+#\d+)")
 _PR_CELL = re.compile(r"[\w.-]+#\d+")
 #: The runner's lane-kind rule 3 lifts: an open-ended lane, or an escalation cell (``lane_kind_rules.json``).
 _LANE_KIND_OPEN = re.compile(r"^[ \t]*Lane kind:[ \t]*open-ended[ \t]*$", re.MULTILINE)
@@ -282,18 +290,10 @@ def intake_problems(
         )
     except ValueError as exc:
         problems.append(f"LAB-INPUT-MISSING {exc}; fix: {LAB_INPUT_FIX}")
-    problems.extend(
-        f"the brief declares continues-pr={declared} but the pr cell is {pr}; fix: put {declared} in the pr cell, "
-        "so the runner writes the pr= cell of the CLAIM"
-        for declared in dict.fromkeys(_CONTINUES.findall(_unfenced(brief)))
-        if declared != pr
+    said = ModelQueueBriefLinesRequest(
+        brief=brief, own=_own_lines(brief), pr=pr, read_only=is_read_only(brief)
     )
-    problems.extend(
-        f"the brief declares second-lane-pr={declared} but the pr cell is {pr}; fix: put {declared} in the pr cell, "
-        "so the runner writes the pr= cell of the CLAIM, by which the next second lane of it is held"
-        for declared in second_lane_prs(_unfenced(brief))
-        if declared != pr
-    )
+    problems.extend(QUEUE_BRIEF_LINES.handle(said).refusals)
     if kept_out is not None and _PR_CELL.fullmatch(pr) and (why := kept_out(pr)):
         problems.append(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
@@ -418,10 +418,6 @@ def read_at(brief: str) -> str | None:
 
 
 PARK_WINDOW = timedelta(hours=24)
-_SITE_LINE = re.compile(
-    r"^[ \t]*(?P<kind>fix-site|creates):[ \t]*`?(?P<repo>[^@\s`]+)@(?P<base>[^:\s`]+):(?P<path>[^\s`]+)`?[ \t]*$",
-    re.MULTILINE,
-)
 #: The one read-only rule: ``kind: analysis`` (or ``lane kind:``) after optional bullets, case ignored.
 _KIND_ANALYSIS = re.compile(
     r"^[ \t]*(?:[-*][ \t]*)*(?:lane[ \t]+)?kind:[ \t]+analysis\b",
