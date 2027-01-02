@@ -170,6 +170,8 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_cla
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
     HarnessDelegationDispatch,
+    declares_claude_api,
+    declares_harness,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     DispatchOptionRefusedError,
@@ -2003,6 +2005,36 @@ class HandlerDelegateSkill:
             return None
         return harness if harness.admits(backend_id) else None
 
+    def _refuse_uncarried_settings(self, request: ModelDelegateSkillRequest) -> None:
+        """Refuse, by name, a prompt setting a pinned harness call cannot carry (OMN-15482).
+
+        ``ModelHarnessBackendCallRequest`` has no field for any of the three, whichever
+        port would publish or run it, so the check sits ahead of all of them.
+        """
+        uncarried = [
+            name
+            for name in ("system_prompt", "temperature", "response_format")
+            if getattr(request, name) is not None
+        ]
+        backend_id = request.backend_id
+        if backend_id is None or not uncarried:
+            return
+        from omnimarket.handlers.routing import routing_tiers_path as rtp
+
+        overlay = (
+            self._harness_overlay
+            if self._harness_overlay is not None
+            else rtp.load_delegation_routing_overlay()
+        )
+        if declares_harness(overlay, backend_id) or declares_claude_api(
+            overlay, backend_id
+        ):
+            raise DispatchOptionRefusedError(
+                f"{', '.join(uncarried)}: not carried by the harness call to backend "
+                f"{backend_id}; send the request without it, or to a backend that is "
+                "not a harness"
+            )
+
     async def _dispatch_and_build_terminal(
         self,
         request: ModelDelegateSkillRequest,
@@ -2326,6 +2358,7 @@ class HandlerDelegateSkill:
             # rather than orphaning it, which matters because an abandoned dispatch keeps
             # the runtime port's correlation-scoped broker subscription open
             # and hands the same stall to the next record.
+            self._refuse_uncarried_settings(request)
             harness = self._harness_route(request.backend_id)
             if harness is not None and request.backend_id is not None:
                 dispatch_call: Awaitable[dict[str, object]] = harness.dispatch(

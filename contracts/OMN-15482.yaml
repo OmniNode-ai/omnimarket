@@ -1,51 +1,119 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
 ---
-schema_version: "1.0.0"
-ticket_id: "OMN-15482"
-title: "Autobind OCC evidence for OMN-15482"
-summary: >
-  OCC contract authored by node_occ_companion_compute (OMN-14285) for OmniNode-ai/omnimarket PR #1978.
+schema_version: 1.0.0
+ticket_id: OMN-15482
+title: Autobind OCC evidence for OMN-15482
+summary: 'OCC contract authored by node_occ_companion_compute (OMN-14285) for OmniNode-ai/omnimarket PR #1978.
+
+  '
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 evidence_requirements:
-  - kind: "ci"
-    description: "PR #1978 CI checks green"
-    command: "gh pr checks ${PR_NUMBER} --repo ${REPO}"
+- kind: ci
+  description: 'PR #1978 CI checks green'
+  command: gh pr checks ${PR_NUMBER} --repo ${REPO}
 emergency_bypass:
   enabled: false
-  justification: ""
-  follow_up_ticket_id: ""
+  justification: ''
+  follow_up_ticket_id: ''
 dod_evidence:
-  - id: "dod-OmniNode-ai-omnimarket-pr-1978"
-    description: "PR #1978 on OmniNode-ai/omnimarket — Evidence-Source autobind."
-    source: "generated"
-    checks:
-      - check_type: "command"
-        check_value: "gh pr view 1978 --repo OmniNode-ai/omnimarket --json number,state"
-      - check_type: "command"
-        check_value: "gh pr view 1978 --repo OmniNode-ai/omnimarket --json files"
-  - id: "dod-deploy-assessment"
-    description: "Deploy-scope DoD so PR #1978 clears the deploy-gate (F-05)."
-    source: "generated"
-    checks:
-      - check_type: "command"
-        check_value: "gh pr diff 1978 --repo OmniNode-ai/omnimarket --name-only | grep -ciE 'nodes/|handlers/|runtime/|services/|docker|monitor_logs|deploy'"
-  - id: "dod-occ-evidence-admissibility-validator"
-    description: "Hosted OCC evidence admissibility validator (OMN-15247)."
-    source: "generated"
-    evidence_artifact: "supersedes_dod_evidence:dod-OmniNode-ai-omnimarket-pr-1978"
-    checks:
-      - check_type: "command"
-        check_value: "uv run pytest tests/test_evidence_admissibility.py -q"
-  - id: "occ-self-bind-pr-5642"
-    description: "Binds OMN-15482 to OCC companion PR #5642 (self-bind)."
-    source: "generated"
-    checks:
-      - check_type: "command"
-        check_value: "gh pr view 5642 --repo OmniNode-ai/onex_change_control --json number,state"
-  - id: "occ-self-bind-pr-5653"
-    description: "Binds OMN-15482 to OCC companion PR #5653 (self-bind)."
-    source: "generated"
-    checks:
-      - check_type: "command"
-        check_value: "gh pr view 5653 --repo OmniNode-ai/onex_change_control --json number,state"
+- id: dod-OmniNode-ai-omnimarket-pr-1978
+  description: "PR #1978 on OmniNode-ai/omnimarket \u2014 Evidence-Source autobind."
+  source: generated
+  checks:
+  - check_type: command
+    check_value: gh pr view 1978 --repo OmniNode-ai/omnimarket --json number,state
+  - check_type: command
+    check_value: gh pr view 1978 --repo OmniNode-ai/omnimarket --json files
+- id: dod-deploy-assessment
+  description: 'Deploy-scope DoD so PR #1978 clears the deploy-gate (F-05).'
+  source: generated
+  checks:
+  - check_type: command
+    check_value: gh pr diff 1978 --repo OmniNode-ai/omnimarket --name-only | grep -ciE 'nodes/|handlers/|runtime/|services/|docker|monitor_logs|deploy'
+- id: dod-occ-evidence-admissibility-validator
+  description: Hosted OCC evidence admissibility validator (OMN-15247).
+  source: generated
+  evidence_artifact: supersedes_dod_evidence:dod-OmniNode-ai-omnimarket-pr-1978
+  checks:
+  - check_type: command
+    check_value: uv run pytest tests/test_evidence_admissibility.py -q
+- id: occ-self-bind-pr-5642
+  description: 'Binds OMN-15482 to OCC companion PR #5642 (self-bind).'
+  source: generated
+  checks:
+  - check_type: command
+    check_value: gh pr view 5642 --repo OmniNode-ai/onex_change_control --json number,state
+- id: occ-self-bind-pr-5653
+  description: 'Binds OMN-15482 to OCC companion PR #5653 (self-bind).'
+  source: generated
+  checks:
+  - check_type: command
+    check_value: gh pr view 5653 --repo OmniNode-ai/onex_change_control --json number,state
+- id: dod-omn15482-ac1-settings-kept-or-refused
+  description: Harness-pin routes refuse a prompt setting by name; the ordinary route forwards it.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/test_delegate_prompt_settings_omn15482.py -q --no-cov -n
+      0 -p no:randomly -k delegation_request_keeps_response_format
+    cwd: .
+- id: dod-omn15482-ac2-response-format
+  description: response_format reaches the model request or is refused by name.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/test_delegate_prompt_settings_omn15482.py -q --no-cov -n
+      0 -p no:randomly
+    cwd: .
+- id: dod-omn15482-deploy-head-content
+  description: 'Deploy-gate evidence: the pushed head carries the refusal, read from the head commit.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: git show HEAD:src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/handler_delegate_skill.py
+      | grep -c 'not carried by the harness call'
+    cwd: .
+- id: dod-omn15482-integration-proof
+  description: Run the delegation prompt-settings tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-15482 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/unit/nodes/test_delegate_prompt_settings_omn15482.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+delivers:
+- AC1
+- AC2
+context:
+  ac_binding_provenance:
+    dod-omn15482-ac1-settings-kept-or-refused:
+    - label: AC1
+      criterion_hash: sha256:7c3501e6cd4d4ae6eebfe34341b640a040ad317f800c9320d836cc6b43322ecd
+      proposed_by: lane=q-resp15482-1040
+    dod-omn15482-ac2-response-format:
+    - label: AC2
+      criterion_hash: sha256:9ac68c67c35f82837f45acd2982a4c446c00e146f94d5e37e04a47e95af7024c
+      proposed_by: lane=q-resp15482-1040
+requirements:
+- id: req-omn15482-prompt-settings
+  statement: A delegation request's prompt settings reach the model call or the request is refused by name.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: the deployed delegation path passes the prompt settings a request carries, response_format
+      among them, to the model call, or refuses the request by name; none is dropped silently -- falsifier: uv run
+      pytest tests/ -q -k delegation_request_keeps_response_format fails at the merge base and passes on the change'
+  - id: AC2
+    statement: 'AC2: isolated: response_format on a delegation request reaches the model request, or the request
+      is refused by name -- falsifier: `uv run pytest tests/unit/nodes/test_delegate_prompt_settings_omn15482.py
+      -q` fails at the merge base.'

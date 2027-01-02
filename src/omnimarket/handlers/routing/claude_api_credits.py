@@ -47,6 +47,10 @@ _CARRIED = frozenset(
     }
 )
 
+# OMN-15482: the values that say an argument was not set. A temperature of 0.0 or an
+# empty system prompt is a setting, so neither is one of them.
+_UNSET = (None, ())
+
 
 def claude_backend_first(
     dispatch: Mapping[str, Any],
@@ -62,11 +66,14 @@ def claude_backend_first(
     if not isinstance(tenant_id, str) or not is_house_tenant(tenant_id):
         return None
     if not dispatch.get("wait") or any(
-        value for name, value in dispatch.items() if name not in _CARRIED
+        value not in _UNSET for name, value in dispatch.items() if name not in _CARRIED
     ):
         return None
-    traffic = getattr(dispatch.get("provenance"), "traffic_class", None)
-    if traffic is EnumDelegationTrafficClass.SYNTHETIC or overlay.claude_api is None:
+    if (
+        getattr(dispatch.get("provenance"), "traffic_class", None)
+        is EnumDelegationTrafficClass.SYNTHETIC
+        or overlay.claude_api is None
+    ):
         return None
     try:
         setting = credits()
