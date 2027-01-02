@@ -23,3 +23,7 @@ projections:
     topic: onex.snapshot.projection.floor-integration.v1
     # The hourly integration pass publishes its readings once an hour; a list older than two passes reads unknown on the floor.
     max_age_s: 7800
+  delegation_tracker:
+    topic: onex.snapshot.projection.delegation-tracker.v1
+    # The delegation node publishes it every publish tick; a tracker older than this is served as unread.
+    max_age_s: 900
