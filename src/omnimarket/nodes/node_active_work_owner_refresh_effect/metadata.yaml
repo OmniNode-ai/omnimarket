@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_active_work_owner_refresh_effect
+version: "1.0.0"
+description: "Sends one landing PR owner verdict command per tracker row with an open pull request and writes the owner and action cells"
+omnibase_core_compat: ">=0.40.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_active_work_owner_refresh_effect: "omnimarket.nodes.node_active_work_owner_refresh_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+dependencies:
+  - "omnibase_core>=0.40.0"
+  - "pydantic>=2.0.0"
+  - "pyyaml>=6.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "tracker", "landing", "owner-verdict"]
+pack: "core"
+display_name: "Active Work Owner Refresh Effect"
+node_role: "effect"
