@@ -142,6 +142,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import
 from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
     PROVIDER_REQUEST_FIELDS,
 )
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
+)
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 logger = logging.getLogger(__name__)
@@ -861,6 +864,7 @@ def _resolve_api_key(api_key_ref: str | None) -> str | None:
     # whether anything remains at all.
     if not value.strip():
         return None
+    SENT_KEY_REMOVAL.require_sendable(value, api_key_ref)
     return value
 
 

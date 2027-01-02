@@ -128,7 +128,10 @@ def test_onex_connect_keeps_key_local_when_the_server_refuses_it(
         computer.save_server("mine", server.url, ["m"], key=KEY)
         assert computer.connect(wait=False).ended().reason == "server_refused_key"
         said = own_computer_words(computer.record())
-        assert said == "This computer is not connected: mine refused its saved key."
+        assert said == (
+            "This computer is not connected: mine refused its saved key. "
+            "Save mine again with its new key."
+        )
         assert KEY not in caplog.text
         assert server.url not in caplog.text
     assert cloud.heard == []

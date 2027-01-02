@@ -22,13 +22,19 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 )
 
 from omnimarket.cli import cli_code_edit
-from omnimarket.delegated_code_edit import loop_ports
 from omnimarket.delegated_code_edit.loop_ports import (
-    DelegatePinUnresolvedError,
     pin_violation,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
+    DelegatePinUnresolvedError,
+    ModelDelegatePin,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers import (
+    handler_delegate_pin,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_pin import (
     resolve_delegate_pin,
 )
-from omnimarket.nodes.node_delegated_code_edit_orchestrator import ModelDelegatePin
 from tests.unit.cli._delegate_run import write_run
 
 pytestmark = pytest.mark.unit
@@ -67,7 +73,7 @@ REPLY: dict[str, object] = {
 
 @pytest.fixture(autouse=True)
 def _backends(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(loop_ports, "resolve_bifrost_backend", BACKENDS.get)
+    monkeypatch.setattr(handler_delegate_pin, "resolve_bifrost_backend", BACKENDS.get)
 
 
 def _git(root: Path, *args: str) -> None:
@@ -287,3 +293,47 @@ def test_pin_violation_reads_attempts_where_the_in_process_receipt_keeps_them(
     )
     found = pin_violation(path, PIN_A, path.read_text())
     assert f"an attempt on host {HOST_B}" in found
+
+
+_HARNESS_OVERLAY = (
+    Path(__file__).resolve().parents[2]
+    / "fixtures"
+    / "harness_handlers"
+    / "delegation_routing.harness.overlay.yaml"
+)
+
+
+def test_a_declared_harness_backend_is_pinned_by_id_with_no_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DELEGATION_ROUTING_OVERLAY_PATH", str(_HARNESS_OVERLAY))
+    delegate = _Delegate(
+        tmp_path / "state", backend_id="harness-codex", hosts=(HOST_A,)
+    )
+    result, _ = _invoke(
+        tmp_path, monkeypatch, delegate, "--backend-id", "harness-codex"
+    )
+    assert result.exit_code == 0, result.output
+    argv = delegate.argvs[0]
+    assert argv[argv.index("--backend-id") + 1] == "harness-codex"
+    first = delegate.pre_run_seen[0]
+    assert first is not None
+    assert first["delegate_pin"] == {
+        "backend_id": "harness-codex",
+        "host": "",
+        "endpoint_url": "",
+        "model_name": "",
+    }
+
+
+def test_a_harness_pin_answered_by_another_backend_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DELEGATION_ROUTING_OVERLAY_PATH", str(_HARNESS_OVERLAY))
+    delegate = _Delegate(tmp_path / "state", backend_id="local-coder", hosts=(HOST_A,))
+    result, _ = _invoke(
+        tmp_path, monkeypatch, delegate, "--backend-id", "harness-codex"
+    )
+    line = json.loads(result.output.strip().splitlines()[-1])
+    assert line["status"] == "delegate_failed"
+    assert "local-coder" in line["detail"]

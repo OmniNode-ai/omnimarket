@@ -24,7 +24,6 @@ class ProtocolCustomerServerCall(Protocol):
         Raises:
             AddressNotPublicError: the address is not public as it is written.
         """
-        ...
 
 
 __all__ = ["ProtocolCustomerServerCall"]

@@ -14,6 +14,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_save_models impo
     ModelSetupModelsSaved,
     ModelSetupSaveModels,
 )
+from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_cloud_end import (
+    ProtocolCloudEnd,
+)
 
 __all__ = ["HandlerSetupSaveModels", "ProtocolCommandCapture"]
 
@@ -33,7 +36,10 @@ class HandlerSetupSaveModels:
     test itself is tested after it."""
 
     async def handle(
-        self, request: ModelSetupSaveModels, runner: ProtocolCommandCapture
+        self,
+        request: ModelSetupSaveModels,
+        runner: ProtocolCommandCapture,
+        cloud_end: ProtocolCloudEnd,
     ) -> ModelSetupModelsSaved:
         """A typed key of a hosted provider is offered for the cloud too once every model
         passed its test (OMN-27629 AC16)."""
@@ -46,7 +52,7 @@ class HandlerSetupSaveModels:
         argv, key = request.argv, request.key
         if argv[:2] == ("models", "add"):
             argv += ("--json",)
-        code, out, _ = await runner.capture(
+        code, out, err = await runner.capture(
             argv, stdin=key.get_secret_value() + "\n" if key else None
         )
         rows = _json_rows(out)
@@ -73,7 +79,11 @@ class HandlerSetupSaveModels:
                 key=key,
                 models=request.models,
             )
-        return ModelSetupModelsSaved(failures=tuple(failures), for_cloud=for_cloud)
+        return ModelSetupModelsSaved(
+            failures=tuple(failures),
+            in_cloud=cloud_end.handle(err),
+            for_cloud=for_cloud,
+        )
 
 
 async def _passes(

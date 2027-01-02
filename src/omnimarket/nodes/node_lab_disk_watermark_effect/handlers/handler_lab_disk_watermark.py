@@ -60,7 +60,6 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
     grower,
     load_disk_alarm,
     raise_disk_alarms,
-    remember,
     undeclared_volume_faults,
     volume_faults,
 )
@@ -77,6 +76,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes 
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
     HISTORY_LIMIT,
+    HistoryEntry,
     dump_history,
     load_history,
     volume_growth,
@@ -562,7 +562,7 @@ class HandlerLabDiskWatermark:
         persist: bool,
         route: _AlarmRoute,
     ) -> tuple[ModelDiskAlarm, ...]:
-        """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
+        """One ledger message per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
         declared, now = route.declared, self.now()
         span = declared.min_span_minutes
         volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
@@ -607,11 +607,21 @@ class HandlerLabDiskWatermark:
                 row.name, self.mounts(), (volume.path for volume in row.volumes)
             ),
         ]
+        # A fall wavering around its declared size is one drop: it is over once less than half of that size is still
+        # lost inside the window, so the same reading at half the size says which drops are open.
+        drop = row.sudden_drop
+        half = drop and drop.model_copy(update={"free_gb": drop.free_gb / 2})
+        still_open = frozenset(
+            fault.key
+            for fault in drop_faults(
+                row.name, reading.volumes, volumes, (), {}, (), now, half
+            )
+        )
         if persist:
             free = {volume.path: volume.free_bytes for volume in reading.volumes}
-            remember(volume_file, volumes, now, free, span)
+            self._remember(volume_file, volumes, now, free, span)
             if sizes:
-                remember(class_file, folders, now, sizes, span)
+                self._remember(class_file, folders, now, sizes, span)
         return raise_disk_alarms(
             row.name,
             faults,
@@ -621,6 +631,29 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
             channel=route.channel,
+            still_open=still_open,
+        )
+
+    def _remember(
+        self,
+        path: Path,
+        entries: Sequence[HistoryEntry],
+        now: datetime,
+        values: Mapping[str, int],
+        min_span_minutes: int,
+    ) -> None:
+        """Keep the baseline and what is newer, thinned so that the span always fits the history's length."""
+        spacing = timedelta(minutes=min_span_minutes / (HISTORY_LIMIT / 2))
+        if entries and timedelta(0) <= now - entries[-1][0] < spacing:
+            return
+        baseline = baseline_of(entries, now, min_span_minutes)
+        kept = [
+            e
+            for e in entries
+            if e[0] <= now and (baseline is None or e[0] >= baseline[0])
+        ]
+        self._write_text(
+            path, dump_history([*kept, (now, dict(values))][-HISTORY_LIMIT:])
         )
 
     def _mark_alarms(
@@ -844,13 +877,16 @@ class HandlerLabDiskWatermark:
 
     @staticmethod
     def own_work_verdict(
-        scan_complete: bool, repos: tuple[tuple[bool, int, int, int], ...]
+        scan_complete: bool,
+        repos: tuple[tuple[bool, int, int, int], ...],
+        loose_files: bool = False,
     ) -> bool | None:
         """Whether a folder holds own work, from the git repositories found under it.
 
         Each repo is (readable, changed, untracked, unpushed). True when any readable repo has a count above zero.
         Otherwise None (not known) when the scan was not complete or any repo was not readable. Otherwise False.
-        No repo at all and a complete scan is False.
+        No repo at all, loose files, and a complete scan is None: the files were not checked.
+        No repo at all, no loose files, and a complete scan is False.
         """
         for readable, changed, untracked, unpushed in repos:
             if readable and (changed > 0 or untracked > 0 or unpushed > 0):
@@ -860,6 +896,8 @@ class HandlerLabDiskWatermark:
         for readable, *_ in repos:
             if not readable:
                 return None
+        if not repos and loose_files:
+            return None
         return False
 
     @staticmethod
@@ -1042,11 +1080,18 @@ class HandlerLabDiskWatermark:
         deadline = self.monotonic() + settings.folder_scan_seconds
         unreadable: list[OSError] = []
         repos: list[tuple[bool, int, int, int]] = []
+        loose_files = False
         complete = True
         for current, names, files in os.walk(folder, onerror=unreadable.append):
             if self.monotonic() >= deadline:
                 complete = False
                 break
+            if (
+                files
+                or any(Path(current, name).is_symlink() for name in names)
+                or any(name in settings.skip_folder_names for name in names)
+            ):
+                loose_files = True
             bare = "HEAD" in files and {"objects", "refs"} <= set(names)
             if ".git" in names or ".git" in files or bare:
                 repos.append(
@@ -1059,7 +1104,9 @@ class HandlerLabDiskWatermark:
                 for n in names
                 if n != ".git" and n not in settings.skip_folder_names and not bare
             ]
-        return self.own_work_verdict(complete and not unreadable, tuple(repos))
+        return self.own_work_verdict(
+            complete and not unreadable, tuple(repos), loose_files
+        )
 
     def process_references(self) -> ProtocolHeldPaths | None:
         """What the live processes hold now; None when it cannot be read."""
