@@ -48,6 +48,17 @@ def test_matrix_lists_every_split() -> None:
     )
 
 
+def test_each_shard_runs_the_files_planned_from_recorded_seconds() -> None:
+    # pytest-split with no duration cache cuts by test count, which put the slow
+    # repository-reading files of tests/unit/nodes on one shard (OMN-20316).
+    runs = "\n".join(
+        step.get("run", "") for step in _workflow()["jobs"]["shard"]["steps"]
+    )
+    assert "merge_test_durations.py plan" in runs
+    assert 'uv run pytest "${shard_files[@]}"' in runs
+    assert "--group" not in runs.split("uv run pytest", 1)[1]
+
+
 def test_a_later_run_never_cancels_a_running_nightly() -> None:
     # PyYAML reads the bare key `on` as True; the concurrency block is top level either way.
     concurrency = _workflow()["concurrency"]
