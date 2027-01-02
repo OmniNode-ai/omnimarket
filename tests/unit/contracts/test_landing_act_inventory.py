@@ -66,6 +66,25 @@ def _performed_by_kind() -> Counter[str]:
     return by_kind
 
 
+def _uncovered_kinds(
+    performed: Counter[str], rows: list[dict[str, object]]
+) -> list[str]:
+    """The performed kinds that no row covers."""
+    covered = {kind for row in rows for kind in _recorded_kinds(row)}
+    return sorted(set(performed) - covered)
+
+
+def _count_mismatches(
+    performed: Counter[str], rows: list[dict[str, object]]
+) -> list[str]:
+    """The kind of each row whose recorded count differs from the ticks."""
+    return [
+        str(row["kind"])
+        for row in rows
+        if row["recorded"] != sum(performed.get(k, 0) for k in _recorded_kinds(row))
+    ]
+
+
 def test_landing_act_inventory_counts_match_rows() -> None:
     inventory = _inventory()
     rows = _rows()
@@ -115,16 +134,28 @@ def test_landing_act_inventory_covers_every_recorded_kind() -> None:
                 f"{kind} covered by {covered[kind]} and {row['kind']}"
             )
             covered[kind] = str(row["kind"])
-    performed = _performed_by_kind()
-    uncovered = sorted(set(performed) - set(covered))
-    assert uncovered == []
+    assert _uncovered_kinds(_performed_by_kind(), _rows()) == []
 
 
 def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
-    performed = _performed_by_kind()
-    for row in _rows():
-        expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
-        assert row["recorded"] == expected, row["kind"]
+    assert _count_mismatches(_performed_by_kind(), _rows()) == []
+
+
+def test_a_dropped_row_leaves_a_recorded_kind_uncovered() -> None:
+    """Known bad: without the merge row, the merges the ticks performed are uncovered."""
+    rows = [row for row in _rows() if row["kind"] != "merge"]
+    assert _uncovered_kinds(_performed_by_kind(), rows) == ["merge"]
+
+
+def test_a_changed_recorded_count_is_reported() -> None:
+    """Known bad: a row one off from the recorded ticks is named."""
+    rows = [
+        {**row, "recorded": int(str(row["recorded"])) + 1}
+        if row["kind"] == "merge"
+        else row
+        for row in _rows()
+    ]
+    assert _count_mismatches(_performed_by_kind(), rows) == ["merge"]
 
 
 def test_the_contract_heal_row_is_ported_by_its_node() -> None:
