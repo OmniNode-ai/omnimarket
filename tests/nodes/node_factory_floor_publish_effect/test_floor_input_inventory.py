@@ -121,3 +121,25 @@ def test_named_break_a_step_with_no_row_fails_the_inventory() -> None:
     steps = [s["name"] for s in runtime["steps"]] + ["a_new_step_nobody_listed"]
     named = {step for row in _inventory() for step in row["steps"]}
     assert [s for s in steps if s not in named] == ["a_new_step_nobody_listed"]
+
+
+def test_delegation_tracker_document_replacement() -> None:
+    """OMN-23391: the tracker document row names the delegation node, its publish topic and the ticket."""
+    contract = _load("node_floor_delegation_effect", "contract.yaml")
+    assert [
+        (
+            row["id"],
+            row["replacement"]["node"],
+            row["replacement"]["topic"],
+            row["ticket"],
+        )
+        for row in _inventory()
+        if row["id"] == "delegation_tracker_document"
+    ] == [
+        (
+            "delegation_tracker_document",
+            contract["name"],
+            contract["runtime"]["publish"]["topic"],
+            "OMN-23391",
+        )
+    ]
