@@ -30,6 +30,7 @@ from omnimarket.nodes.node_ci_job_record_collect_effect.handlers.handler_ci_job_
 )
 from omnimarket.nodes.node_ci_job_record_collect_effect.models import (
     ModelCiJobCollectRequest,
+    ModelCiRunnerPool,
     ModelDeclaredLimit,
 )
 
@@ -38,6 +39,7 @@ pytestmark = pytest.mark.unit
 _START = datetime(2026, 12, 23, 1, 33, 12, tzinfo=UTC)
 _NOW = _START + timedelta(hours=2)
 _ROOT = Path(__file__).resolve().parents[3]
+_ANY_POOL = ModelCiRunnerPool(host="a", pool="any", container_pattern=r"r\d+")
 
 
 def _log(
@@ -86,8 +88,11 @@ class _Logs:
     def __init__(self, logs: dict[str, str]) -> None:
         self.logs = logs
 
-    def names(self, **_: float) -> list[str]:
-        return list(self.logs)
+    def containers(self, **_: float) -> list[str]:
+        return sorted({n.split("/", 1)[0] for n in self.logs})
+
+    def files(self, container: str, **_: float) -> list[str]:
+        return [n.split("/", 1)[1] for n in self.logs if n.startswith(f"{container}/")]
 
     def read(self, name: str, **_: float) -> str:
         return self.logs[name]
@@ -148,7 +153,9 @@ def _tick(
         state_dir=tmp_path,
         deliver=deliver,
     )
-    return handler.handle(ModelCiJobCollectRequest(now=now, probe=probe))
+    return handler.handle(
+        ModelCiJobCollectRequest(now=now, probe=probe, runner_pools=(_ANY_POOL,))
+    )
 
 
 def _records(tmp_path: Path) -> list[ModelCiJobRecord]:
@@ -423,7 +430,9 @@ def test_probe_reads_bounded_to_one_log_on_a_host_holding_over_1000(
     logs = _SlowLogs(_backlog(1200), seconds=1.0)
     handler = _slow_handler(tmp_path, logs, _Deliver())
 
-    result = handler.handle(ModelCiJobCollectRequest(now=_NOW, probe=True))
+    result = handler.handle(
+        ModelCiJobCollectRequest(now=_NOW, probe=True, runner_pools=(_ANY_POOL,))
+    )
 
     assert len(logs.reads) == 1
     assert (result.read, result.stored) == (1, 0)
@@ -435,9 +444,11 @@ def test_probe_reads_bounded_even_when_that_log_is_already_seen(
 ) -> None:
     logs = _SlowLogs(_backlog(1), seconds=1.0)
     handler = _slow_handler(tmp_path, logs, _Deliver())
-    handler.handle(ModelCiJobCollectRequest(now=_NOW))
+    handler.handle(ModelCiJobCollectRequest(now=_NOW, runner_pools=(_ANY_POOL,)))
 
-    handler.handle(ModelCiJobCollectRequest(now=_NOW, probe=True))
+    handler.handle(
+        ModelCiJobCollectRequest(now=_NOW, probe=True, runner_pools=(_ANY_POOL,))
+    )
 
     assert len(logs.reads) == 2
 
@@ -461,7 +472,9 @@ def test_a_backlog_drains_over_ticks_that_stay_inside_the_unit_limit(
     for tick in range(20):
         began = logs.elapsed
         result = handler.handle(
-            ModelCiJobCollectRequest(now=_NOW + timedelta(minutes=10 * tick))
+            ModelCiJobCollectRequest(
+                now=_NOW + timedelta(minutes=10 * tick), runner_pools=(_ANY_POOL,)
+            )
         )
         # The slowest read that may start at the budget's edge still ends inside the unit limit.
         assert (
@@ -503,8 +516,12 @@ def test_alarms_past_the_tick_budget_wait_for_the_next_tick(tmp_path: Path) -> N
         clock=lambda: logs.elapsed,
     )
 
-    first = handler.handle(ModelCiJobCollectRequest(now=_NOW))
-    second = handler.handle(ModelCiJobCollectRequest(now=_NOW))
+    first = handler.handle(
+        ModelCiJobCollectRequest(now=_NOW, runner_pools=(_ANY_POOL,))
+    )
+    second = handler.handle(
+        ModelCiJobCollectRequest(now=_NOW, runner_pools=(_ANY_POOL,))
+    )
 
     assert (first.alarms_raised, first.alarms_deferred) == (1, 2)
     assert (second.alarms_raised, second.alarms_deferred) == (1, 1)

@@ -7,6 +7,7 @@ A log is named ``<container>/<file>``. A recreated container loses its logs, whi
 
 from __future__ import annotations
 
+import re
 import subprocess
 
 # Relative to the runner image's working directory, the actions-runner install.
@@ -30,31 +31,12 @@ def _docker(*args: str, timeout_s: float) -> str:
 
 
 class DockerWorkerLogs:
-    def __init__(self, container_filter: str) -> None:
-        self._filter = container_filter
+    def containers(self, *, timeout_s: float) -> list[str]:
+        return _docker("ps", "--format", "{{.Names}}", timeout_s=timeout_s).split()
 
-    def names(self, *, timeout_s: float) -> list[str]:
-        containers = _docker(
-            "ps",
-            "--filter",
-            f"name={self._filter}",
-            "--format",
-            "{{.Names}}",
-            timeout_s=timeout_s,
-        ).split()
-        names: list[str] = []
-        for container in sorted(containers):
-            try:
-                listing = _docker("exec", container, "ls", _DIAG, timeout_s=timeout_s)
-            except OSError:
-                # One stopping container does not stop the pass; a failed `docker ps` does.
-                continue
-            names.extend(
-                f"{container}/{file}"
-                for file in listing.split()
-                if file.startswith("Worker_") and file.endswith(".log")
-            )
-        return names
+    def files(self, container: str, *, timeout_s: float) -> list[str]:
+        listing = _docker("exec", container, "ls", _DIAG, timeout_s=timeout_s)
+        return [f for f in listing.split() if re.fullmatch(r"Worker_.*\.log", f)]
 
     def read(self, name: str, *, timeout_s: float) -> str:
         container, file = name.split("/", 1)
