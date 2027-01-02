@@ -9,6 +9,7 @@ A single-branch clone reproduces that state with a real local git remote.
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -110,6 +111,36 @@ def _worker(tmp_path: Path, *, contract: bool = True, runtime: bool = False) -> 
     )
     assert _remote_branches(worker) == ["refs/remotes/origin/worker"]
     return worker
+
+
+def _shipped_hook(repo: Path) -> subprocess.CompletedProcess[str]:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
+    hooks = [
+        hook
+        for repo_config in config["repos"]
+        for hook in repo_config["hooks"]
+        if hook.get("id") == "ticket-contract-prerequisite"
+    ]
+    assert len(hooks) == 1
+    hook = hooks[0]
+    assert hook["stages"] == ["pre-push"]
+    entry = shlex.split(hook["entry"])
+    assert entry[-2:] == ["-m", MODULE]
+    head_sha = _git(repo, "rev-parse", "HEAD")
+    return subprocess.run(
+        [sys.executable, *entry[-2:]],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=scrub_git_location_env(
+            {
+                **_env(),
+                "PRE_COMMIT_TO_REF": head_sha,
+                "PRE_COMMIT_LOCAL_BRANCH": "refs/heads/worker",
+            }
+        ),
+    )
 
 
 def _hook(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -287,3 +318,23 @@ def test_unresolvable_hook_run_ref_falls_back_to_head(tmp_path: Path) -> None:
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_shipped_hook_entry_fetches_the_missing_base(tmp_path: Path) -> None:
+    worker = _worker(tmp_path)
+    result = _shipped_hook(worker)
+    assert result.returncode == 0, result.stderr
+    assert _git(worker, "rev-parse", "origin/dev") == _git(
+        tmp_path / "origin", "rev-parse", "dev"
+    )
+    assert _git(worker, "status", "--porcelain") == ""
+
+
+def test_shipped_hook_entry_refuses_a_failed_fetch(tmp_path: Path) -> None:
+    worker = _worker(tmp_path)
+    _git(worker, "remote", "set-url", "origin", str(tmp_path / "unreachable"))
+    result = _shipped_hook(worker)
+    assert result.returncode == 1
+    assert "ticket contract preflight could not read" in result.stderr
+    assert "'fetch'" in result.stderr
+    assert _remote_branches(worker) == ["refs/remotes/origin/worker"]
