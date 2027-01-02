@@ -1865,7 +1865,8 @@ def load_text(
         ModelQueueTicketRefusalsRequest(
             lines=lines,
             read_ticket=read_ticket or _ticket_reader(config, env),
-            env=dict(env),
+            env=env,
+            config=config,
         )
     )
     lines = checked.lines

@@ -26,12 +26,16 @@ summary: >-
   with the previous-pass record so the next pass prints it for a killed one, and names the holder of a held line. No
   deadline, window, limit or skip rule changes. The run on the lab cluster needs the image built after the merge and is
   not delivered here.
-delivers: ["AC16"]
+delivers: ["AC18"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28003-ac18-second-draft:
+    - label: AC18
+      criterion_hash: "a681d2c9663b347da82c462eeadc2b5e520fbb162d2b212003528593461947c6"
+      proposed_by: lane=q-seconddraft28003-2105
     dod-omn28003-ac15-queue-low:
     - label: AC15
       criterion_hash: "sha256:1ed1d133c6ad21798f73df04ccb0c8f9ba0e4c8a044db99499f9d226399a0b98"
@@ -116,6 +120,11 @@ requirements:
     acceptance:
       - id: "AC16"
         statement: "AC16: isolated: a fill pass prints the seconds of each part of its lanes read, the pass after a killed one prints the stage the killed pass reached, and a held line's reason names the holding lane -- falsifier: a test of the fill tick in which a pass is cut after the lanes read and the next pass prints no stage for it, or a held line whose reason names no lane"
+  - id: "req-omn28003-ac18"
+    statement: "queue intake holds a line that would open a second draft over its fix-site file"
+    acceptance:
+      - id: "AC18"
+        statement: "AC18: isolated: a queue line that would open a new pull request while an open draft of its ticket in the same repository already changes the file the line names as its fix site is held with the draft's number, and a line that continues that draft is stored -- falsifier: `uv run pytest tests/ -q -k queue_intake_holds_second_draft_on_same_file` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -318,4 +327,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_held_holder_and_cut_pass_omn28003.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac18-second-draft"
+    description: >-
+      The queue load runs whole over a fake gateway answer and a real clone: a line whose fix-site file an open draft of
+      its ticket changes is refused with the draft's number, the continuing line and a line on another file are stored.
+      At the merge base the refused lines are stored.
+    source: "manual"
+    binds_ac: ["AC18"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_second_draft.py -q --no-cov -p no:randomly -k queue_intake_holds_second_draft_on_same_file"
         cwd: "."

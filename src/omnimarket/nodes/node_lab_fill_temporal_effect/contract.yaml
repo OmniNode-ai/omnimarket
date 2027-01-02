@@ -234,6 +234,12 @@ lane_queue:
     clone_refs: [origin/dev, origin/main]
     clone_log_limit: 5000
     git_timeout_seconds: 20
+  # The open drafts a queue load judges a line's fix site against (OMN-28003): the gateway lane that lists them and the
+  # first of these load environment keys that names the clone root their files are diffed in.
+  open_drafts:
+    repo_owner: OmniNode-ai
+    bus_lane: dev
+    clone_root_env: [ONEX_SCM_CLONE_ROOT, OMNI_HOME, OMNIBASE_PATH]
   # A merged change whose contract delivers list leaves a criterion of its ticket out (OMN-26961): the plan step loads one
   # follow-up line for it, once, from the squash merges of the window on the pr_state clone refs. The reads are bounded so
   # the plan step keeps its time; a change not read this pass is read the next.
