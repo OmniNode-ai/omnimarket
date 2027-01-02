@@ -100,6 +100,7 @@ _REQUEST_FIELDS = frozenset(
         "title",
         "variable_name",
         "workflow",
+        "writer_app_only",
     }
 )
 _COMPLETED_FIELDS = frozenset(
