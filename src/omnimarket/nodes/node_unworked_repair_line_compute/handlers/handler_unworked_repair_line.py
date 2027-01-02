@@ -11,13 +11,14 @@ change with no failed check and no conflict, or a change and head the queue alre
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.handlers.pr_repair_facts import (
     CLOSED_TICKET_TYPES,
     CRITERION_LINE,
     HELD_CLASSES,
     TICKET_PATTERN,
-    failing_checks,
     repair_lane_name,
 )
 from omnimarket.models.unworked_repair import (
@@ -26,6 +27,10 @@ from omnimarket.models.unworked_repair import (
     ModelUnworkedRepairPlanRequest,
     ModelUnworkedRepairSettings,
 )
+from omnimarket.protocols.protocol_red_answer import RED_ANSWER
+
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
 
 
 def _notices(
@@ -52,6 +57,29 @@ def _notices(
 
 
 class HandlerUnworkedRepairLine:
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    def _unanswered_failing_checks(self, record: Mapping[str, Any]) -> tuple[str, ...]:
+        """The record's failed checks no later pending run of the same head answers."""
+        red_answer = self._container.get_service(RED_ANSWER)
+        ci = record.get("ci") or {}
+        facts = ci.get("red_facts") or ()
+        raw = ci.get("pending_started_at")
+        starts = tuple(map(str, raw)) if isinstance(raw, list | tuple) else ()
+        return tuple(
+            sorted(
+                {
+                    str(each[0])
+                    for each in facts
+                    if str(each[1]).lower() != "cancelled"
+                    and not red_answer.red_answered_by_later_pending(
+                        str(each[3]) if len(each) > 3 else "", starts
+                    )
+                }
+            )
+        )
+
     def handle(
         self, request: ModelUnworkedRepairPlanRequest
     ) -> ModelUnworkedRepairPlan:
@@ -87,7 +115,7 @@ class HandlerUnworkedRepairLine:
                 reason == settings.conflict_reason
                 or (record.get("review") or {}).get("merge_state") == "DIRTY"
             )
-            failing = failing_checks(record)
+            failing = self._unanswered_failing_checks(record)
             if not conflicting and not failing:
                 skipped["no-refusing-check"] += 1
                 continue

@@ -47,6 +47,11 @@ unworked_repair:
   notice_gate: UNWORKED
   reasons: [external_blocker, no_worker_can_fix, not_dispatched, conflicting]
   conflict_reason: conflicting
+dependencies:
+  - name: "ProtocolRedAnswer"
+    dependency_type: "protocol"
+    description: "Whether a failed check is answered by a later pending run, resolved from the handler's container (node_red_answer_compute)."
+    required: true
 event_bus:
   subscribe_topics: []
   publish_topics: []

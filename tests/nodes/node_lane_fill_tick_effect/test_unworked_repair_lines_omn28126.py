@@ -30,6 +30,9 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import main
 from omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line import (
     HandlerUnworkedRepairLine,
 )
+from tests.helpers.red_answer_container import (
+    build_container,
+)
 from tests.nodes.node_lane_fill_tick_effect import (
     test_open_change_lines_omn28003 as open_change_lines,
 )
@@ -59,7 +62,7 @@ def _notice(pr: str, head: str, reason: str = "external_blocker") -> str:
 def _plan(
     notices: tuple[str, ...], record: dict[str, Any], **kwargs: Any
 ) -> ModelUnworkedRepairPlan:
-    return HandlerUnworkedRepairLine().handle(
+    return HandlerUnworkedRepairLine(build_container()).handle(
         ModelUnworkedRepairPlanRequest(
             notices=notices,
             changes={RECORDED_PR: record},

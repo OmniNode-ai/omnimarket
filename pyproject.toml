@@ -1562,6 +1562,7 @@ node_receipt_gate_pin_advance_compute = "omnimarket.nodes.node_receipt_gate_pin_
 node_receipt_gate_pin_advance_effect = "omnimarket.nodes.node_receipt_gate_pin_advance_effect"
 node_receipt_gate_pin_friction_ledger_effect = "omnimarket.nodes.node_receipt_gate_pin_friction_ledger_effect"
 node_receipt_gate_pin_friction_report_compute = "omnimarket.nodes.node_receipt_gate_pin_friction_report_compute"
+node_red_answer_compute = "omnimarket.nodes.node_red_answer_compute"
 node_red_check_repair_orchestrator = "omnimarket.nodes.node_red_check_repair_orchestrator"
 node_red_check_repair_reducer = "omnimarket.nodes.node_red_check_repair_reducer"
 node_red_check_repair_step_effect = "omnimarket.nodes.node_red_check_repair_step_effect"

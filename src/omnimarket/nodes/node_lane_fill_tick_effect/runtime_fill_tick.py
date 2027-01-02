@@ -31,6 +31,8 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 from pydantic import ValidationError
 
 from omnimarket.handlers.handler_packaged_contract_loader import (
@@ -45,6 +47,7 @@ from omnimarket.models.lane_settlement import (
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
+from omnimarket.nodes.node_floor_fill_orchestrator import runtime_floor_fill_work_queue
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     END_MARK,
     HandlerFloorFillWorkQueue,
@@ -168,9 +171,11 @@ from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlem
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
+from omnimarket.nodes.node_red_answer_compute import NodeRedAnswerCompute
 from omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line import (
     HandlerUnworkedRepairLine,
 )
+from omnimarket.protocols.protocol_red_answer import RED_ANSWER
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
@@ -583,6 +588,12 @@ def main(
         step: Callable[[str], None] = log_step,
     ) -> ProtocolFloorKeeper:
         snapshot_dirs = tuple(args.snapshot_dir) or (Path(args.plans_today_dir),)
+        red_answers = ModelONEXContainer()
+        run_coro_sync(
+            red_answers.service_registry.register_instance(
+                RED_ANSWER, NodeRedAnswerCompute()
+            )
+        )
         return floor_keeper(
             queue,
             env,
@@ -599,23 +610,28 @@ def main(
                 env,
                 clock,
                 snapshot_dirs,
-                HandlerOpenChangeBackfill(),
-                HandlerUnworkedRepairLine(),
+                HandlerOpenChangeBackfill(red_answers),
+                HandlerUnworkedRepairLine(red_answers),
                 read_notices or ledger_history_reader(config, env, kinds=("MSG",)),
             ),
             job_history=read_job_history or ledger_history_reader(config, env),
         )
 
-    if args.floor_reading is not None:
-        if store is None:
-            from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
-                live_store,
-            )
+    queue: Any = None  # open_queue binds it in whichever branch runs
 
-            store = live_store(env)
+    def open_queue() -> None:
+        """Bind the pass's queue, on the store it was handed or else on the live one."""
+        nonlocal queue
         queue = HandlerFloorFillWorkQueue(
-            store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+            store=runtime_floor_fill_work_queue.live_store(env)
+            if store is None
+            else store,
+            now=clock,
+            lease_ttl_seconds=int(config["lease_ttl_seconds"]),
         )
+
+    if args.floor_reading is not None:
+        open_queue()
         reading = ModelFloorBackfillRequest.model_validate_json(
             args.floor_reading.read_text(encoding="utf-8")
         )
@@ -636,15 +652,7 @@ def main(
             *given,
         )
     try:
-        if store is None:
-            from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
-                live_store,
-            )
-
-            store = live_store(env)
-        queue = HandlerFloorFillWorkQueue(
-            store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
-        )
+        open_queue()
         # Read both the queue and resident runner limits before leasing any work.
         config = with_store_limits(config, env, limits_store)
         memory = pass_memory_settings(limits_store)

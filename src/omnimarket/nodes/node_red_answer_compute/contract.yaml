@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeRedAnswerCompute (OMN-28851)
+#
+# One pure decision, no clock and no file read: whether one failed check of a
+# watcher record is answered by a pending run of the same head that recorded a
+# start later than the check ended.
+name: node_red_answer_compute
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  Decides whether a failed check is answered by a later pending run of the same head: at
+  least one pending check has a known start time later than the known end time of the
+  failed check. A missing, empty or unreadable time on either side answers no, equal times
+  answer no, times are compared as moments with their zone, and the run number decides
+  nothing. The two repair-line readers reach this decision through its protocol and never
+  import its handler.
+input_model:
+  name: ModelRedAnswerComputeRequest
+  module: omnimarket.nodes.node_red_answer_compute.models.model_red_answer_compute
+output_model:
+  name: ModelRedAnswerComputeResult
+  module: omnimarket.nodes.node_red_answer_compute.models.model_red_answer_compute
+handler:
+  module: omnimarket.nodes.node_red_answer_compute.handlers.handler_red_answer_compute
+  class: HandlerRedAnswerCompute
+  input_model: omnimarket.nodes.node_red_answer_compute.models.model_red_answer_compute.ModelRedAnswerComputeRequest
+  output_model: omnimarket.nodes.node_red_answer_compute.models.model_red_answer_compute.ModelRedAnswerComputeResult
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerRedAnswerCompute
+        module: omnimarket.nodes.node_red_answer_compute.handlers.handler_red_answer_compute
+      event_model:
+        name: ModelRedAnswerComputeRequest
+        module: omnimarket.nodes.node_red_answer_compute.models.model_red_answer_compute
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: []
+  timeout_ms: 1000
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: Direct Python invocation by the two repair-line readers through ProtocolRedAnswer, with the end time of one failed check and the pending starts of the same head.
+  callers:
+    - path: src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py
+metadata:
+  transport_type: local
