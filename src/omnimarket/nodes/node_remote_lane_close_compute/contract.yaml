@@ -13,7 +13,9 @@ node_version:
 description: >
   Decide how a finished remote lane closes from its engine exit code and final
   message, without I/O: failed, rejected-no-delegation, or the outcome its final
-  report declares. A clean exit alone never proves the work is done. Its own
+  report declares. A sentence that begins with TERMINAL and carries no cell of
+  the closing row (no key= token and no | separator) is no declaration. A clean
+  exit alone never proves the work is done. Its own
   command topic, apart from the placement decision of node_remote_lane_compute,
   so the runtime seeds this decision's request model. Native engine_output events
   populate a typed usage block; missing measurements remain UNKNOWN. Unfenced

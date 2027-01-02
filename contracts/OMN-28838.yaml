@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-28838
+title: "A sentence that begins with TERMINAL does not turn a declared job outcome into unknown"
+summary: >-
+  The closing decision no longer reads a TERMINAL sentence without a row cell as a declaration.
+  AC4 stays open: it needs an ordinary job after the merged revision is installed.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28838-terminal-sentence
+    statement: A TERMINAL sentence declares no lane outcome, and damaged declarations stay unknown.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a sentence that begins with TERMINAL and carries no cell of the closing row is no declaration, so a report with one LANE_RESULT outcome=<known word> beside it closes with that word -- falsifier: `uv run pytest tests/unit/nodes/node_remote_lane_close_compute -q -k prose_line_is_no_declaration` fails at the merge base"
+      - id: AC2
+        statement: "AC2: a damaged or contradicting declaration still closes as unknown: two different outcomes, two outcome= cells in one line, an unknown word, a LANE_RESULT line without an outcome= cell, a TERMINAL row with cells but without outcome= -- falsifier: `uv run pytest tests/unit/nodes/node_remote_lane_close_compute -q -k damaged_declaration_stays_unknown` turns red when the rule accepts any line that holds one known word"
+      - id: AC3
+        statement: "AC3: over the recorded reports of finished jobs every answer stays the same except those with exactly one good declaration and such a sentence -- falsifier: `uv run pytest tests/unit/nodes/node_remote_lane_close_compute -q -k recorded_reports_keep_their_answer` turns red when one other recorded answer changes"
+      - id: AC4
+        statement: "AC4: integrated: on a lab host the first ordinary job after the merged revision is installed whose report holds such a sentence beside one declaration closes with the declared word -- falsifier: on the lab host, read back, its closing row holds outcome=unknown"
+evidence_requirements:
+  - kind: tests
+    description: The prose, damaged and recorded report tests pass.
+    command: uv run --frozen pytest tests/unit/nodes/node_remote_lane_close_compute -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28838-ac1
+    description: "Binds AC1: the prose_line_is_no_declaration tests pass at the head."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_remote_lane_close_compute -q -n 0 --no-cov -p no:cacheprovider -k prose_line_is_no_declaration
+        cwd: .
+  - id: dod-omn28838-ac2
+    description: "Binds AC2: the damaged_declaration_stays_unknown tests pass at the head."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_remote_lane_close_compute -q -n 0 --no-cov -p no:cacheprovider -k damaged_declaration_stays_unknown
+        cwd: .
+  - id: dod-omn28838-ac3
+    description: "Binds AC3: the recorded_reports_keep_their_answer tests pass at the head."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_remote_lane_close_compute -q -n 0 --no-cov -p no:cacheprovider -k recorded_reports_keep_their_answer
+        cwd: .
+  - id: dod-omn28838-deploy-probe
+    description: "Deploy probe: the handler at the checked-out commit has _declares, which the merge base does not."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: grep -qF "def _declares" src/omnimarket/nodes/node_remote_lane_close_compute/handlers/handler_remote_lane_result.py
+        cwd: .
+  - id: dod-omn28838-integration-proof
+    description: "The pushed head, run on a lab host, passes the node tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28838 --kind test -- uv run --frozen pytest tests/unit/nodes/node_remote_lane_close_compute -q --no-cov
+        cwd: .

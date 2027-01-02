@@ -6,7 +6,8 @@ A port of the remote-lane runner's ``closing_outcome`` and the readers under it.
 engine failure stays ``failed``; a clean exit whose last DELEGATION line does not
 close the lane is ``rejected-no-delegation``; otherwise the outcome is the one the
 final report declares on a ``LANE_RESULT`` or ``TERMINAL`` line (or in a JSON report),
-and anything missing, quoted inside a fence or contradictory is ``unknown``. A clean
+and anything missing, quoted inside a fence or contradictory is ``unknown``. A sentence
+that begins with ``TERMINAL`` and holds no row cell declares nothing. A clean
 exit alone never proves the work is done.
 """
 
@@ -50,6 +51,7 @@ DELEGATION_KEYS = frozenset(
     {"delegated", "runs", "codex", "lab", "glm", "jev", "reason", "delegation_reason"}
 )
 DECLARATION_RE = re.compile(r"^(?:LANE_RESULT|TERMINAL)(?:\s|$)")
+ROW_CELL_RE = re.compile(r"\||[A-Za-z_][A-Za-z0-9_-]*=")
 OUTCOME_CELL_RE = re.compile(r"(?:^|[\s|])outcome=([^\s|]+)")
 WITHDRAWN_BY_CELL_RE = re.compile(r"(?:^|[\s|])withdrawn-by=([^\s|]+)")
 MESSAGE_STAMP_RE = re.compile(
@@ -111,6 +113,18 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
+def _declares(line: str) -> bool:
+    """Whether a stripped, unfenced report line is a declaration of the closing row.
+
+    A LANE_RESULT line always is one. A line that begins with TERMINAL is one only
+    when it is shaped as a row: it holds a ``key=`` cell or a ``|`` separator.
+    Without either it is an ordinary sentence and declares nothing (OMN-28838).
+    """
+    if not DECLARATION_RE.match(line):
+        return False
+    return not line.startswith("TERMINAL") or bool(ROW_CELL_RE.search(line))
+
+
 def _declared(value: object) -> str:
     return value if isinstance(value, str) and value in LANE_OUTCOMES else "unknown"
 
@@ -137,7 +151,7 @@ def final_lane_outcome(final_message: str | None) -> str:
             continue
         if fence is not None:
             continue
-        if DECLARATION_RE.match(line):
+        if _declares(line):
             values = OUTCOME_CELL_RE.findall(line)
             value = values[0].rstrip(".,;") if len(values) == 1 else "unknown"
             declarations.append(_declared(value))
@@ -187,7 +201,7 @@ def final_lane_withdrawn_by(final_message: str | None) -> str | None:
             continue
         if fence is not None:
             continue
-        if DECLARATION_RE.match(line):
+        if _declares(line):
             found = WITHDRAWN_BY_CELL_RE.findall(line)
             citations.append(found[0].rstrip(".,;") if len(found) == 1 else None)
         elif line.startswith("{"):
