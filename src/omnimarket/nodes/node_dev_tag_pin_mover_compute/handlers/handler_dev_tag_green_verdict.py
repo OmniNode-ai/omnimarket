@@ -12,7 +12,14 @@ A dev merge commit carries only the required checks that run on push; the
 pull-request-only ones never appear on it. So the verdict judges the required
 checks that ran: red if any is red, unread if one is still running or none ran,
 and red when the required list itself is unreadable or empty, so an unreadable
-branch never turns every tag green. Pure: the reads live in ``train_sources``.
+branch never turns every tag green.
+
+A check run exists only once its job is queued, and a job that waits on others,
+such as CI Summary, is queued after they end. So a required check with no run
+may still be coming: while any run on the commit, required or not, is
+unfinished, the verdict is unread. Once every run has completed, an absent
+required check is taken to be a pull-request-only one. Pure: the reads live in
+``train_sources``.
 """
 
 from __future__ import annotations
@@ -40,12 +47,17 @@ def required_checks_verdict(
     """Green, red or None (unread) from (name, status, conclusion) runs of one commit."""
     if not required:
         return False
+    runs = list(runs)
     kept = [(status, done) for name, status, done in runs if name in required]
     if not kept:
         return None
     if any(done and done not in GREEN_CONCLUSIONS for _, done in kept):
         return False
     if any(status != "completed" for status, _ in kept):
+        return None
+    if required - {name for name, _, _ in runs} and any(
+        status != "completed" for _, status, _ in runs
+    ):
         return None
     return True
 

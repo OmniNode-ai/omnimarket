@@ -21,6 +21,15 @@ from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_u
 ENTRY = "src/omnimarket/nodes/node_factory_floor_publish_effect/__main__.py"
 
 
+@pytest.fixture(autouse=True)
+def mac_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of the launchd job, and the unit they use also declares a Linux timer (OMN-26662)."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 def _git(path: Path, *args: str) -> str:
     done = subprocess.run(
         [

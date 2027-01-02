@@ -21,6 +21,7 @@ that cannot read this host's files, and a STATUS row records whether the dispatc
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -44,6 +45,7 @@ from omnimarket.models.silent_failure_alarm import (
     ModelDrainerRepair,
     ModelDrainerRequest,
     ModelDrainerResult,
+    ModelFrontPageRequest,
     ModelHostActivity,
     ModelJobExitAlarmRequest,
     ModelJobExitEpisode,
@@ -161,6 +163,9 @@ QUIET = "quiet-host"
 RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
+FRONT_PAGE = "front-page-stale"
+# The publisher's own copy of what it served, under the registry home of the host that publishes.
+_PAGE_COPY = ".claude_scratch/factory-floor/published/floor-simple.json"
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
 LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
@@ -454,6 +459,19 @@ class HandlerSilentFailureAlarm:
             else None
         )
         pin_alarm = read_decision_pin(options, warnings)
+        page_copy, page_text = options.registry_root / _PAGE_COPY, None
+        with contextlib.suppress(OSError, ValueError):
+            page_text = page_copy.read_text(encoding="utf-8")
+        page = self._liveness.front_page(
+            ModelFrontPageRequest(
+                name=FRONT_PAGE,
+                now=now,
+                publishes=page_copy.parent.is_dir(),
+                copy_text=page_text,
+                max_age=HOUR / 4,  # an older published page raises
+                ticket=options.alarm_class_tickets.get(FRONT_PAGE, "OMN-26662"),
+            )
+        )
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -472,6 +490,7 @@ class HandlerSilentFailureAlarm:
             if backup_alarm is None
             else backup_alarm.state,
             DECISION_PIN: pin_alarm.state,
+            FRONT_PAGE: page.state,
         }
         raising = (
             (
@@ -539,6 +558,7 @@ class HandlerSilentFailureAlarm:
                 "daily_backup",
             ),
             pin_row(pin_alarm),
+            page.row,
         )
         alarm_hosts = {
             QUIET: set(quiet.quiet_hosts),
@@ -559,6 +579,7 @@ class HandlerSilentFailureAlarm:
             failed_units: units_alarm.state == "LIVE",
             DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
             DECISION_PIN: pin_alarm.state == "CURRENT",
+            FRONT_PAGE: page.state == "FRESH",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -671,6 +692,7 @@ class HandlerSilentFailureAlarm:
                 failed_units: units_alarm.state,
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
                 DECISION_PIN: pin_alarm.state,
+                FRONT_PAGE: page.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -998,6 +1020,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + (f" front_page={verdicts[FRONT_PAGE]}" if page.publishes else "")
             + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
@@ -1478,6 +1501,7 @@ class HandlerSilentFailureAlarm:
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
                         DECISION_PIN,
+                        FRONT_PAGE,
                     )
                     or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from re import _parser
 from typing import Any
 
 from omnimarket.nodes.node_factory_floor_publish_effect.runtime_cost_setting import (
@@ -34,6 +35,7 @@ _TEXT = (
     "1",
     "OMN-28621",
     "example@example.invalid",
+    _STAMP,
 )
 
 
@@ -46,6 +48,42 @@ def _resolve(root: Schema, field: Schema) -> Schema:
                 root, next(x for x in field[union] if x.get("type") != "null")
             )
     return field
+
+
+_CATEGORY = {"CATEGORY_DIGIT": "1", "CATEGORY_WORD": "a", "CATEGORY_SPACE": " "}
+
+
+def _shortest(tree: Any) -> str:
+    """A short match of a parsed pattern; an unhandled construct raises."""
+    text = ""
+    for op, arg in tree:
+        match str(op):
+            case "LITERAL":
+                text += chr(arg)
+            case "RANGE":
+                text += chr(arg[0])
+            case "CATEGORY":
+                text += _CATEGORY[str(arg)]
+            case "IN":
+                text += _shortest(arg[:1])
+            case "MAX_REPEAT" | "MIN_REPEAT":
+                text += _shortest(arg[2]) * arg[0]
+            case "SUBPATTERN":
+                text += _shortest(arg[3])
+            case "BRANCH":
+                text += _shortest(arg[1][0])
+            case "AT":
+                pass
+            case _:
+                raise AssertionError(f"No synthetic text for pattern part {op}")
+    return text
+
+
+def _fits(schema: Schema, value: str) -> bool:
+    longest = schema.get("maxLength", len(value))
+    return schema.get("minLength", 1) <= len(value) <= longest and bool(
+        re.search(schema.get("pattern", ""), value)
+    )
 
 
 def _publisher_limits() -> Schema:
@@ -63,10 +101,10 @@ def _publisher_limits() -> Schema:
 def _relationships(root: Schema, schema: Schema, doc: Schema) -> Schema:
     """Rules checked by model validators that JSON Schema cannot express."""
     match schema.get("title"):
-        case "ModelRsdDigitRule":
-            doc.update(control=[0, 1], v11=[2, 3], v2=[4, 5, 6, 7, 8, 9])
         case "ModelMvpLaunchOverlay":
             return overlay_dict()
+        case "ModelRsdDigitRule":
+            doc.update(control=[0, 1, 2], v11=[3, 4, 5], v2=[6, 7, 8, 9])
         case "ModelFactoryFloorCostSetting":
             doc["limits"] = _publisher_limits()
         case "ModelDevRollWindowGatePolicy":
@@ -129,9 +167,8 @@ def _relationships(root: Schema, schema: Schema, doc: Schema) -> Schema:
 
 def _value(root: Schema, field: Schema, name: str = "") -> Any:
     schema = _resolve(root, field)
-    if name == "lab_unit_longest_wait_seconds":
-        # Stored as raw JSON, so the schema declares no type.
-        return 1
+    if not schema:
+        return 1  # A field typed as any JSON value.
     if "const" in schema:
         return schema["const"]
     if "enum" in schema:
@@ -164,12 +201,6 @@ def _value(root: Schema, field: Schema, name: str = "") -> Any:
         case "null":
             return None
         case "string":
-            if name == "landing_ruling":
-                return _STAMP
-            if name == "route_band":
-                return "B1"
-            if name == "route_dims":
-                return "A1" * 7
             if name == "captured_at" or schema.get("format") == "date-time":
                 return _STAMP
             if name in {"directory", "remote_dir", "history_root"}:
@@ -178,11 +209,13 @@ def _value(root: Schema, field: Schema, name: str = "") -> Any:
                 return "https://example.invalid/"
             if name == "token_ref":
                 return "env:EXAMPLE"
+            pattern = schema.get("pattern", "")
             for value in _TEXT:
-                if schema.get("minLength", 1) <= len(value) <= schema.get(
-                    "maxLength", len(value)
-                ) and re.search(schema.get("pattern", ""), value):
+                if _fits(schema, value):
                     return value
+            value = _shortest(_parser.parse(pattern))
+            if _fits(schema, value):
+                return value
     raise AssertionError(f"No synthetic value for {name}: {schema}")
 
 
@@ -203,6 +236,11 @@ def example(root: Schema, path: str | None = None) -> Any:
             field = schema["items"]
         elif segment.startswith("{") or "properties" not in schema:
             field = schema["additionalProperties"]
+        elif segment in schema["properties"]:
+            field = schema["properties"][segment]
+        elif schema.get("additionalProperties") is True:
+            # An open-keyed vocabulary: its named lists are lists of strings.
+            field = {"type": "array", "minItems": 1, "items": {"type": "string"}}
         else:
             field = schema["properties"][segment]
     return _value(root, field, segment)
