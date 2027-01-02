@@ -35,7 +35,6 @@ from collections.abc import Callable, Sequence
 from itertools import pairwise
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlparse
 
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
@@ -52,7 +51,6 @@ from omnimarket.delegation.rubric.tool_use_transcript import (
 )
 from omnimarket.handlers import delegate_retry_cause as retry_causes
 from omnimarket.handlers.code_edit_worktree_diff import read_worktree_diff
-from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     LoopReceiptExistsError,
     ModelCheckResult,
@@ -111,37 +109,6 @@ IN_PROCESS_DELEGATE_FLAGS: tuple[str, ...] = (
 def deployed_lane_delegate_flags(lane: str) -> tuple[str, ...]:
     """Delegate turns go over the bus to the lane's deployed orchestrator."""
     return ("--bus", "kafka", "--lane", lane, "--locus", "deployed-lane")
-
-
-class DelegatePinUnresolvedError(ValueError):
-    """A pinned backend id names no backend with a usable endpoint (OMN-20514)."""
-
-
-def resolve_delegate_pin(backend_id: str) -> ModelDelegatePin:
-    """The pin for ``backend_id``, resolved from the routing contract and overlay.
-
-    Raises :class:`DelegatePinUnresolvedError` for an unknown backend, or one
-    with no endpoint URL or no host in it, so no model turn is sent before the
-    host a turn will use is known.
-    """
-    backend = resolve_bifrost_backend(backend_id)
-    if backend is None:
-        raise DelegatePinUnresolvedError(
-            f"backend {backend_id!r} is not in the routing contract"
-        )
-    endpoint = (backend.endpoint_url or "").strip()
-    host = urlparse(endpoint).hostname or ""
-    if not host:
-        raise DelegatePinUnresolvedError(
-            f"backend {backend_id!r} has no endpoint host to pin "
-            f"(endpoint_url={endpoint or 'null'})"
-        )
-    return ModelDelegatePin(
-        backend_id=backend_id,
-        host=host,
-        endpoint_url=endpoint,
-        model_name=(backend.model_name or "").strip(),
-    )
 
 
 def _git_env() -> dict[str, str]:
