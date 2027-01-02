@@ -30,7 +30,7 @@ _VIEWS = (
     ),
     (
         "omnimarket.nodes.node_projection_savings",
-        "migrations/103_delegation_savings_free_runs_zero.sql",
+        "migrations/106_savings_views_exclude_experiment.sql",
     ),
     # AC38 revisions (2026-12-24): each still names the free routes.
     (
@@ -44,6 +44,11 @@ _VIEWS = (
     (
         "omnimarket.nodes.node_projection_savings",
         "migrations/104_delegation_savings_free_model_zero.sql",
+    ),
+    # OMN-27499: the newest shared savings view still names them.
+    (
+        "omnimarket.nodes.node_projection_savings",
+        "migrations/107_delegation_savings_byok_price.sql",
     ),
     # OMN-26688 AC3 revisions, of the local store only.
     (

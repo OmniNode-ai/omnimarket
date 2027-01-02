@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract: node_migration_view_order_check_effect (OMN-27064)
+---
+name: node_migration_view_order_check_effect
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Refuses a new node migration that replaces a view which a migration on the base branch, numbered at or above it,
+  already replaced, and names the open changes whose migrations replace the same view. A base ref that cannot be read
+  ends the run as failed. A list of open changes that cannot be read is said, and the refusal does not depend on it.
+
+inputs:
+  repo_root: {type: string, required: true}
+
+outputs:
+  violations: {type: "list[str]", required: true}
+  notices: {type: "list[str]", required: true}
+
+config:
+  migration_view_order:
+    base_ref: origin/dev
+    git_timeout_seconds: 120
+    gh_timeout_seconds: 60
+    open_change_limit: 1000
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The CI step and the pre-commit hook run it against a checkout; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests over a planted git repository at the change's exact head on a lab host"
+    host_classes: [lab]
+
+handler:
+  module: omnimarket.nodes.node_migration_view_order_check_effect.handlers.handler_migration_view_order_check
+  class: HandlerMigrationViewOrderCheck
+  input_model: omnimarket.nodes.node_migration_view_order_check_effect.models.model_migration_view_order.ModelMigrationViewOrderRequest
+  output_model: omnimarket.nodes.node_migration_view_order_check_effect.models.model_migration_view_order.ModelMigrationViewOrderResult
+
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_migration_view_order_check_effect.handlers.handler_migration_view_order_check:HandlerMigrationViewOrderCheck
+  handlers:
+    - operation: check_view_order
+      handler:
+        name: HandlerMigrationViewOrderCheck
+        module: omnimarket.nodes.node_migration_view_order_check_effect.handlers.handler_migration_view_order_check
+      input_model: omnimarket.nodes.node_migration_view_order_check_effect.models.model_migration_view_order.ModelMigrationViewOrderRequest
+      output_model: omnimarket.nodes.node_migration_view_order_check_effect.models.model_migration_view_order.ModelMigrationViewOrderResult
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 600000
+  runtime_profiles: []
+
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: The CI step and the pre-commit hook run it against a checkout and no bus topic reaches it.
+  external_trigger: The migration base check calls it from the CI step and the pre-commit hook.
+  on_demand:
+    command: uv run python scripts/ci/check_migration_base_before_view.py
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
+metadata:
+  ticket: OMN-27064
+  transport_type: local

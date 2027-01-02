@@ -71,6 +71,15 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql
       access: read_write
       role: savings_priced_models
+    # OMN-27499: the (backend, model) pairs of customers' own keys that a provider
+    # catalogue prices, which the same view joins. Declared here for the same
+    # reason as savings_priced_models.
+    - name: savings_priced_byok_pairs
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_savings/migrations/107_delegation_savings_byok_price.sql
+      access: read_write
+      role: savings_priced_byok_pairs
     - name: delegation_events
       database_ref: application
       schema: public

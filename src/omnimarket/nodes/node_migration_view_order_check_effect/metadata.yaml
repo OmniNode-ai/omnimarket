@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_migration_view_order_check_effect
+version: "1.0.0"
+pack: operator_tooling
+display_name: "Migration View Order Check Effect"
+description: "Refuses a new migration that replaces a view a number at or above its own already replaced"
+entry_points:
+  onex.nodes:
+    node_migration_view_order_check_effect: "omnimarket.nodes.node_migration_view_order_check_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+dependencies:
+  - "omnibase_core>=0.42.0,<0.43.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "migration", "ratchet", "git"]
+node_role: "effect"
+ticket: "OMN-27064"

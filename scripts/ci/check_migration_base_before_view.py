@@ -31,6 +31,10 @@ node's lexical order is also a FAIL.
 Allowlisting a cross-source base table is intentional friction: the entry must
 name the owning migration so the cross-node apply-order guarantee is auditable.
 
+It also refuses what ``node_migration_view_order_check_effect`` refuses: a new
+migration replacing a view a number at or above its own on the base branch already
+replaced. That node names the open changes on the same view.
+
 Exit codes: 0 = clean; 1 = ordering/missing-base-table violations; 2 = invocation error.
 """
 
@@ -40,6 +44,12 @@ import argparse
 import pathlib
 import re
 import sys
+
+from omnimarket.nodes.node_migration_view_order_check_effect.handlers import (
+    handler_migration_view_order_check as view_order,
+)
+
+_VIEW_ORDER = view_order.HandlerMigrationViewOrderCheck()
 
 # Relations a node view may read that are created OUTSIDE the node's own
 # migration set. Each entry maps relation -> the owning migration that
@@ -79,8 +89,9 @@ _FROM_JOIN_RE = re.compile(
 
 # CTE names declared via WITH ... AS / , <name> AS ( are local relations, not
 # base tables; collect them so a view reading its own CTE is not flagged.
+# The optional ``[NOT] MATERIALIZED`` hint does not change that.
 _CTE_RE = re.compile(
-    r"(?:WITH|,)\s+(?P<name>[a-zA-Z_][a-zA-Z0-9_]*)\s+AS\s*\(",
+    r"(?:WITH|,)\s+(?P<name>[a-zA-Z_]\w*)\s+AS(\s+(NOT\s+)?MATERIALIZED)?\s*\(",
     re.IGNORECASE,
 )
 
@@ -121,11 +132,7 @@ def _check_node(node_dir: pathlib.Path, repo_root: pathlib.Path) -> list[str]:
     created: set[str] = set()
     allow = {k.lower() for k in CROSS_SOURCE_BASE_TABLES}
     for sql_file in sorted(node_dir.glob("*.sql"), key=lambda f: f.name):
-        try:
-            sql = sql_file.read_text(encoding="utf-8")
-        except OSError as exc:  # pragma: no cover - filesystem race
-            violations.append(f"{sql_file}: unreadable ({exc})")
-            continue
+        sql = sql_file.read_text(encoding="utf-8")
         clean = _strip_comments(sql)
         rel_path = sql_file.relative_to(repo_root)
 
@@ -171,16 +178,6 @@ def _discover_node_migration_dirs(repo_root: pathlib.Path) -> list[pathlib.Path]
     return dirs
 
 
-def _resolve_repo_root() -> pathlib.Path:
-    start = pathlib.Path(__file__).resolve()
-    for candidate in start.parents:
-        if (candidate / "pyproject.toml").exists() and (
-            candidate / "src" / "omnimarket"
-        ).is_dir():
-            return candidate
-    return pathlib.Path.cwd()
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -190,11 +187,17 @@ def main(argv: list[str] | None = None) -> int:
         help="omnimarket repo root (default: auto-resolve from this script).",
     )
     args = parser.parse_args(argv)
-    repo_root = (args.repo_root or _resolve_repo_root()).resolve()
+    repo_root = (args.repo_root or pathlib.Path(__file__).parents[2]).resolve()
 
     all_violations: list[str] = []
     for migrations_dir in _discover_node_migration_dirs(repo_root):
         all_violations.extend(_check_node(migrations_dir, repo_root))
+
+    order = _VIEW_ORDER.handle(
+        view_order.ModelMigrationViewOrderRequest(repo_root=str(repo_root))
+    )
+    all_violations.extend(order.violations)
+    sys.stdout.writelines(f"{notice}\n" for notice in order.notices)
 
     if all_violations:
         print(

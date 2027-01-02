@@ -44,6 +44,18 @@ def test_referenced_relations_ignores_ctes() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("hint", ["MATERIALIZED", "NOT MATERIALIZED"])
+def test_referenced_relations_reads_a_hinted_cte_as_a_cte(hint: str) -> None:
+    body = (
+        f"WITH one AS {hint} (SELECT 1 FROM base_a), "
+        f"two AS {hint} (SELECT 1 FROM missing_base) "
+        "SELECT * FROM one JOIN two ON TRUE"
+    )
+    # The CTE names are local; the relations inside them are still reported.
+    assert _referenced_relations(body) == {"base_a", "missing_base"}
+
+
+@pytest.mark.unit
 def test_referenced_relations_ignores_extract_from() -> None:
     # EXTRACT(EPOCH FROM created_at) must not register `created_at` as a relation.
     body = "SELECT EXTRACT(EPOCH FROM created_at) FROM base_a"
