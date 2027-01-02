@@ -22,6 +22,9 @@ from omnimarket.models.dod_closeout_sweep import (
     ModelDodCloseoutZeroFlipReading,
     ModelRunSummary,
 )
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_ticket_rules import (
+    binding_label,
+)
 
 LANE = "dod-closeout-sweep"
 
@@ -181,6 +184,41 @@ def reason_class(reason: str, label: str = "") -> str:
     return cell(reason)
 
 
+# A criterion with one of these reasons was never judged: the run clock or a pool refusal
+# stopped the verifier, the bound check was skipped (unverifiable), or the chunk returned
+# nothing.
+_NEVER_JUDGED = re.compile(
+    r"dod_verify did not run|dod_verify did not verify the bound check \(skipped\)"
+    r"|not adjudicated:|this chunk returned nothing"
+)
+
+
+def criterion_tally(summary: ModelRunSummary) -> tuple[int, int, list[str]]:
+    """Criteria judged unmet, criteria never judged, and the tickets one criterion short.
+
+    Only a labelled criterion counts: the shared verify line, a hold and an unreadable
+    ticket are not criteria. A ticket is one short when a single criterion is all that
+    keeps it open, so one with any other line (a hold, an unlabelled box) is not.
+    """
+    unmet_count = not_run_count = 0
+    one_short: list[str] = []
+    for ticket in summary.open:
+        judged: dict[str, bool] = {}
+        other = False
+        for unmet in ticket.unmet:
+            label = binding_label(unmet.label)
+            if not label:
+                other = other or unmet.label != "dod_verify"
+                continue
+            never = bool(_NEVER_JUDGED.match(unmet.reason.strip()))
+            judged[label] = judged.get(label, False) or not never
+        unmet_count += sum(judged.values())
+        not_run_count += len(judged) - sum(judged.values())
+        if len(judged) == 1 and not other:
+            one_short.append(ticket.id)
+    return unmet_count, not_run_count, sorted(one_short)
+
+
 def top_reason(summary: ModelRunSummary) -> str:
     """Count unmet criteria; use refusal classes rather than variable binder prose.
 
@@ -262,6 +300,7 @@ def zero_flip_reading(
     candidates = sum(
         1 for sources in summary.candidate_sources.values() if "merged" in sources
     )
+    unmet_count, not_run_count, one_short = criterion_tally(summary)
     return ModelDodCloseoutZeroFlipReading(
         lane=LANE,
         run_key=summary.run_key,
@@ -273,6 +312,9 @@ def zero_flip_reading(
         deferred_count=summary.deferred_count,
         reason_counts=held_reason_counts(summary),
         top_reason=cell(top_reason(summary)),
+        unmet_count=unmet_count,
+        not_run_count=not_run_count,
+        one_short=one_short,
     )
 
 
@@ -286,6 +328,8 @@ def zero_flip_row(reading: ModelDodCloseoutZeroFlipReading) -> str:
         f"selected={reading.selected_count} | open={reading.open_count} | "
         f"held={reading.held_count} | deferred={reading.deferred_count} | "
         f"top_reason={reading.top_reason} | held_reasons={counts} | "
+        f"unmet={reading.unmet_count} | not_run={reading.not_run_count} | "
+        f"one_short={cell(','.join(reading.one_short)) or 'none'} | "
         "this run closed no ticket: a working closer, not a failed run"
     )
 
