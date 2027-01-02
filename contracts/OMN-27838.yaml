@@ -12,6 +12,12 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn27838-ac7-ready-ending:
+    - label: AC7
+      criterion_hash: sha256:3cd223338cdf4e5238fd83740e9cbacb7f57d90de5380c29948901e5dd92d757
+      proposed_by: lane=q-fill27838-0230-r4
+      accepted_by: lane=q-rsd-askread-2041
+      accepted_at: '2027-01-02T02:23:36Z'
     dod-omn27838-ac6-second-reader-lines:
     - label: AC6
       criterion_hash: sha256:8feb149bd2d895d8b32b95919da210291177217e74788a6292e1d20f0e3c8049
