@@ -12,7 +12,10 @@ import textwrap
 import yaml
 
 # Closing fences occupy their own line; backticks inside code are body text.
-_MARKDOWN_FENCE_OPEN_RE = re.compile(r"````*([A-Za-z0-9_-]*)[^\r\n]*\r?\n")
+# A versioned Python tag (python3, python311) is read as Python.
+_MARKDOWN_FENCE_OPEN_RE = re.compile(
+    r"````*((?i:python|py)(?=\d+(?![A-Za-z0-9_-]))|[A-Za-z0-9_-]*)[^\r\n]*\r?\n"
+)
 _MARKDOWN_FENCE_CLOSE_RE = re.compile(r"^[ ]{0,3}```+[ \t]*\r?$", re.MULTILINE)
 
 _SEARCH_REPLACE_EDIT_RE = re.compile(

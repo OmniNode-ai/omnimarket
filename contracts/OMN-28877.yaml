@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28877
+title: "The delegation quality gate accepts code in a language it cannot parse and marks the Python checks as not evaluated"
+summary: >-
+  A coding answer in Swift, TypeScript, JavaScript, Go, Rust or Kotlin counts as code when one of its declarations
+  stands outside comments and strings with balanced brackets. The compile and Python convention checks are recorded as
+  not evaluated for it. AC1 and AC2 stay open.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28877-unparsed-language-artifact
+    statement: Code in a language without a parser counts as code only when a declaration really stands there.
+    acceptance:
+      - id: AC3
+        statement: "AC3: isolated: a coding answer in Swift, TypeScript, JavaScript, Go, Rust or Kotlin counts as code only when one of its declarations stands outside comments and strings with balanced brackets, prose, a lone comment and a cut-off declaration in such a block stay refused, and only the checks that need Python (does it compile, does it follow Python conventions) are not evaluated for it; this replaces the wording of AC1 that the code artifact check itself is not evaluated -- falsifier: `uv run pytest tests/unit/delegation -q -k answer_language_without_parser` turns red when prose in a Swift block passes or a one-line Swift function is refused"
+evidence_requirements:
+  - kind: tests
+    description: Run the answer-language tests.
+    command: uv run pytest tests/unit/delegation -q -k answer_language_without_parser
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28877-unparsed-language-artifact
+    description: >-
+      A declaration in a language without a parser counts as code; prose, a lone comment and a cut-off declaration do
+      not; the Python checks alone are not evaluated for it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation -q -k answer_language_without_parser
+        cwd: .
+  - id: dod-omn28877-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      presence handler for code without a parser.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_quality_gate_reducer/handlers/handler_code_artifact_presence.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerCodeArtifactPresence' > /dev/null"
+        cwd: .
+  - id: dod-omn28877-integration-proof
+    description: Run the answer-language tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28877 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation -q --no-cov -n 0 -p no:randomly -k answer_language_without_parser'
+        cwd: .

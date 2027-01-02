@@ -139,6 +139,10 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
     SCORE_SOURCE_DETERMINISTIC_ACCEPTANCE,
     SHAPE_REFUSED_VERDICT_PREFIX,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_code_artifact_presence import (
+    CODE_ARTIFACT_PRESENCE,
+    CODE_LANGUAGES,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_numbers_grounded import (
     NUMBERS_GROUNDED,
 )
@@ -149,7 +153,6 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _JSON_FENCE_LANG_TAGS,
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
-    _block_is_code_artifact,
     _class_methods_body,
     _compiles_without_errors_is_evaluable,
     _declared_artifact_blocks,
@@ -158,7 +161,6 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _fenced_code_blocks,
     _is_json_edit_artifact,
     _is_search_replace_artifact,
-    _python_tree_is_code_artifact,
     _remove_search_replace_blocks,
     _strip_markdown_code_fence,
 )
@@ -196,6 +198,9 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_senten
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.response_contract_class_checks import (
     scored_when_unvetoed,
     with_executed_class_checks,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_code_artifact_presence import (
+    ModelCodeArtifactPresenceRequest,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_identifier_grounding import (
     ModelIdentifierGroundingVerdict,
@@ -724,54 +729,6 @@ _LEADING_ERROR_RE = re.compile(r"(?<![A-Za-z])error\s*:", re.IGNORECASE)
 def _strip_thinking_traces(content: str) -> str:
     """Remove <think>...</think> blocks produced by thinking-capable models."""
     return _THINKING_TRACE_RE.sub("", content)
-
-
-def _check_code_artifact_present(
-    content: str,
-    task_prompt: str | None = None,
-) -> str | None:
-    """Deterministic: code-generation output must contain an actual artifact.
-
-    A syntactically valid Python literal or bare name is not a code artifact.
-    Evidence is one of: a structured edit envelope, complete SEARCH/REPLACE
-    edit blocks, a prompt-requested symbol definition, or a non-trivial parsed
-    Python/JSON/YAML block. The structural fallback runs without repository
-    grounding; when the prompt is available, its explicitly requested symbols
-    add stronger request-to-answer evidence.
-    """
-    stripped = content.strip()
-    if not stripped:
-        return "TASK_MISMATCH: code_generation response contains no code artifact"
-    if _is_json_edit_artifact(stripped) or _is_search_replace_artifact(stripped):
-        return None
-
-    requested = prompt_requested_artifact_language(task_prompt)
-    tagged_blocks = _extract_fenced_code_blocks_with_lang(stripped)
-    if tagged_blocks and any(
-        _block_is_code_artifact(
-            body,
-            language=language or requested or "",
-            task_prompt=task_prompt,
-        )
-        for language, body in tagged_blocks
-    ):
-        return None
-
-    if requested is not None and not tagged_blocks:
-        # OMN-26588: no fence, so the prompt names the language.
-        if _block_is_code_artifact(
-            stripped, language=requested, task_prompt=task_prompt
-        ):
-            return None
-        return "TASK_MISMATCH: code_generation response contains no code artifact"
-
-    try:
-        tree = ast.parse(_strip_markdown_code_fence(content))
-    except SyntaxError:
-        return "TASK_MISMATCH: code_generation response contains no code artifact"
-    if _python_tree_is_code_artifact(tree, task_prompt=task_prompt):
-        return None
-    return "TASK_MISMATCH: code_generation response contains no code artifact"
 
 
 def _check_output_parses(content: str) -> str | None:
@@ -1534,6 +1491,7 @@ def _check_within_sentence_limit(
 # were longer, and every one was accepted. A per-sentence ceiling ("at most 20
 # words per sentence") is a different rule and is not read as a total.
 _WORD_LIMIT_CHECK = "within_word_limit"
+_CODEBASE_CONVENTIONS_CHECK = "follows_codebase_conventions"
 
 
 def _check_within_word_limit(
@@ -2043,7 +2001,18 @@ def _evaluate_deterministic_checks(
                 continue
             reason = _check_compiles_without_errors(content, grounding_source)
         elif check == "code_artifact_present":
-            reason = _check_code_artifact_present(content, grounding_source)
+            presence = CODE_ARTIFACT_PRESENCE.handle(
+                ModelCodeArtifactPresenceRequest(
+                    content=content,
+                    task_prompt=grounding_source,
+                    languages=CODE_LANGUAGES,
+                )
+            ).presence
+            reason = (
+                "TASK_MISMATCH: code_generation response contains no code artifact"
+                if presence == "absent"
+                else None
+            )
         elif check == "final_artifact_only":
             reason = _check_final_artifact_only(content)
         elif check == "pytest_tests_present":
@@ -2353,6 +2322,19 @@ def _evaluate_heuristic_checks(
     }
 
     for check in dod_heuristic:
+        if (
+            check == _CODEBASE_CONVENTIONS_CHECK
+            and CODE_ARTIFACT_PRESENCE.handle(
+                ModelCodeArtifactPresenceRequest(
+                    content=content,
+                    task_prompt=grounding_source,
+                    languages=CODE_LANGUAGES,
+                )
+            ).language
+            is not None
+        ):
+            skipped_heuristic.append(check)
+            continue
         if (
             check in (_SENTENCE_LIMIT_CHECK, _WORD_LIMIT_CHECK)
             and grounding_source is None
