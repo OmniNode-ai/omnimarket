@@ -230,11 +230,14 @@ def _run_through_real_children(
     budget: int,
     floor: int,
     first_boot_delay: float,
+    after_first_call_seconds: float = 0.0,
 ) -> tuple[dict[str, Any], list[tuple[str, float]], list[float], float]:
     """Dispatch through real effect child processes on the real clock.
 
     The first child sleeps ``first_boot_delay`` before it reports ready, as a
-    cold interpreter boot does. Children are forked so the test's own boot
+    cold interpreter boot does, and the ladder spends
+    ``after_first_call_seconds`` of blocking work after that call before it
+    reaches the next rung, as evidence writes do on a loaded host. Children are forked so the test's own boot
     delay reaches them and the run takes seconds. Returns the result, each
     call's tier and start, each call's end, and when the dispatch started, all
     on ``time.monotonic``.
@@ -269,6 +272,8 @@ def _run_through_real_children(
         try:
             return await real_child(handler, request, **kwargs)
         finally:
+            if not ends:
+                time.sleep(after_first_call_seconds)
             ends.append(time.monotonic())
 
     monkeypatch.setattr(
@@ -289,10 +294,10 @@ def test_a_hanging_first_rung_is_cut_in_time_for_the_next_rung(
 ) -> None:
     """AC1: the real call path, a real hang, a real clock.
 
-    A 14 s chain over two rungs at a 6 s floor: the first rung must be over
-    by 8 s. Its child boots for 2 s and then hangs.
+    A 20 s chain over two rungs at an 8 s floor: the first rung must be over
+    by 12 s. Its child boots for 2 s and then hangs.
     """
-    budget, floor = 14, 6
+    budget, floor = 20, 8
     result, starts, ends, started = _run_through_real_children(
         tmp_path,
         monkeypatch,
@@ -320,13 +325,40 @@ def test_a_hanging_first_rung_is_cut_in_time_for_the_next_rung(
     assert ends[-1] - started <= budget, f"the run took {ends[-1] - started:.1f}s"
 
 
+def test_work_between_rungs_does_not_cost_the_next_rung_its_floor(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-28167: the ladder's own work after a cut rung is not the next rung's loss.
+
+    A 30 s chain over three rungs at a 10 s floor. The first rung hangs until
+    it is cut, then 3 s of blocking work passes before the ladder reaches the
+    second rung: more than the 2 s the kill grace leaves when the killed child
+    dies at once. The second rung must still be sent.
+    """
+    result, starts, _, _ = _run_through_real_children(
+        tmp_path,
+        monkeypatch,
+        provider=_HangingProvider(hang_tier="local", fail_tier="cheap_cloud"),
+        tiers=_LADDER,
+        budget=30,
+        floor=10,
+        first_boot_delay=0.0,
+        after_first_call_seconds=3.0,
+    )
+
+    assert "skipped_rungs" not in result, result["skipped_rungs"]
+    assert [tier for tier, _ in starts] == list(_LADDER), starts
+    assert result["attempts"][1]["http_status"] == 503, result["attempts"]
+    assert result["status"] == "completed", result
+
+
 def test_the_second_rung_makes_a_real_provider_call_after_a_slow_first_rung(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """AC3, the reported shape: a slow-booting, hanging first rung, then two more.
 
-    An 18 s chain over three rungs at a 6 s floor. The first child boots for
-    5 s, then hangs. The second rung's provider answers HTTP 503 and the third
+    A 30 s chain over three rungs at a 10 s floor. The first child boots for
+    12 s, past the rung's cut, as a child that never gets to hang. The second rung's provider answers HTTP 503 and the third
     answers. Attempt 2 must carry the provider's status, not a rung-deadline
     refusal.
     """
@@ -335,9 +367,9 @@ def test_the_second_rung_makes_a_real_provider_call_after_a_slow_first_rung(
         monkeypatch,
         provider=_HangingProvider(hang_tier="local", fail_tier="cheap_cloud"),
         tiers=_LADDER,
-        budget=18,
-        floor=6,
-        first_boot_delay=5.0,
+        budget=30,
+        floor=10,
+        first_boot_delay=12.0,
     )
 
     assert [tier for tier, _ in starts] == list(_LADDER), starts

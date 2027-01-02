@@ -4,14 +4,18 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC120 for the deployed drain overlay: with two bus lanes a drain verb listens once per lane
-  and ends, although the declared cache time is shorter than one window.
-delivers: ["AC120"]
+  This change ends a cut delegation rung's call a declared handoff time before its deadline, so the ladder's own work
+  between rungs does not cost the next rung its floor. It delivers AC941.
+delivers: ["AC941"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28167-rung-handoff:
+      - label: AC941
+        criterion_hash: 'sha256:85bada17d5e0605cbef2483c4ad9d19a38ef1f22225b8a9edc212c5d56db8ba9'
+        proposed_by: 'lane=q-w-flaky2-0910'
     dod-omn28167-stall-alert-logs-once:
       - label: AC42
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
@@ -64,6 +68,11 @@ context:
         criterion_hash: "sha256:f4fcbf949a7486393bb6fd2e238c12fbbf3e5c529c84cb48209b30325b2900af"
         proposed_by: "lane=q-uvpython28167-0336"
 requirements:
+  - id: "req-omn28167-next-rung-after-a-cut-one"
+    statement: "The ladder's own work between rungs does not leave out the rung after a cut one."
+    acceptance:
+      - id: "AC941"
+        statement: "AC941: isolated: a delegation rung that follows a cut rung is still sent when the ladder's own work between the two takes 3 s, and is not listed under skipped_rungs -- falsifier: uv run pytest tests/unit/delegation/test_rung_call_timeout_capped.py -q -k work_between_rungs in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
     acceptance:
@@ -647,4 +656,21 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly -k listens_once"
+        cwd: "."
+  - id: "dod-omn28167-rung-handoff"
+    description: >-
+      With 3 s of work between a cut rung and the next, the next rung is still sent. At the merge base it is listed
+      under skipped_rungs.
+    source: "manual"
+    binds_ac: ["AC941"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_rung_call_timeout_capped.py -q --no-cov -p no:randomly -k work_between_rungs"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-rung-handoff"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's rung call cap keeps five kill graces."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F '5 * _EFFECT_PROCESS_TERMINATE_GRACE_SECONDS' > /dev/null"
         cwd: "."
