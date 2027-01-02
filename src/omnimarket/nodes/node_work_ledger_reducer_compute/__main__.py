@@ -119,7 +119,7 @@ def main(
     for difference in (*result.row_differences, *result.refusal_differences)[:show]:
         click.echo(f"  {difference.row_ref}: {difference.difference}")
     for request_id in result.unreadable_refusals[:show]:
-        click.echo(f"  {request_id}: refused in the serve log, request not recorded")
+        click.echo(f"  {request_id}: refused in the serve log, not replayable")
     sys.exit(0 if result.equivalent else 1)
 
 
