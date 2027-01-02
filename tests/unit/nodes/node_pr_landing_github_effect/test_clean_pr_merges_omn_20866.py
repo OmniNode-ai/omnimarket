@@ -13,6 +13,8 @@ still arms.
 
 from __future__ import annotations
 
+import time
+from datetime import datetime, timedelta, tzinfo
 from uuid import UUID
 
 import pytest
@@ -35,6 +37,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
     load_scenario,
 )
+from tests.unit.nodes.node_pr_landing_orchestrator import _builders
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     bound,
     passing_gate_facts,
@@ -111,3 +114,28 @@ async def test_transport_can_arm_when_injected_pending_check_authorizes() -> Non
     _, mutation = transport.sent
     assert mutation.body is not None
     assert mutation.body["query"] == ENABLE_AUTO_MERGE_AT_HEAD_MUTATION
+
+
+async def test_a_long_shard_does_not_age_the_fixture_judgment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shard runs this file many minutes after it imported the builders."""
+    waited = timedelta(minutes=20)
+
+    class _Later(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return datetime.now(tz) + waited
+
+    monkeypatch.setattr(_builders, "datetime", _Later)
+    monkeypatch.setattr(_builders, "JUDGED_AT", _builders.JUDGED_AT)
+    transport = FakeGithubLandingTransport.for_scenario(_CLEAN)
+    command = _command(_CLEAN)
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        clock=lambda: time.time() + waited.total_seconds(),
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
+    transport.assert_drained()
+    assert isinstance(result, ModelPrLandingGithubCompleted), result

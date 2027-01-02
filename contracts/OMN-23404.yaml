@@ -7,13 +7,18 @@ summary: >-
   unit tests run on the hosted runner, and the installed unit on each lab host is read by the local Done gate.
 is_seam_ticket: false
 delivers:
-- AC1
+- AC4
 interface_change: true
 interfaces_touched:
 - events
 - topics
 - public_api
 requirements:
+- id: req-omn23404-landing-fixture-clock
+  statement: The landing effect tests give the same result however long after import they run.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: the landing effect''s clean-merge and arm tests pass when they run more than 900 s after their modules are imported -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect/test_clean_pr_merges_omn_20866.py exits non-zero'
 - id: req-omn23404-sweep-installed
   statement: The pull request carries this ticket's contract, merges green, and the sweep unit is installed through the host installer on every lab host, each unit having run.
   acceptance:
@@ -28,6 +33,18 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn23404-landing-fixture-clock
+  description: >-
+    The landing test builders took one judgment time at import, and the effect refuses a judgment older than 900 s, so the
+    clean-merge and arm tests failed in a shard that ran them late. The test test_a_long_shard_does_not_age_the_fixture_judgment
+    advances both clocks by 20 minutes; it fails with the merge base's builders and passes with the change.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect/test_clean_pr_merges_omn_20866.py -q --no-cov -m "not kafka"
+    cwd: .
 - id: dod-omn23404-sweep-and-unit-tests
   description: >-
     Hosted CI runs the sweep tests, including the lsof working-directory reading a macOS host needs, and the systemd and launchd unit declaration tests. The sweep node does not exist at the merge base, so the import fails
