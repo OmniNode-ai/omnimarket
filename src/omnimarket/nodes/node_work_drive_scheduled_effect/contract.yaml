@@ -37,7 +37,8 @@ hand_pass:
 claims:
   claim_without_run_seconds: 7200
 
-# An orchestrator row that names a change clears its blocked end row; this is how such a row's lane or from cell begins.
+# An orchestrator row that names a change (name#number in its text) clears its blocked end row; this is how such a row's
+# lane or from cell begins.
 blocked:
   clearing_lane_prefix: orchestrator
 

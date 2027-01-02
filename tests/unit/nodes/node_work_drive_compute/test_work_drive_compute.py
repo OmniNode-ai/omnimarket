@@ -917,3 +917,54 @@ def test_work_drive_next_step_blocked_writer_stays_blocked_after_a_silent_readin
     blocked = row("20:22:40", "r02", outcome="blocked")
     silent = row("21:00:00", "r03", lane="read-one")
     assert ask((blocked, silent)).step.reason == "writer_blocked"
+
+
+@pytest.mark.parametrize(
+    ("later", "reason"),
+    [
+        # A reading with no verdict ends no block, at the same head or from the program's reader at a new one.
+        (row("21:00:00", "r03", lane="read-one"), "writer_blocked"),
+        (row("21:00:00", "r03", lane="reading2-a", head=NEXT_HEAD), "writer_blocked"),
+        # A verdict ends a block only on a newer head.
+        (
+            row("21:00:00", "r03", lane="read-one", verdict="accepted"),
+            "writer_blocked",
+        ),
+        (
+            row(
+                "21:00:00",
+                "r03",
+                lane="read-one",
+                head=NEXT_HEAD,
+                verdict="accepted",
+            ),
+            "writer_unseen",
+        ),
+        # A writer's later end: the blocked lane, the program's writer, or a lane that brings a new head.
+        (row("21:00:00", "r03"), "reader_due"),
+        (row("21:00:00", "r03", lane="writer2-a"), "reader_due"),
+        (row("21:00:00", "r03", lane="build-two", head=NEXT_HEAD), "reader_due"),
+    ],
+    ids=[
+        "silent_same_head",
+        "silent_program_reader_new_head",
+        "verdict_same_head",
+        "verdict_newer_head",
+        "same_lane",
+        "program_writer",
+        "new_head",
+    ],
+)
+def test_work_drive_next_step_what_ends_a_writer_block(
+    later: ModelWorkRow, reason: str
+) -> None:
+    blocked = row("20:22:40", "r02", outcome="blocked")
+    seen = now(head=later.head)
+    assert ask((blocked, later), seen).step.reason == reason
+
+
+def test_work_drive_next_step_a_verdict_on_an_older_head_ends_no_block() -> None:
+    older = row("19:00:00", "r01", lane="build-zero", head=NEXT_HEAD)
+    blocked = row("20:22:40", "r02", outcome="blocked")
+    reading = row("21:00:00", "r03", lane="read-one", head=NEXT_HEAD, verdict="refused")
+    assert ask((older, blocked, reading)).step.reason == "writer_blocked"

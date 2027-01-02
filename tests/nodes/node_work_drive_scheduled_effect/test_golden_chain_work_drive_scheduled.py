@@ -2098,26 +2098,80 @@ def test_work_drive_state_from_rows_a_blocked_end_wins_until_it_is_cleared() -> 
     assert _sides([claimed, headless]) == blocked
     assert _sides([end("alpha#7", stamp="20:00:00"), headless]) == blocked
     assert _sides([at_head], change_row(7, head_sha=NEW_HEAD)) == blocked
-    # A later end row that is not blocked clears it.
-    later = end("alpha#7", stamp="20:30:00", lane="build-two")
-    assert _sides([at_head, later]) == ["reader_due"]
-    assert _sides([later, _blocked_end("20:40:00", "read-one")]) == blocked
-    # A verdict that clears the block keeps its own answer.
-    assert _sides([at_head, reading("20:30:00", "read-one", "verdict=accepted")]) == [
-        "read"
-    ]
-    # So does an orchestrator row that names the change, and no other lane's row.
+    # A writer's later end that is not blocked clears it: the blocked lane, or a lane that brings a new head.
+    again = end("alpha#7", stamp="20:30:00")
+    pushed = line(
+        "20:30:00",
+        "TERMINAL",
+        "build-two",
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={NEW_HEAD}",
+    )
+    moved = change_row(7, head_sha=NEW_HEAD)
+    assert _sides([at_head, again]) == ["reader_due"]
+    assert _sides([at_head, pushed], moved) == ["reader_due"]
+    assert _sides([pushed, _blocked_end("20:40:00", "read-one")], moved) == blocked
+    # A reading without a verdict ends no block, and neither does a verdict on the blocked head.
+    assert _sides([at_head, end("alpha#7", stamp="20:30:00", lane="read-one")]) == (
+        blocked
+    )
+    assert _sides([at_head, reading("20:30:00", "read-one", "verdict=accepted")]) == (
+        blocked
+    )
+    # A verdict on a newer head ends it.
+    newer = pushed.replace("build-two", "read-one") + " | verdict=accepted"
+    assert _sides([at_head, newer], moved) == ["writer_unseen"]
+    # So does an orchestrator row that names the change, by a pr cell or in its text, and no other lane's row.
     order = "2026-12-30T20:50:00Z | MSG | from=orchestrator-1 | pr=alpha#7 | cleared"
-    assert _sides([at_head, order], change_row(7, head_sha=NEW_HEAD)) == ["reader_due"]
+    assert _sides([at_head, order], moved) == ["reader_due"]
     assert _sides([at_head, order]) == ["writer_not_finished"]
     ruling = line("20:50:00", "RULING", "orchestrator-1", "pr=alpha#7")
     assert _sides([at_head, ruling]) == ["writer_not_finished"]
+    for named in ("alpha#7", "example-org/alpha#7"):
+        text = f"2026-12-30T20:50:00Z | MSG | from=orchestrator-1 | {named}: go on."
+        assert _sides([at_head, text]) == ["writer_not_finished"], named
     for other in (
         order.replace("orchestrator-1", "read-one"),
         order.replace("alpha#7", "alpha#8"),
+        order.replace("alpha#7", "alpha#70"),
+        order.replace("alpha#7", "other-alpha#7"),
+        order.replace("alpha#7", "other-org/alpha#7"),
         order.replace("20:50:00", "20:10:00"),
     ):
         assert _sides([at_head, other]) == blocked, other
+
+
+#: A row of the record as the orchestrator wrote it, without its principal, delivery and author cells and cut after its rule.
+_ORCHESTRATOR_ROW = (
+    "2027-01-02T09:18:18Z | MSG | from=orchestrator-31d9-swarm | id=2027-01-02T09:18:18Z-orchestrator-31d9-swarm"
+    " | to=labplan-1010 | ticket=OMN-28857 | P0, omnimarket#9915"
+    " 3129f41e, refused 09:17Z for one red test. My rule, settled: the test is right, the code changes. A writer"
+    " block ends only by a later end row of a WRITER that is not blocked, by a reader end row WITH a verdict on a"
+    " newer head, or by an orchestrator row that names the change."
+)
+
+
+def test_work_drive_state_from_rows_a_real_orchestrator_row_clears_by_its_text() -> (
+    None
+):
+    ended = (
+        "2027-01-02T07:23:47Z | TERMINAL | lane=build-one | outcome=blocked"
+        f" | pr=omnimarket#9915 | head={HEAD}"
+    )
+    at = datetime(2027, 1, 2, 9, 30, tzinfo=UTC)
+    seen = page(change_row(9915, "OmniNode-ai/omnimarket", observed_at=at))
+    declaration = overlay_declaration().model_copy(
+        update={"repositories": ("OmniNode-ai/omnimarket",)}
+    )
+    blocked = run(node(InMemoryLedger([ended]), seen, declaration=declaration), at)[1]
+    assert [s.reason for s in blocked.blocked] == ["writer_blocked"]
+    ledger = InMemoryLedger([ended, _ORCHESTRATOR_ROW])
+    cleared = run(node(ledger, seen, declaration=declaration), at)[1]
+    assert cleared.blocked == ()
+    assert [(s.number, s.reason) for s in cleared.changes] == [
+        (9915, "writer_not_finished")
+    ]
 
 
 def test_work_drive_next_step_blocked_change_reaches_the_orchestrator_list() -> None:

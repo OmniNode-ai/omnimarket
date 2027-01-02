@@ -141,6 +141,8 @@ _STATES = frozenset({"OPEN", "MERGED", "CLOSED"})
 _PR_CELL = re.compile(
     r"(?:(?P<owner>[\w.-]+)/)?(?P<name>[\w.-]+)#(?P<number>[1-9][0-9]*)"
 )
+#: A change named inside a row's text, not starting in the middle of a longer name or path.
+_CHANGE_REF = re.compile(r"(?<![\w./-])(?:[\w.-]+/)?[\w.-]+#[1-9][0-9]*")
 _HEAD_CELL = re.compile(r"[0-9a-f]{7,40}")
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -449,15 +451,17 @@ def _cleared_at(
     repositories: Sequence[str],
     prefix: str,
 ) -> dict[Change, str]:
-    """The newest stamp of a clearing row naming each change."""
+    """The newest stamp of a clearing row naming each change in its text, a pr cell being part of it."""
     cleared: dict[Change, str] = {}
     for row in rows:
         if not (row.lane or row.cells.get("from", "")).startswith(prefix):
             continue
         stamp = row.stamp.astimezone(UTC).strftime(_STAMP)
-        for change in _changes_named(row.cells.get("pr"), repositories):
-            if change not in cleared or stamp > cleared[change]:
-                cleared[change] = stamp
+        for match in _CHANGE_REF.finditer(row.raw):
+            # The same reading of a name as a pr cell's: a short name takes the owner the overlay gives it.
+            for change in _changes_named(match[0], repositories):
+                if change not in cleared or stamp > cleared[change]:
+                    cleared[change] = stamp
     return cleared
 
 

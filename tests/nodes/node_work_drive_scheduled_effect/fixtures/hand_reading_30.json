@@ -58,8 +58,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "reader_due",
-   "why_hand_differs": ""
+   "expected": "writer_blocked",
+   "why_hand_differs": "The writer of this head ended blocked, and a blocked writer gets no reader. The later reading ended with no verdict."
   },
   {
    "case": "case-06",
@@ -88,8 +88,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "claimed",
-   "expected": "claimed",
-   "why_hand_differs": ""
+   "expected": "writer_blocked",
+   "why_hand_differs": "The writer of this head ended blocked. A later reading refused the same head, and only a verdict on a newer head or an orchestrator row naming the change ends a writer's block."
   },
   {
    "case": "case-09",
@@ -188,8 +188,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "refused",
-   "expected": "refused",
-   "why_hand_differs": ""
+   "expected": "writer_blocked",
+   "why_hand_differs": "The writer of this head ended blocked. A later reading refused the same head, and only a verdict on a newer head or an orchestrator row naming the change ends a writer's block."
   },
   {
    "case": "case-19",

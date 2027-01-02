@@ -7,6 +7,10 @@ from __future__ import annotations
 from hashlib import sha256
 from json import dumps
 
+from omnimarket.models.work_drive.model_work_drive_steps import (
+    READER_LANE_PREFIX,
+    WRITER_LANE_PREFIX,
+)
 from omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute import (
     EnumChangeState,
     ModelChangeNow,
@@ -99,6 +103,31 @@ def same_revision(a: str, b: str) -> bool:
     return a.startswith(b) or b.startswith(a)
 
 
+def ends_block(
+    row: ModelWorkRow, block: ModelWorkRow, earlier: tuple[ModelWorkRow, ...]
+) -> bool:
+    """Whether a later end row ends the block: a writer's end that is not blocked, or a verdict on a newer head.
+
+    A writer's end is the blocked lane's own, the program's writer's, or one that brings a head no earlier end
+    named; a reading without a verdict ends nothing.
+    """
+    if row.outcome == "blocked":
+        return False
+    new_head = row.head is not None and not any(
+        prior.kind == "TERMINAL"
+        and prior.head is not None
+        and same_revision(prior.head, row.head)
+        for prior in earlier
+    )
+    if row.verdict is not None:
+        return new_head
+    if row.lane.startswith(READER_LANE_PREFIX):
+        return False
+    if row.lane.startswith(WRITER_LANE_PREFIX):
+        return True
+    return row.lane == block.lane or new_head
+
+
 def reader_needed(
     rows: tuple[ModelWorkRow, ...],
     ended_with_draft: frozenset[str],
@@ -110,24 +139,31 @@ def reader_needed(
     The revision is the live head when an end row names it, else the head of the newest end row.
     """
     ordered = sorted(rows, key=lambda r: (r.stamp, r.row_id))
-    last_terminal = next(
-        (row for row in reversed(ordered) if row.kind == "TERMINAL"), None
+    block_index = next(
+        (
+            index
+            for index in range(len(ordered) - 1, -1, -1)
+            if ordered[index].kind == "TERMINAL" and ordered[index].outcome == "blocked"
+        ),
+        None,
     )
-    if (
-        last_terminal is not None
-        and last_terminal.outcome == "blocked"
-        and not (
-            block_cleared_at is not None and block_cleared_at > last_terminal.stamp
+    if block_index is not None:
+        block = ordered[block_index]
+        cleared = block_cleared_at is not None and block_cleared_at > block.stamp
+        ended = any(
+            ordered[index].kind == "TERMINAL"
+            and ends_block(ordered[index], block, tuple(ordered[:index]))
+            for index in range(block_index + 1, len(ordered))
         )
-    ):
-        return ModelReaderNeeded(
-            needed=False,
-            reason="writer_blocked",
-            head=live_head or last_terminal.head,
-            writer=last_terminal.lane,
-            since=last_terminal.stamp,
-            row_id=last_terminal.row_id,
-        )
+        if not cleared and not ended:
+            return ModelReaderNeeded(
+                needed=False,
+                reason="writer_blocked",
+                head=live_head or block.head,
+                writer=block.lane,
+                since=block.stamp,
+                row_id=block.row_id,
+            )
 
     if live_head is not None and not any(
         row.kind == "TERMINAL"
