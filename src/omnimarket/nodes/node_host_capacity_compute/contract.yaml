@@ -13,9 +13,10 @@ contract_version:
 node_version: "1.0.0"
 description: >-
   Judge one lab host from its measured capacity reading (logical cores, memory, swap activity, one-minute
-  load) against the overlay-held limits: load per core and free memory as a share of total are the
-  admission bars, never an absolute load number. The same reading gives the host's slot cap: its running
-  lanes plus the slots its measured headroom still holds (cpu and memory, none while it swaps), held
+  load, CPU and I/O pressure) against the overlay-held limits: pressure (load per core when pressure
+  is unread) and free memory as a share of total are the admission bars, never an absolute load number. The same reading gives the host's slot cap: its running
+  lanes plus the slots its measured headroom still holds (cpu, from pressure when read, and memory, none
+  while it swaps), held
   between the overlay floor and ceiling. The host is admitted exactly when it has a free slot, so
   admission and the floor's slots number agree. The verdict carries every input and limit it came from.
 input_model:

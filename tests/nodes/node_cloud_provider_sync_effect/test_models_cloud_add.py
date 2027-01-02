@@ -30,12 +30,23 @@ A19 a key that was never tested, or whose recorded test was of an earlier key, g
     key was running, or after a test whose time does not lie before the change, because the
     clock was set back or both fall in one second
 A20 with ``--yes`` onex tells the person to look first, and sends at once
+A21 the person waits as long for the question as for a save; or the save itself, or a script's
+    ``--yes``, gets only the few seconds of the question
+A22 without a key here, the command that onex names asks about another environment than the one
+    in use
+A23 two windows of onex keep an answer at the same moment and one answer is lost
+A24 a window that never lets the answers go stops every other command
+A25 onex does not say before it sends that no other computer can fetch the key, or says it after
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import logging
 import sqlite3
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,6 +54,7 @@ from typing import Any
 from uuid import UUID
 
 import click
+import httpx
 import pytest
 from click.testing import CliRunner
 from pydantic import SecretStr
@@ -53,15 +65,22 @@ from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     resolve_local_byok_credential_ref,
 )
+from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
+    ModelCloudKeyAnswer,
+)
+from omnimarket.models.cloud_provider_sync.model_cloud_provider_sync import (
+    ModelCloudProviderSyncSettings,
+)
 from omnimarket.models.model_local_byok_credential import LOCAL_CREDENTIAL_TABLE
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers import (
     handler_cloud_provider_sync,
 )
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
     HandlerCloudKeyAnswers,
+    HandlerCloudModelOrder,
 )
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer import (
-    ModelCloudKeyAnswer,
+from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_model_order import (
+    ModelCloudModelOrder,
 )
 from tests.nodes.node_cloud_provider_sync_effect.computer import (
     PLANTED,
@@ -122,6 +141,29 @@ def test_a_yes_sends_the_key_once_to_the_environment_in_use(
     assert stored["models"] == ["z-first", "a-second"]
     assert "works in" in result.output
     _no_trace(computer, result.output, caplog)
+
+
+@pytest.mark.parametrize("asked", [True, False], ids=["asked", "flag"])
+def test_only_the_question_has_the_short_limit(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, asked: bool
+) -> None:
+    """A21: how long each request may take, in the order they leave."""
+    limits: list[tuple[str, float]] = []
+    send = httpx.Client.send
+
+    def seen(client: httpx.Client, request: httpx.Request, **more: Any) -> Any:
+        limits.append((request.method, request.extensions["timeout"]["read"]))
+        return send(client, request, **more)
+
+    monkeypatch.setattr(httpx.Client, "send", seen)
+
+    computer.models(
+        "cloud", "add", "openai", *([] if asked else ["--yes"]), typed="y\n"
+    )
+
+    before, save = limits[:2], limits[2:]
+    assert before == [("GET", 5 if asked else 60)] * 2  # the list and the account
+    assert save == [("GET", 60), ("GET", 60), ("POST", 60)]
 
 
 @pytest.mark.parametrize("typed", ["\n", "n\n", "no\n", ""])
@@ -193,6 +235,7 @@ def test_the_question_names_everything_a_yes_means(
         assert "cloud dev" in said
         assert "Account: team-a. Everyone in this account will use it." in said
         assert "Cloud tasks use the provider that was saved last" in said
+        assert said.count(NOT_FETCHED) == 1  # A25
     assert "It replaces" not in first
     assert "There is no OpenAI key in cloud dev yet." in first
     assert "It replaces the OpenAI key that is in cloud dev now." in second
@@ -239,8 +282,11 @@ def test_a_lost_answer_that_the_list_does_not_settle_is_said_as_it_is(
     result = computer.models("cloud", "add", "openai", "--yes")
 
     assert result.exit_code == 1
-    assert "Cloud dev did not answer" in result.output
-    assert "may or may not be saved" in result.output
+    # The list may not have been read either, so nothing is said about it.
+    assert (
+        "Cloud dev did not answer. Your OpenAI key may or may not be saved there."
+        in result.output
+    )
     assert "onex --dev models cloud" in result.output
     assert "Nothing was sent" not in result.output
     assert computer.sent()["dev"] == 1
@@ -306,6 +352,18 @@ def test_a_key_whose_last_test_failed_stays_here(computer: Computer) -> None:
     assert set(computer.heard().values()) == {0}
 
 
+def test_without_a_key_here_the_named_command_is_for_this_environment(
+    computer: Computer,
+) -> None:
+    """A9, A22: ``onex models add`` asks about the environment it runs in."""
+    result = computer.models("cloud", "add", "deepseek", "--yes")
+
+    assert result.exit_code == 1
+    assert "There is no DeepSeek key on this computer." in result.output
+    assert "Run: onex --dev models add deepseek. Nothing was sent." in result.output
+    assert set(computer.heard().values()) == {0}
+
+
 def _signed_out(computer: Computer) -> None:
     computer.sign_out()
 
@@ -368,6 +426,115 @@ def test_an_answer_is_kept_for_this_key_account_and_environment_only(
     assert not answered(provider="gemini")
 
 
+def test_two_windows_that_answer_at_the_same_moment_keep_both_answers(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A23: each waits after its reading until the other has read as well, or a while."""
+    read, both_read = handler_cloud_provider_sync._read, threading.Barrier(2)
+
+    def slow_read(file: str) -> dict[str, object]:
+        kept = read(file)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait(timeout=1)
+        return kept
+
+    def answer(provider: str, *, keep: bool) -> bool:
+        return (
+            computer.onex.container()
+            .get_service(HandlerCloudKeyAnswers)
+            .handle(
+                ModelCloudKeyAnswer(
+                    environment="dev",
+                    team_id=UUID(TEAM_A[0]),
+                    provider=provider,
+                    key=SecretStr(PLANTED),
+                    keep=keep,
+                )
+            )
+            .answered
+        )
+
+    monkeypatch.setattr(handler_cloud_provider_sync, "_read", slow_read)
+    windows = [
+        threading.Thread(target=answer, args=(provider,), kwargs={"keep": True})
+        for provider in ("openai", "gemini")
+    ]
+    for window in windows:
+        window.start()
+    for window in windows:
+        window.join()
+    monkeypatch.setattr(handler_cloud_provider_sync, "_read", read)
+
+    assert [answer(provider, keep=False) for provider in ("openai", "gemini")] == [
+        True,
+        True,
+    ]
+
+
+def test_a_window_that_holds_the_answers_stops_no_other_command(
+    computer: Computer,
+) -> None:
+    """A24: the no counts, and onex may only ask again."""
+    held = computer.onex.home / ".onex" / "cloud-key-answers.json.lock"
+    with held.open("w", encoding="utf-8") as other_window:
+        fcntl.flock(other_window, fcntl.LOCK_EX)
+        began = time.monotonic()
+        result = computer.models("cloud", "add", "openai", typed="n\n")
+
+    assert result.exit_code == 0, result.output
+    assert "Nothing was sent." in result.output
+    assert time.monotonic() - began < 60
+    assert computer.sent()["dev"] == 0
+    assert not (computer.onex.home / ".onex" / "cloud-key-answers.json").exists()
+
+
+def test_the_wait_for_another_window_is_read_before_anything_is_sent(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A26: keeping what was agreed cannot fail because onex is replaced meanwhile."""
+    settings = computer.onex.settings.model_copy(update={"keep_wait_seconds": 0.05})
+    computer.onex.settings = settings
+    container = computer.onex.container()
+    answers = container.get_service(HandlerCloudKeyAnswers)
+    orders = container.get_service(HandlerCloudModelOrder)
+    waits: list[float] = []
+
+    def replaced(*_: object, **__: object) -> object:
+        raise FileNotFoundError("contract.yaml")
+
+    monkeypatch.setattr(
+        handler_cloud_provider_sync,
+        "wait_for_flock",
+        lambda _handle, _path, seconds: waits.append(seconds),
+    )
+    monkeypatch.setattr(ModelCloudProviderSyncSettings, "model_validate", replaced)
+    team = UUID(TEAM_A[0])
+    answers.handle(
+        ModelCloudKeyAnswer(
+            environment="dev",
+            team_id=team,
+            provider="openai",
+            key=SecretStr(PLANTED),
+            keep=True,
+        )
+    )
+    orders.agreed(
+        ModelCloudModelOrder(
+            provider="openai",
+            environment="dev",
+            team_id=team,
+            here=("model-a",),
+            cloud=("model-a",),
+            in_cloud=True,
+            api_key_ref="ref-0",
+            version=1,
+        ),
+        ("model-a",),
+    )
+
+    assert waits == [0.05, 0.05]
+
+
 def test_the_kept_answers_are_private_and_hold_no_key(
     computer: Computer, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -403,6 +570,30 @@ def test_an_answer_that_cannot_be_kept_changes_nothing_else(
     said = "works in cloud dev" if typed == "y\n" else "Nothing was sent."
     assert said in result.output
     assert computer.sent()["dev"] == int(typed == "y\n")
+
+
+@pytest.mark.parametrize("flag", [(), ("--yes",)], ids=["asked", "yes"])
+def test_that_no_other_computer_can_fetch_the_key_is_said_before_it_is_sent(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, flag: tuple[str, ...]
+) -> None:
+    """A25: whoever stops here has read it, and the cloud has heard of no key."""
+    said: list[str] = []
+    echo = click.echo
+
+    def heard(message: Any = None, **named: Any) -> None:
+        said.append(str(message))
+        if NOT_FETCHED in str(message):
+            assert computer.sent()["dev"] == 0
+        echo(message, **named)
+
+    monkeypatch.setattr(handler_cloud_provider_sync.click, "echo", heard)
+
+    result = computer.models("cloud", "add", "openai", *flag, typed="y\n")
+
+    assert computer.sent()["dev"] == 1, result.output
+    assert sum(NOT_FETCHED in line for line in said) == 1
+    if not flag:
+        assert result.output.index(NOT_FETCHED) < result.output.index("Use this key")
 
 
 def test_the_question_names_the_account_that_the_cloud_names(
@@ -551,6 +742,11 @@ def test_a_key_that_was_stored_before_the_problem_is_found(
     assert computer.sent()["dev"] == 1
 
 
+#: The owner chose these words on 31 December 2026.
+NOT_FETCHED = (
+    "Your other computers cannot fetch this key from the cloud. To use it there too, save it "
+    "on the Provider API Keys page of the web app."
+)
 _EARLIER = "An earlier try to save this key there ended without a clear answer."
 
 
@@ -657,7 +853,8 @@ def test_a_key_without_a_passed_test_is_not_offered(
     result = computer.models("cloud", "add", "gemini", *flag, typed="y\n")
 
     assert result.exit_code == 1
-    assert "was not tested yet" in result.output
+    # Also true of a test that the provider put off: there was one, and it did not pass.
+    assert "Your Google Gemini key has not passed a test yet." in result.output
     assert "onex models test gemini" in result.output
     assert "Nothing was sent." in result.output
     assert "Use this key" not in result.output

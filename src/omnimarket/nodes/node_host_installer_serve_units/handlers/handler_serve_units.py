@@ -24,6 +24,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from xml.parsers.expat import ExpatError
 
 import yaml
 
@@ -127,6 +128,34 @@ def _lines_of(text: str) -> dict[str, str]:
         for line in text.splitlines()
         if "=" in line and not line.startswith("#")
     )
+
+
+def _content(path: Path) -> bytes | None:
+    """The file's bytes, or None where there is no file."""
+    return path.read_bytes() if path.is_file() else None
+
+
+def _put_back(path: Path, content: bytes | None) -> None:
+    """The file as ``_content`` read it."""
+    if content is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(content)
+
+
+def _work_roots(env_text: str) -> set[str]:
+    """The serve work root an environment file text names, if it names one."""
+    root = _lines_of(env_text).get("LAB_WORK_ROOT")
+    return {root} if root else set()
+
+
+def _plist_work_roots(content: bytes) -> set[str]:
+    """The serve work root an installed property list names; one that is no property list names none."""
+    try:
+        root = plistlib.loads(content)["EnvironmentVariables"]["LAB_WORK_ROOT"]
+    except (ValueError, KeyError, TypeError, ExpatError):
+        return set()
+    return {str(root)}
 
 
 def _elapsed_seconds(etime: str) -> int | None:
@@ -691,24 +720,22 @@ class HandlerServeUnits:
             env_text = texts[env_file.name]
             template = self._template(role, entry)
             destination = unit_dir / entry.name
-            env_differs = (
-                not env_file.is_file() or env_file.read_text("utf-8") != env_text
-            )
-            unit_differs = (
-                not destination.is_file() or destination.read_bytes() != template
-            )
+            old_env = _content(env_file)
+            old_unit = _content(destination)
+            env_differs = old_env != env_text.encode("utf-8")
+            unit_differs = old_unit != template
             rewritten = env_differs or unit_differs
-            installed = env_file.is_file() or destination.is_file()
-            if (
-                rewritten
-                and installed
-                and self._is_active(entry)
-                and self._work_units(entry)
-            ):
+            installed = old_env is not None or old_unit is not None
+            # The running serve works under the root of the file it started with, not the one about to be written.
+            roots = _work_roots(env_text)
+            if old_env is not None:
+                roots |= _work_roots(old_env.decode("utf-8"))
+            holds_a_difference = f"held: {entry.name} runs lab work units and its unit or environment file differs; install again when idle\n"
+            # Asked whatever state the unit reports: a serve that is stopping still holds its units, and one with no
+            # process answers a zero process id.
+            if rewritten and installed and self._work_units(entry, roots):
                 # Nothing is written, so the next install sees the same difference and applies it.
-                held.append(
-                    f"held: {entry.name} runs lab work units and its unit or environment file differs; install again when idle\n"
-                )
+                held.append(holds_a_difference)
                 continue
             if env_differs:
                 env_file.write_text(env_text, encoding="utf-8")
@@ -716,17 +743,30 @@ class HandlerServeUnits:
                 destination.write_bytes(template)
                 destination.chmod(0o644)
             if rewritten:
-                changed = True
                 self._checked(["systemctl", "--user", "daemon-reload"])
             self._checked(["systemctl", "--user", "enable", entry.name])
             running = self._is_active(entry)
             behind = running and not rewritten and self._behind_clone(request, entry)
-            if behind and self._work_units(entry):
-                held.append(
-                    f"held: {entry.name} runs lab work units and started before its clone's HEAD; install again when idle\n"
-                )
-                behind = False
-            if rewritten or not running or behind:
+            restart = rewritten or not running or behind
+            if restart and self._work_units(entry, roots):
+                # A unit may have arrived since the first reading.
+                if rewritten:
+                    if env_differs:
+                        _put_back(env_file, old_env)
+                    if unit_differs:
+                        _put_back(destination, old_unit)
+                    self._checked(["systemctl", "--user", "daemon-reload"])
+                    held.append(holds_a_difference)
+                elif behind:
+                    held.append(
+                        f"held: {entry.name} runs lab work units and started before its clone's HEAD; install again when idle\n"
+                    )
+                else:
+                    held.append(
+                        f"held: {entry.name} runs lab work units; install again when idle\n"
+                    )
+                continue
+            if restart:
                 self._checked(["systemctl", "--user", "restart", entry.name])
                 changed = True
             out += self._checked(
@@ -812,15 +852,42 @@ class HandlerServeUnits:
         found = re.fullmatch(r"HEAD@\{(\d+)\}", (moved.stdout or "").strip())
         return max(int(stamp), int(found.group(1))) if found else int(stamp)
 
-    def _work_units(self, entry: ModelUnitDeclaration) -> bool:
-        """Whether the unit's serve has a child process: a running lab work unit a restart would cut off.
+    def _work_units(self, entry: ModelUnitDeclaration, roots: set[str]) -> bool:
+        """Whether the unit's serve holds a lab work unit a restart would cut off.
 
         A reading that cannot be made counts as busy.
         """
         pid = self._unit_value(entry.name, "MainPID")
         if pid == "0":
             return False
-        return not pid.isdigit() or self._children(int(pid))
+        return not pid.isdigit() or self._holds_unit(int(pid), roots)
+
+    def _holds_unit(self, pid: int, roots: set[str]) -> bool:
+        """A child process, or a held mark of this serve process under one of its work roots (OMN-28167).
+
+        The mark covers a unit between processes: its folders are removed by the serve itself, and a restart then loses
+        its receipt. A mark an earlier serve process left behind names another pid and is not read as held.
+        """
+        if self._children(pid):
+            return True
+        for root in roots:
+            directory = Path(root) / str(self._unit["held_directory"])
+            try:
+                marks = list(directory.iterdir())
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return True
+            for mark in marks:
+                try:
+                    # An empty mark names no process yet: a reading that cannot be made counts as busy.
+                    if mark.read_text("utf-8").strip() in ("", str(pid)):
+                        return True
+                except FileNotFoundError:
+                    continue
+                except (OSError, UnicodeError):
+                    return True
+        return False
 
     # -- launchd (macOS host) -------------------------------------------------------------------
 
@@ -927,14 +994,25 @@ class HandlerServeUnits:
             destination = agents / f"{label}.plist"
             wanted = plists[f"{label}.plist"].encode()
             pid = self._serve_pid(label)
-            rewritten = not destination.is_file() or destination.read_bytes() != wanted
-            if rewritten and pid and self._children(pid):
+            old_plist = _content(destination)
+            rewritten = old_plist != wanted
+            roots = _work_roots(texts[Path(entry.env_file).name])
+            if old_plist is not None:
+                roots |= _plist_work_roots(old_plist)
+            hold_message = f"held: {label} runs lab work units and its property list differs; install again when idle\n"
+            if rewritten and pid and self._holds_unit(pid, roots):
                 held.append(label)
-                out += f"held: {label} runs lab work units and its property list differs; install again when idle\n"
+                out += hold_message
                 continue
             if rewritten:
                 destination.write_bytes(wanted)
                 destination.chmod(0o644)
+                pid = self._serve_pid(label)
+                if pid and self._holds_unit(pid, roots):
+                    _put_back(destination, old_plist)
+                    held.append(label)
+                    out += hold_message
+                    continue
             if rewritten and pid is not None:
                 self._checked(["launchctl", "bootout", f"{self._domain()}/{label}"])
                 self._await_unloaded(label)
@@ -945,7 +1023,7 @@ class HandlerServeUnits:
                 out += f"bootstrapped {label}\n"
                 changed = True
             elif pid and self._launchd_behind_clone(request, pid):
-                if self._children(pid):
+                if self._holds_unit(pid, roots):
                     held.append(label)
                     out = (
                         f"held: {label} runs lab work units and started before its clone's HEAD; install again when idle\n"

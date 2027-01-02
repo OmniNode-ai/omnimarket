@@ -34,7 +34,10 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import SecretStr
 
 from omnimarket.cli.cli_cloud import cloud_group
-from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import cloud_where_and_flag
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+    cloud_failure_line,
+    cloud_where_and_flag,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_receipt
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
     StoreSignInSession,
@@ -137,7 +140,8 @@ _ACCEPTED = _ack(correlation_id=uuid.UUID(_RUN_ID)).model_dump(mode="json")
 class _Gateway:
     """A gateway on this computer. ``send``, ``check`` and ``fetch`` say how it answers a
     task, a status check and a receipt: a dict (200), an HTTP number, ``"page"`` (200 with
-    a web page), a pair of a number and a dict, ``"silent"`` or ``"hang up"``."""
+    a web page), a pair of a number and a dict, ``"silent"`` or ``"hang up"``. A list is
+    one of these for each time it is asked; the last one stays."""
 
     def __init__(self, send: object, check: object = 502, fetch: object = 502) -> None:
         self.answers = {"POST": send, "status": check, "receipt": fetch}
@@ -171,7 +175,10 @@ class _Gateway:
             def do_GET(self) -> None:
                 step = self.path.split("?")[0].rsplit("/", 1)[-1]
                 gateway.asked.append(step)
-                self._answer(gateway.answers.get(step, 502))
+                how = gateway.answers.get(step, 502)
+                if isinstance(how, list):
+                    how = how.pop(0) if len(how) > 1 else how[0]
+                self._answer(how)
 
             def log_message(self, *args: object) -> None:
                 return
@@ -237,6 +244,11 @@ _NAMES = [("dev", "DEV", " --dev"), ("staging", "STAGING", " --staging")]
 _NAMES.append(("prod", "OmniNode", ""))
 #: JSON, but not the gateway's answer: a portal or a proxy can send it with a 200.
 _OTHER_JSON = {"ok": True, "detail": _GATEWAY_TEXT}
+#: Cloudflare stands in front of our gateways and answers with these for a gateway that it
+#: cannot reach, that is too slow or that breaks off (YES CLOUDFLARE-CODES).
+_CLOUDFLARE = (520, 521, 522, 523, 524, 525, 526, 530)
+#: Their neighbours, and an overloaded gateway: they answered, so they keep their number.
+_NOT_AN_OUTAGE = (500, 501, 505, 519, 527, 529, 531)
 _UNCLEAR = (
     " gave no clear answer, so your task may have started: look at your dashboard "
     "before you send it again."
@@ -259,7 +271,7 @@ def test_cloud_error_lines_plain_a_gateway_that_is_not_there(
 
 
 @pytest.mark.parametrize(
-    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504]
+    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504, *_CLOUDFLARE]
 )
 def test_cloud_error_lines_plain_no_clear_answer_to_a_task_that_was_sent(
     how: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -273,7 +285,7 @@ def test_cloud_error_lines_plain_no_clear_answer_to_a_task_that_was_sent(
 
 
 @pytest.mark.parametrize(
-    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504]
+    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504, *_CLOUDFLARE]
 )
 def test_cloud_error_lines_plain_a_gateway_that_stops_after_it_took_the_task(
     how: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -332,7 +344,7 @@ def test_cloud_error_lines_plain_a_finished_run_whose_receipt_does_not_come(
         StoreSignInSession(onex_home=tmp_path / ".onex").choose_environment(env)
         said = _said(_send())
     assert said == (
-        f"{where} stopped answering, but your task may still finish: get it later with "
+        f"Your task has ended, but {where} did not send its result: get it later with "
         f"onex{flag} cloud receipt {_RUN_ID}."
     )
 
@@ -357,7 +369,7 @@ def test_cloud_error_lines_plain_a_slow_run_is_not_an_outage(
     assert "stopped answering" not in result.output
 
 
-@pytest.mark.parametrize("number", [400, 500])
+@pytest.mark.parametrize("number", [400, *_NOT_AN_OUTAGE])
 def test_cloud_error_lines_plain_a_plain_refusal_is_not_an_outage(
     number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1127,7 +1139,7 @@ def test_cloud_error_lines_plain_an_unreadable_environments_file(
 
 
 @pytest.mark.parametrize(
-    "how", ["closed", "hang up", "page", _OTHER_JSON, 502, 503, 504]
+    "how", ["closed", "hang up", "page", _OTHER_JSON, 502, 503, 504, *_CLOUDFLARE]
 )
 @pytest.mark.parametrize("command", ["login", "receipt"])
 def test_cloud_error_lines_plain_login_and_receipt_only_ask(
@@ -1152,18 +1164,49 @@ def test_cloud_error_lines_plain_login_and_receipt_only_ask(
     )
 
 
+@pytest.mark.parametrize("number", _NOT_AN_OUTAGE)
 def test_cloud_error_lines_plain_login_a_plain_500_is_not_an_outage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with _Gateway(502) as gateway:
-        gateway.answers["whoami"] = 500
+        gateway.answers["whoami"] = number
         _ours(tmp_path, monkeypatch, "dev", gateway.url)
         result = CliRunner().invoke(
             cloud_group, ["login", "--api-key-stdin"], input=_KEY
         )
     assert result.exit_code == 1
-    assert "500" in result.output
+    assert str(number) in result.output
     assert "did not answer" not in result.output
+
+
+@pytest.mark.parametrize("number", _CLOUDFLARE)
+def test_cloud_error_lines_plain_the_tui_knows_cloudflares_numbers(
+    number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The onex TUI reads what the onex CLI prints. It said "could not start" for a task
+    that may be running."""
+    with _Gateway(number) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        assert cloud_failure_line(_send().stderr, "DEV") == "DEV" + _UNCLEAR
+        gateway.answers |= {"POST": _ACCEPTED, "status": number}
+        said = cloud_failure_line(_send().stderr, "DEV")
+    assert said == (
+        "DEV stopped answering, but your task may still finish: look for it on your "
+        "dashboard before you send it again."
+    )
+
+
+def test_cloud_error_lines_plain_a_number_in_the_gateways_words_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gateway that answered with a 500 and quotes another one's 522."""
+    quoted = "the gateway failed to submit the delegation with 522. answered HTTP 522;"
+    with _Gateway((500, {"detail": quoted})) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        result = _send()
+    assert result.exit_code == 1
+    assert "with 500." in result.output
+    assert "no clear answer" not in result.output
 
 
 @pytest.mark.parametrize("with_a_key", [False, True])
@@ -1235,3 +1278,255 @@ def test_cloud_error_lines_plain_a_key_file_is_checked_before_the_address(
     asked = [_TASK] if command == "delegate" else [_RUN_ID]
     said = _said(CliRunner().invoke(cloud_group, [command, *asked, *typed]))
     assert said.endswith(f"Fix with: chmod 600 {key}")
+
+
+# --- Amendment 24 (AC7): a task that has ended, and a damaged saved address ---
+#
+# Ways it can fail, listed before the code:
+# 1. the gateway said that the task ended, and onex says that it may still finish;
+# 2. that is right for a task that worked and wrong for one that failed, or for only one of
+#    the ways in which a result can stay away;
+# 3. the gateway answered a check, but never said that the task ended, or said it of
+#    another task, and onex says so;
+# 4. a gateway that refuses with words of its own loses them;
+# 5. the TUI does not know the sentence and says that the task could not start;
+# 6. a typed address is shown, or the hint to add it again is missing or not needed;
+# 7. onex cloud status ends in the general error when the saved address holds half a
+#    character, also when the environment cannot be read;
+# 8. the address is then on the screen or in the log;
+# 9. a settings file that cannot be read at all loses its own sentence, which says to correct
+#    the file: a new key would not help there, because it is saved in the same file.
+
+_ENDED = "Your task has ended, but "
+_NO_RESULT = " did not send its result: "
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+@pytest.mark.parametrize("how", ["silent", "hang up", "page", _OTHER_JSON, 503, 522])
+def test_cloud_error_lines_plain_ended_task_whose_result_stays_away(
+    how: object, status: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _Gateway(_ACCEPTED, check=_done(status), fetch=how) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        said = _said(_send("--timeout", "5"))
+    assert gateway.asked[-1] == "receipt"
+    assert said == (
+        f"{_ENDED}DEV{_NO_RESULT}get it later with onex --dev cloud receipt {_RUN_ID}."
+    )
+    in_the_tui = cloud_failure_line(f"Error: {said}", "DEV")
+    assert in_the_tui == f"{_ENDED}DEV{_NO_RESULT}look for it on your dashboard."
+
+
+def test_cloud_error_lines_plain_ended_task_keeps_the_options_that_were_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The address is our own staging gateway: it has a name, and the command shows it."""
+    home = str(tmp_path / ".onex")
+    with _Gateway(_ACCEPTED, check=_done(), fetch=503) as gateway:
+        _ours(tmp_path, monkeypatch, "staging", gateway.url)
+        typed = _typed(tmp_path, gateway.url)
+        said = _said(_send(*typed, "--onex-home", home))
+    assert said == (
+        f"{_ENDED}STAGING{_NO_RESULT}get it later with onex --staging cloud receipt "
+        f"{_RUN_ID} {shlex.join(typed)} --onex-home {home}."
+    )
+
+
+def test_cloud_error_lines_plain_not_an_ended_task_when_the_gateway_never_said_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It answered one check, the task was still running then, and it stopped after that."""
+    with _Gateway(_ACCEPTED, check=[_done("published"), 503]) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        said = _said(_send("--timeout", "30"))
+    assert gateway.asked.count("status") == 2
+    assert said == (
+        "DEV stopped answering, but your task may still finish: get it later with "
+        f"onex --dev cloud receipt {_RUN_ID}."
+    )
+
+
+@pytest.mark.parametrize("other", ["workflow_id", "correlation_id"])
+def test_cloud_error_lines_plain_not_an_ended_task_when_another_task_ended(
+    other: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway mixes up its answers: nothing is known of the task that it took."""
+    another = _done() | {other: str(uuid.uuid4())}
+    with _Gateway(_ACCEPTED, check=another, fetch=503) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        said = _said(_send("--timeout", "5"))
+    assert gateway.asked[-1] == "receipt"
+    assert said == (
+        "DEV stopped answering, but your task may still finish: get it later with "
+        f"onex --dev cloud receipt {_RUN_ID}."
+    )
+
+
+@pytest.mark.parametrize("number", [400, 500])
+def test_cloud_error_lines_plain_ended_task_a_refusal_keeps_its_words(
+    number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _Gateway(_ACCEPTED, check=_done(), fetch=number) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        result = _send()
+    assert result.exit_code == 1
+    assert f"with {number}" in result.output or f"{number}." in result.output
+    assert _ENDED not in result.output
+
+
+@pytest.mark.parametrize(("env", "flag"), [("prod", ""), ("dev", " --dev")])
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_cloud_error_lines_plain_ended_task_does_not_show_a_typed_address(
+    status: str, env: str, flag: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnibase_infra.gateway.client.store_gateway_credential import (
+        StoreGatewayCredential,
+    )
+
+    monkeypatch.setenv("ONEX_ENV", env)
+    with _Gateway(_ACCEPTED, check=_done(status), fetch=503) as gateway:
+        host = gateway.url.removeprefix("http://")
+        address = f"http://{_AT}{host}"
+        typed, seen = _everything_seen(tmp_path, address)
+        StoreGatewayCredential(onex_home=tmp_path / ".onex").save_api_key(
+            tenant_slug="team", api_key=_KEY, base_url=address
+        )
+        saved, more = _everything_seen(tmp_path, address, "delegate, saved address")
+    assert "receipt" in gateway.asked
+    line = (
+        f"{_ENDED}the gateway at the address you typed (not shown){_NO_RESULT}get it "
+        f"later with onex{flag} cloud receipt {_RUN_ID}"
+    )
+    assert typed == f"{line} --api-key-file KEY_FILE, and add the same --base-url."
+    assert saved == f"{line}."  # onex finds a saved address by itself
+    assert not [word for word in (*_PLANTED, host) if word in (seen + more).lower()]
+    assert not _planted(seen + more)
+
+
+_KEY_PAGES = {
+    "dev": "https://dev.app.omninode.ai/app/api-keys",
+    "staging": "https://staging.app.omninode.ai/app/api-keys",
+    "prod": "https://app.omninode.ai/app/api-keys",
+}
+#: Half a character, written as the settings file can hold it: only the check of the
+#: address refuses it.
+_HALF = f'"https://{_AT}{_HOST}.example\\ud83d"'.encode()
+_LOG_IN = (
+    "Run 'onex cloud login --base-url <gateway origin> --tenant-slug <slug> "
+    "--api-key-stdin' and paste the onxk_ key you created in the dashboard."
+)
+
+
+def _damaged_address(tmp_path: Path, address: bytes) -> None:
+    _saved_key(tmp_path)
+    settings = tmp_path / ".onex" / "config.yaml"
+    whole = settings.read_bytes()
+    assert _BASE_URL.encode() in whole
+    settings.write_bytes(whole.replace(_BASE_URL.encode(), address))
+
+
+@pytest.mark.parametrize(("env", "where", "flag"), _NAMES)
+def test_cloud_error_lines_plain_damaged_address_status_asks_for_a_key(
+    env: str, where: str, flag: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _damaged_address(tmp_path, _HALF)
+    monkeypatch.setenv("ONEX_ENV", env)
+    result = CliRunner().invoke(cloud_group, ["status"])
+    assert _said(result) == (
+        f"{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin and "
+        f"paste one from {_KEY_PAGES[env]}."
+    )
+    assert not _planted(result.output + _log(tmp_path))
+
+
+def test_cloud_error_lines_plain_damaged_address_status_without_an_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _damaged_address(tmp_path, _HALF)
+    broken = tmp_path / "environments.yaml"
+    broken.write_text("environments: [")
+    monkeypatch.setenv("ONEX_ENVIRONMENTS_FILE", str(broken))
+    result = CliRunner().invoke(cloud_group, ["status"])
+    assert _said(result) == _LOG_IN
+    assert not _planted(result.output + _log(tmp_path))
+
+
+def test_cloud_error_lines_plain_not_a_damaged_address_no_key_without_an_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No key is saved, and onex has no environment to name: the line of before, which
+    says that there is no key, not the one for a damaged address."""
+    broken = tmp_path / "environments.yaml"
+    broken.write_text("environments: [")
+    monkeypatch.setenv("ONEX_ENVIRONMENTS_FILE", str(broken))
+    result = CliRunner().invoke(cloud_group, ["status"])
+    assert result.exit_code == 1
+    assert "this machine holds no gateway credential" in result.output
+    assert _LOG_IN not in result.output
+
+
+def _status_at_a_terminal(
+    flag: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> str:
+    """The last line of ``onex cloud status`` as a person starts it: with the flag, at a
+    terminal, and with the launcher's log. No part of the address is on the screen or in
+    a log."""
+    from omnimarket.nodes.node_onex_sign_in_effect import launcher
+
+    monkeypatch.setattr(launcher, "_person_reads_stderr", lambda: True)
+    monkeypatch.setenv("ONEX_ENV", "")
+    with pytest.raises(SystemExit) as ended:
+        launcher.main([*flag.split(), "cloud", "status"])
+    assert ended.value.code == 1
+    shown = capfd.readouterr()
+    logs = (tmp_path / ".onex" / "logs").rglob("*")
+    kept = "".join(one.read_text(errors="replace") for one in logs if one.is_file())
+    assert not _planted(shown.out + shown.err + kept)
+    return shown.err.strip().splitlines()[-1].removeprefix("Error: ")
+
+
+@pytest.mark.parametrize(("env", "where", "flag"), _NAMES)
+def test_cloud_error_lines_plain_damaged_address_through_the_launcher(
+    env: str,
+    where: str,
+    flag: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _damaged_address(tmp_path, _HALF)
+    assert _status_at_a_terminal(flag, tmp_path, monkeypatch, capfd) == (
+        f"{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin and "
+        f"paste one from {_KEY_PAGES[env]}."
+    )
+
+
+@pytest.mark.parametrize(
+    "damage", [b"\xff", b"\x01"], ids=["not text", "a control sign"]
+)
+def test_cloud_error_lines_plain_not_a_damaged_address_but_a_damaged_file(
+    damage: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _damaged_address(tmp_path, f"https://{_AT}{_HOST}.example".encode() + damage)
+    said = _status_at_a_terminal(" --dev", tmp_path, monkeypatch, capfd)
+    assert said.startswith("onex could not read ~/.onex/config.yaml.")
+    assert said.endswith("Correct it, or move it aside, then try again.")
+
+
+def test_cloud_error_lines_plain_not_a_damaged_address_status_is_as_before(
+    tmp_path: Path,
+) -> None:
+    _saved_key(tmp_path)
+    result = CliRunner().invoke(cloud_group, ["status"])
+    assert result.exit_code == 0
+    assert result.output == (
+        f"gateway base_url: {_BASE_URL}\n"
+        "tenant_slug:      team\n"
+        "api_key:          stored by reference (not shown)\n"
+    )

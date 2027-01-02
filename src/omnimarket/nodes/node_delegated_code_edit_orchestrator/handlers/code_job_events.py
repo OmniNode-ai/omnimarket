@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Announce one code job: once before its first model call, once when it ends (OMN-28279).
+"""Announce one code job: once before its first model call, once when it ends, and once traced after it (OMN-28279).
 
 A publish that fails never costs the job its result: the failure is kept in
 ``record``, which the loop receipt carries. A second delivery of a request never
-gets here, because ``claim_loop_receipt`` refuses it first, and a resumed loop
-announces nothing, so one correlation id has at most one pair of events.
+gets here, because ``claim_loop_receipt`` refuses it first. A resumed loop sends
+one more traced event, of its own calls only, and neither of the two others.
 """
 
 from __future__ import annotations
@@ -18,13 +18,20 @@ from omnimarket.handlers.code_job_event_publisher import (
     CodeJobEventsNotConfiguredError,
 )
 from omnimarket.models.model_code_job_event import (
-    EnumCodeJobEnd,
     ModelCodeJobEnded,
     ModelCodeJobPlanned,
+    ModelCodeJobTraced,
 )
 from omnimarket.nodes.contract_topics import code_job_topic
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.close_service import (
+    CODE_JOB_CLOSE,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.final_tests import (
     final_tests_of_suite,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_code_job_close import (
+    ChecksWithTurn,
+    ModelCodeJobClose,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_code_job_record import (
     ModelCodeJobRecord,
@@ -40,21 +47,8 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_d
 )
 
 
-def ended_status(
-    status: EnumCodeEditStatus, replies: Sequence[ModelTurnReply]
-) -> EnumCodeEditStatus:
-    """``cut_off`` when the last model call the job needed was cut off by time.
-
-    A passed job stays passed, and a fault of the environment stays one.
-    """
-    kept = (EnumCodeEditStatus.ACCEPTED, EnumCodeEditStatus.INFRA_ERROR)
-    if status in kept or not replies or not replies[-1].cut_off:
-        return status
-    return EnumCodeEditStatus.CUT_OFF
-
-
 class CodeJobAnnouncer:
-    """The two events of one job and what became of each publish."""
+    """The three events of one job and what became of each publish."""
 
     def __init__(
         self,
@@ -85,18 +79,21 @@ class CodeJobAnnouncer:
 
     def _publish(
         self,
-        role: Literal["planned", "ended"],
-        build: Callable[[], ModelCodeJobPlanned],
+        role: Literal["planned", "ended", "traced"],
+        build: Callable[
+            [], ModelCodeJobPlanned | ModelCodeJobEnded | ModelCodeJobTraced
+        ],
+        key: str = "",
     ) -> None:
+        said = "published"
         try:
             # Built in here: a fault in measuring must not cost the job either.
             self._publisher.publish(code_job_topic(role), build())
         except CodeJobEventsNotConfiguredError:
-            self.record[role] = "not_configured"
+            said = "not_configured"
         except Exception as exc:
-            self.record[role] = f"failed: {type(exc).__name__}: {exc}"[:300]
-        else:
-            self.record[role] = "published"
+            said = f"failed: {type(exc).__name__}: {exc}"[:300]
+        self.record[key or role] = said
 
     def planned(self) -> None:
         self._publish(
@@ -109,36 +106,38 @@ class CodeJobAnnouncer:
         replies: Sequence[ModelTurnReply],
         checks: Sequence[ModelCheckResult],
         kept_suite: Sequence[ModelCheckResult] | None,
+        *,
+        segment: int,
+        first_turn: int,
+        other_checks: ChecksWithTurn,
     ) -> None:
         """``checks`` are the last run of the parent tests, not the one at the join.
 
         ``kept_suite`` is the last whole suite that still belongs to the code, or None.
+        ``replies`` are the calls of this ``segment``, the first of them in ``first_turn``.
         """
-        passed = all(check.status == "passed" for check in checks)
-        served = next((r for r in reversed(replies) if r.model), None)
-        end = {
-            EnumCodeEditStatus.ACCEPTED: EnumCodeJobEnd.PASSED,
-            EnumCodeEditStatus.CUT_OFF: EnumCodeJobEnd.CUT_OFF,
-        }.get(status, EnumCodeJobEnd.FAILED)
-        self._publish(
-            "ended",
-            lambda: ModelCodeJobEnded.model_validate(
-                {
-                    **self._fields(),
-                    "model_key": served.model if served else "",
-                    "backend_id": served.backend_id if served else "",
-                    "parent_tests": "not_run"
-                    if not checks
-                    else ("passed" if passed else "failed"),
-                    "end": end,
-                    "status": status,
-                    "final_tests": final_tests_of_suite(kept_suite),
-                    "cut_off_calls": sum(
-                        r.cut_off + r.earlier_cut_off for r in replies
-                    ),
-                }
-            ),
-        )
+
+        def request() -> ModelCodeJobClose:
+            # Built inside the publish: a fault in measuring must not cost the job either.
+            return ModelCodeJobClose(
+                planned=ModelCodeJobPlanned.model_validate(self._fields()),
+                caller_lane=self._request.caller_lane,
+                ticket=self._request.ticket,
+                status=status,
+                replies=tuple(replies),
+                checks=tuple(checks),
+                final_tests=final_tests_of_suite(kept_suite),
+                segment=segment,
+                first_turn=first_turn,
+                other_checks=other_checks,
+            )
+
+        key = ""
+        if segment == 1:
+            self._publish("ended", lambda: CODE_JOB_CLOSE.handle(request()).ended)
+        else:
+            key = f"traced-{segment}"
+        self._publish("traced", lambda: CODE_JOB_CLOSE.handle(request()).traced, key)
 
 
-__all__ = ["CodeJobAnnouncer", "ended_status"]
+__all__ = ["CodeJobAnnouncer"]

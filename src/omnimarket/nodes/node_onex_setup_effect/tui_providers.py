@@ -22,6 +22,9 @@ from textual.coordinate import Coordinate
 from textual.widgets import DataTable, Input, Static
 
 from omnimarket.handlers.routing.openrouter_routers import is_openrouter_router
+from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
+    ModelCloudProviderPlaces,
+)
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
@@ -36,11 +39,29 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import provider_nam
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import INDENT, SelectTable
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import Panel
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_places import (
+    HandlerSetupCloudPlaces,
+    cloud_details,
+    cloud_only,
+    cloud_status,
+    read_cloud_places,
+    tested_and_offered,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_provider_rows import (
+    HEAD_ROW,
+    NONE_ROW,
+    HandlerSetupProviderRows,
+    spaced,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_on_its_way import (
+    HandlerSetupSaveOnItsWay,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     ModelSetupPickerProvider,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
+    _CLOUD_SYNC,
     _KEYS,
     _SERVERS,
     _SETUP_HANDLER,
@@ -75,6 +96,20 @@ if TYPE_CHECKING:
     from omnimarket.models.model_local_server import ModelFoundServer
 
 
+def cloud_places_now(here: tuple[str, ...]) -> ModelCloudProviderPlaces:
+    """Where each provider is. The cloud part is loaded here and not at the start of onex."""
+    places: ModelCloudProviderPlaces = _lazy(_CLOUD_SYNC).cloud_places_now(here)
+    return places
+
+
+def saved_cloud_key(provider: str) -> tuple[SecretStr, tuple[str, ...]] | None:
+    """The tested key of ``provider`` that is saved here, with its models in order."""
+    saved: tuple[SecretStr, tuple[str, ...]] | None = _lazy(
+        _CLOUD_SYNC
+    ).saved_cloud_key(provider)
+    return saved
+
+
 def _new_key_choice(
     selection: ModelTuiSelection, provider: str, key: str
 ) -> ModelTuiSetupChoice:
@@ -92,9 +127,7 @@ def _new_key_choice(
 
 #: Rows of the providers table that are not a provider: gaps and the heading
 #: the cursor steps over.
-_NONE_ROW, _HEAD_ROW = "_none", "_head"
-_GAP_ABOVE, _GAP_BELOW = "_gap1", "_gap2"
-_STEPPED_OVER = ("_gap", _HEAD_ROW, _NONE_ROW)
+_STEPPED_OVER = ("_gap", HEAD_ROW, NONE_ROW)
 #: What the row key of a model server found on this computer starts with (AC190).
 _HERE = "here:"
 #: The rows the provider list cannot have, below 30 rows and from 30 on (AC192): the
@@ -195,6 +228,11 @@ class ProvidersScreen(_TabbedScreen[None]):
     K changes a key, T tests, X removes, A adds."""
 
     TAB = "config"
+    #: Built once, for every page.
+    _provider_rows = HandlerSetupProviderRows()
+    _cloud_places = HandlerSetupCloudPlaces()
+    #: Where each provider is (OMN-28737): nowhere in the cloud until its list is read.
+    _cloud = ModelCloudProviderPlaces()
     NOTE = "#note"
     PAIR = "#form"
     #: The list: the panel's border, the search line and the row under the list.
@@ -234,6 +272,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         Binding("ctrl+k", "change_key", priority=True, show=False),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
+        Binding("n", "own_computer", show=False),
         Binding("r", "refresh", show=False),
         Binding("x,delete", "remove", show=False),
         # The Details scroll from the list, where the keyboard stays.
@@ -256,6 +295,8 @@ class ProvidersScreen(_TabbedScreen[None]):
         # Where keys are kept and how each one shows (AC62), read when the page opens.
         self._stored_here = True
         self._shown_keys: dict[str, str] = {}
+        #: Whether the read of the cloud's list that began last has ended.
+        self._cloud_read = asyncio.Event()
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="form"):
@@ -289,11 +330,19 @@ class ProvidersScreen(_TabbedScreen[None]):
         )
         self.call_after_refresh(self.fit_columns)
         self._fill()
-        self.run_worker(self._read_keys(), exclusive=True, group="keys")
+        self._read_again()
         self._look_here()
-        app = self.app
-        if isinstance(app, OnexApp) and app.kept_task is not None:
+        self._onex.own_computer.watch(self, self._show_details, self._fill)
+        if self._onex.kept_task is not None:
             self._empty_note()  # what is set up may have been read already
+
+    @property
+    def _onex(self) -> OnexApp:
+        return cast("OnexApp", self.app)
+
+    def action_own_computer(self) -> None:
+        """Connect this computer, so that its own server answers cloud tasks (OMN-28703)."""
+        self._onex.own_computer.press(self.current(), self)
 
     #: The model servers that answered on this computer when last asked (AC190).
     _found: tuple[ModelFoundServer, ...] = ()
@@ -333,13 +382,31 @@ class ProvidersScreen(_TabbedScreen[None]):
         """The server found on this computer that the row ``key`` is for."""
         return next((s for s in self._found if key == _HERE + s.base_url), None)
 
-    async def _read_keys(self) -> None:
+    def _read_again(self) -> None:
+        """Read the keys and the cloud's list, in place of a read that still runs."""
+        before, self._cloud_read = self._cloud_read, asyncio.Event()
+        before.set()  # who waited for it waits for this one now
+        self.run_worker(self._read_keys(self._cloud_read), exclusive=True, group="keys")
+
+    async def _read_keys(self, read: asyncio.Event) -> None:
         """Where the keys are kept, and each one's start and last four (AC62)."""
-        hosted = [p for p in self._set_up() if _hosted(p)]
-        self._stored_here, self._shown_keys = await cli_config_page.read_keys(
-            hosted, user_config_path().parent
-        )
-        self._show_details()
+        try:
+            hosted = [p for p in self._set_up() if _hosted(p)]
+            self._stored_here, self._shown_keys = await cli_config_page.read_keys(
+                hosted, user_config_path().parent
+            )
+            self._show_details()
+            self._cloud = await read_cloud_places(cloud_places_now, hosted)
+        finally:
+            read.set()
+        if self._built and self.query("#providers"):  # the page may have closed
+            self._fill()
+
+    async def _cloud_known(self) -> ModelCloudProviderPlaces:
+        """The cloud's list once its read has ended. The test of a key can be faster."""
+        while not (read := self._cloud_read).is_set():
+            await read.wait()
+        return self._cloud
 
     def on_resize(self) -> None:
         super().on_resize()
@@ -381,25 +448,27 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         panel = self.query_one("#providers-panel", Panel)
         damaged = panel.has_class("-damaged")
-        if self._stand == "beside" or damaged:
-            panel.styles.height = "100%" if self._stand == "beside" else "auto"
+        beside = self._stand == "beside"
+        if beside or damaged:
+            panel.styles.height = "100%" if beside else "auto"
         if damaged:
             return
         search = self.query_one("#provider-search", Input)
         tight = self._tight
         search.display = not tight or self.focused is search or bool(search.value)
         self.call_after_refresh(self._say_details_below)
-        if self._stand == "beside":
+        if beside:
             return
         table = self.query_one("#providers", _ProviderRows)
         note = self.query_one("#note")
-        said = note.outer_size.height if note.display else 0
+        # Asked, not looked up: a busy computer comes here before a new message is laid out.
+        width = self.query_one("#details-panel").size.width - 5  # as in _show_details
+        said = note.display and note.get_content_height(self.size, self.size, width)
         if self._reading is not None:
             said += self.query_one("#details").outer_size.height
-        said = max(said - _DETAILS_LEAST[self._stand], 0)
-        room = self._room() - said - (tight and search.display)
+        said = max(said - _DETAILS_LEAST[self._stand], 0) + (tight and search.display)
         lines = sum(row.height for row in table.ordered_rows)
-        shown = max(_LIST_LEAST, min(lines, room))
+        shown = max(_LIST_LEAST, min(lines, self._room() - said))
         panel.styles.height = shown + (2 + search.display if tight else 4)
         if shown < lines:  # the bar stays in sight when the list gives rows away
             # Where it is by then: a server that answers meanwhile takes the bar (AC190).
@@ -488,7 +557,7 @@ class ProvidersScreen(_TabbedScreen[None]):
             (known[p] for p in written & known.keys() if p not in mine),
             key=lambda e: e.label.casefold(),
         )
-        return [*yours, *rest]
+        return [*yours, *rest, *cloud_only(self._cloud, {*mine, *written})]
 
     def _entries_of(self, provider: str) -> list[ModelCatalogEntry]:
         return [e for e in self._selection.entries if e.provider == provider]
@@ -514,11 +583,11 @@ class ProvidersScreen(_TabbedScreen[None]):
         name_width = self._widths()[0]
         name = self._names.get(key, "")
         muted = _style("muted")
-        if key == _NONE_ROW:
+        if key == NONE_ROW:
             return self._spanning(name)
         if key.startswith("_"):
             # A heading is the primary colour, bold (2026-12-05).
-            weight = _style("primary", "bold") if key == _HEAD_ROW else muted
+            weight = _style("primary", "bold") if key == HEAD_ROW else muted
             return [Text(INDENT + name, style=weight), Text(""), Text("")]
         mine = key in self._set_up()
         server = self._server(key)
@@ -533,7 +602,8 @@ class ProvidersScreen(_TabbedScreen[None]):
         else:
             enter = "config_add_key" if _hosted(key) else "config_add_address"
             does = enter if selected else ""
-        status = Text(_say(does) if does else "", style=muted)
+        said = _say(does) if does else cloud_status(self._cloud, key)
+        status = Text(said, style=muted)
         if mine:
             given = self._given(key)
             word, role = provider_state(given, _say)
@@ -571,44 +641,10 @@ class ProvidersScreen(_TabbedScreen[None]):
         return cells
 
     def _rows(self, wanted: str) -> list[tuple[str, str]]:
-        """(row key, name): yours, then what can be added, each provider listed
-        once and the servers found on this computer first; a search narrows both
-        lists, and a server's name also finds the row that adds one by its address."""
-        mine = self._set_up()
-
-        def matches(entry: ModelSetupPickerProvider) -> bool:
-            said = f"{entry.label} {entry.provider}"
-            if wanted and entry.provider == _lazy(_SETUP_HANDLER).LOCAL_URL_PROVIDER:
-                for kind in _lazy(_SERVERS).server_kinds():
-                    said += f" {kind.name} {' '.join(kind.typed)}"
-            return wanted in said.casefold()
-
-        shown = [e for e in self._ordered() if matches(e)]
-        yours = [(e.provider, e.label) for e in shown if e.provider in mine]
-        rest = [
-            (_HERE + s.base_url, s.name)
-            for s in self._offered_here()
-            if wanted in s.name.casefold()
-        ]
-        rest += [(e.provider, e.label) for e in shown if e.provider not in mine]
-        rows = list(yours)
-        if not wanted and not yours:
-            rows.append((_NONE_ROW, _say("config_none_added")))
-        if rest:
-            rows.append((_HEAD_ROW, _say("config_available")))
-            rows.extend(rest)
-        if wanted and not yours and not rest:
-            rows.append((_NONE_ROW, _say("config_none_found")))
-        return rows
-
-    @staticmethod
-    def _spaced(rows: list[tuple[str, str]], spare: int) -> list[tuple[str, str]]:
-        """A blank row above the heading and one below it, as far as ``spare`` goes."""
-        at = next((i for i, (key, _) in enumerate(rows) if key == _HEAD_ROW), 0)
-        if not at or spare < 1:
-            return rows
-        below = [(_GAP_BELOW, "")] if spare > 1 else []
-        return [*rows[:at], (_GAP_ABOVE, ""), rows[at], *below, *rows[at + 1 :]]
+        servers = [(_HERE + s.base_url, s.name) for s in self._offered_here()]
+        return self._provider_rows.handle(
+            wanted, self._ordered(), self._set_up(), servers
+        )
 
     def _lines(self, rows: list[tuple[str, str]]) -> int:
         """The lines ``rows`` take on the screen."""
@@ -616,7 +652,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _tall(self, key: str, name: str) -> int:
         """The lines a row takes: a long name, or a sentence, wraps."""
-        if key == _NONE_ROW:
+        if key == NONE_ROW:
             return len(self._span_lines(name))
         if key.startswith("_"):
             return 1
@@ -625,8 +661,7 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _show_damaged(self) -> bool:
         """A damaged settings file is said in a red panel in place of the list
         (OMN-26620 AC118); True when it is."""
-        app = self.app
-        sentence = app.settings_damaged if isinstance(app, OnexApp) else None
+        sentence = self._onex.settings_damaged
         self.query_one("#providers-panel", Panel).set_class(bool(sentence), "-damaged")
         self.query_one("#damaged", Static).update(
             Text(sentence or "", style=_style("error"))
@@ -651,12 +686,12 @@ class ProvidersScreen(_TabbedScreen[None]):
         if self._tight and not wanted and self._offered_here():
             # The servers found take the room of the rows that are no provider: "No
             # providers yet" goes first, the heading only when nothing else is left (AC192).
-            rows = [row for row in rows if row[0] != _NONE_ROW]
+            rows = [row for row in rows if row[0] != NONE_ROW]
             self._choose_stand(self._lines(rows))
             if self._lines(rows) > self._room():
-                rows = [row for row in rows if row[0] != _HEAD_ROW]
+                rows = [row for row in rows if row[0] != HEAD_ROW]
         if not wanted:
-            rows = self._spaced(rows, self._room() - self._lines(rows))
+            rows = spaced(rows, self._room() - self._lines(rows))
         self._names = dict(rows)
         table.clear(columns=True)
         widths = self._widths()
@@ -708,10 +743,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         return key
 
     def _last_check(self, provider: str) -> str | None:
-        app = self.app
-        if not isinstance(app, OnexApp):
-            return None
-        usage, mine = app.usage, self._entries_of(provider)
+        usage, mine = self._onex.usage, self._entries_of(provider)
         if not any(e.server_url for e in mine):
             return _when_words(usage.tested_at.get(provider))
         # The provider's newest test can be of a model since removed (AC185).
@@ -726,11 +758,10 @@ class ProvidersScreen(_TabbedScreen[None]):
             return "hint_config_here" if server.models else "hint_config_here_empty"
         if not provider:
             return "hint_config_none"
-        if not self._is_yours(provider):
-            return "hint_config_available"
-        if not _hosted(provider):
-            return "hint_config_local"
-        return "hint_config"
+        yours = self._is_yours(provider)
+        if yours and _hosted(provider):
+            return "hint_config"
+        return self._onex.own_computer.hint(provider, yours)
 
     def _show_details(self) -> None:
         if not self.query("#details"):
@@ -763,28 +794,31 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         panel.border_title = escape(_label(provider))
         added = provider in self._set_up()
-        shown.update(
-            config_details(
-                _label(provider),
-                self._given(provider) if added else [],
-                hosted=_hosted(provider),
-                added=added,
-                last_check=self._last_check(provider),
-                address=self._stored_url(provider) if added else None,
-                # A23 item 20: a provider not added yet says how to get its key
-                # and where the key goes.
-                hint=_hint(provider),
-                host=_key_host(provider) if _hosted(provider) else None,
-                servers=[e.server_url for e in self._entries_of(provider)]
-                if self._stored_url(provider)
-                else self._connected_urls(provider),
-                say=_say,
-                style=_style,
-                stored_here=self._stored_here,
-                shown_key=self._shown_keys.get(provider),
-                **extra,
-            )
+        text = config_details(
+            _label(provider),
+            self._given(provider) if added else [],
+            hosted=_hosted(provider),
+            added=added,
+            last_check=self._last_check(provider),
+            address=self._stored_url(provider) if added else None,
+            # A23 item 20: a provider not added yet says how to get its key
+            # and where the key goes.
+            hint=_hint(provider),
+            host=_key_host(provider) if _hosted(provider) else None,
+            servers=[e.server_url for e in self._entries_of(provider)]
+            if self._stored_url(provider)
+            else self._connected_urls(provider),
+            say=_say,
+            style=_style,
+            stored_here=self._stored_here,
+            shown_key=self._shown_keys.get(provider),
+            **extra,
         )
+        said = self._cloud_places.handle(
+            self._cloud, provider, hosted=_hosted(provider)
+        )
+        text = cloud_details(text, said, **extra)
+        shown.update(self._onex.own_computer.with_state(provider, text))
         self.call_after_refresh(self._say_details_below)
 
     def _connected_urls(self, provider: str) -> list[str | None]:
@@ -806,18 +840,17 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _drop_note(self) -> None:
         """A message goes when the bar moves to another provider, unless something
         still runs or the removal it tells of can be undone."""
-        app = self.app
-        undo = isinstance(app, OnexApp) and app.can_undo()
-        if self._said_on not in (None, self._row_key()) and not (self._busy or undo):
-            self._put_note(self.query_one("#note", Static), "")
+        busy = self._busy or self._onex.can_undo()
+        if self._said_on not in (None, self._row_key()) and not busy:
+            self._note("")
 
     def action_refresh(self) -> None:
         if self._busy:
             self._note(_say("still_working"), "warning")
             return
-        self._put_note(self.query_one("#note", Static), "")
+        self._note("")
         self.refresh_selection()
-        self.run_worker(self._read_keys(), exclusive=True, group="keys")
+        self._read_again()
         self._look_here()
 
     @_when_built
@@ -861,8 +894,9 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if char in ("k", "r", "t", "x", "?"):
             return
-        app = self.app
-        if char == "u" and isinstance(app, OnexApp) and app.can_undo():
+        if char == "n" and self._onex.own_computer.offers(self.current()):
+            return
+        if char == "u" and self._onex.can_undo():
             return  # undoes the removal; any other time it starts a search
         self.open_search()
         search.value += char
@@ -925,6 +959,12 @@ class ProvidersScreen(_TabbedScreen[None]):
 
         self.app.push_screen(window, answered)
 
+    def show_again(self, ended: Text | None) -> None:
+        """The window over this page is closed: read again, and say how it ended."""
+        self.refresh_selection()
+        if ended is not None:
+            self._note(ended)
+
     def _store_key(self, provider: str, key: str) -> None:
         """A new key for one of yours, stored with every model it has (T7); the
         key goes on stdin, never on the command line."""
@@ -938,11 +978,10 @@ class ProvidersScreen(_TabbedScreen[None]):
         key: SecretStr | None = None,
         tested: TestedCatalog | None = None,
     ) -> None:
-        app = self.app
-        if isinstance(app, OnexApp):
-            app.change_page(
-                partial(app.open_add_models, provider, url=url, key=key, tested=tested)
-            )
+        app = self._onex
+        app.change_page(
+            partial(app.open_add_models, provider, url=url, key=key, tested=tested)
+        )
 
     def action_change_key(self) -> None:
         provider = self.current()
@@ -980,7 +1019,14 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         self._note(_say("testing_provider", provider=_label(provider)))
         self._run(
-            lambda app: app.test_provider(provider, every=True),
+            lambda app: tested_and_offered(
+                app,
+                self._cloud_known,
+                provider,
+                saved_cloud_key,
+                self._note,
+                partial(HandlerSetupSaveOnItsWay().handle, self),
+            ),
             job="job_testing",
             stoppable=True,
         )
@@ -998,7 +1044,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         last = _removes_last_runnable(self._selection.entries, entries)
         # The terminal also guards the last *tested* key, even when untested models remain.
         guarded = last or self._last_ready(provider)
-        turn_off = last and cast("OnexApp", self.app).delegation_on
+        turn_off = last and self._onex.delegation_on
 
         async def remove_confirmed(app: OnexApp) -> Text | str | None:
             if app.delegation_on and not turn_off:
@@ -1038,22 +1084,22 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _last_ready(self, provider: str) -> bool:
         """True when ``provider`` gives the only ready models, or the CLI said
         it is the last one tasks can use (OMN-26620 amendment 15)."""
-        app = self.app
-        if isinstance(app, OnexApp) and app.last_refused == provider:
+        if self._onex.last_refused == provider:
             return True
         ready = {e.provider for e in self._selection.entries if e.status == "ready"}
         return ready == {provider}
 
     def _first_read_shown(self) -> None:
         self._fill_from_first()
+        # A page that opened before this read asked for the keys of no provider.
+        self._read_again()
         self._empty_note()
 
     def _empty_note(self) -> None:
         """What to do first, while nothing is set up; a task that waits says so."""
-        app = self.app
         if self._selection.entries:
             return
-        if isinstance(app, OnexApp) and app.kept_task is not None:
+        if self._onex.kept_task is not None:
             self._note(_say("providers_task_kept"))
         elif not self._offered_here():
             self._note(_say("providers_empty"))
@@ -1061,10 +1107,9 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _show_selection(self) -> None:
         # No summary line here: the rows and the Details say it.
         self._fill()
+        self._read_again()
         # A test just run moves Last test (AC72): read what was measured again.
-        app = self.app
-        if isinstance(app, OnexApp):
-            app.read_usage_again()
+        self._onex.read_usage_again()
 
     def action_cancel(self) -> None:
         self._close()

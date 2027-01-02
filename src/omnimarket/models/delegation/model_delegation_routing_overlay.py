@@ -110,6 +110,10 @@ class ModelDelegationRoutingOverlay(BaseModel):
     kind may run on the route's local backend once it has measured at least the
     route's ``min_f1``, or stay on its current rung, the class's escalation
     chain; an absent section changes nothing.
+
+    ``rung_eval_backends`` (OMN-28894) maps each rung id of the nightly rung
+    eval to the backend its delegation is pinned to; a rung the mapping does not
+    name is recorded unresolved.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -124,6 +128,10 @@ class ModelDelegationRoutingOverlay(BaseModel):
     local_endpoints: ModelLocalEndpointsOverlay | None = None
     task_kind_rungs: ModelTaskKindRungsOverlay | None = None
     claude_api: ModelClaudeApiOverlay | None = None
+    rung_eval_backends: dict[str, str] | None = Field(
+        default=None,
+        json_schema_extra=deployment_fact(EnumDeploymentFactKind.BACKEND),
+    )
 
     @model_validator(mode="after")
     def _validate_references(self) -> ModelDelegationRoutingOverlay:

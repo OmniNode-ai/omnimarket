@@ -592,8 +592,7 @@ def test_a_quota_failed_run_exits_nonzero_and_still_saves_the_receipt(
     )
 
     assert result.exit_code != 0
-    assert "no content" in result.stderr
-    assert "NOT retried" in result.stderr
+    assert "onex does not know why" in result.stderr
 
     run_dir = out / _WORKFLOW_ID
     assert (run_dir / "receipt.json").exists()
@@ -666,7 +665,7 @@ def test_a_refused_run_prints_the_code_and_the_remediation_and_exits_nonzero(
     assert _REFUSAL_CODE in result.stderr
     assert "CustomerKeyRefusedError" in result.stderr
     assert _REFUSAL_REMEDIATION in result.stderr
-    assert "NOT retried" in result.stderr
+    assert "Your team has no model provider key on DEV yet" in result.stderr
 
 
 def test_a_refused_run_does_not_report_it_as_an_empty_answer(
@@ -996,7 +995,7 @@ def test_delegate_still_saves_a_bound_receipt_that_reports_failure(
     result = _delegate(tmp_path, home, factory, out)
 
     assert result.exit_code != 0
-    assert "NOT retried" in result.stderr
+    assert "onex does not know why" in result.stderr
     assert (out / _WORKFLOW_ID / "receipt.json").exists()
 
 
