@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 
 class EnumDevTagGreenVerdict(StrEnum):
-    """green; red; unread (a required check still running, or none ran)."""
+    """green; red; unread (a required check still running or not created yet, or none ran)."""
 
     GREEN = "green"
     RED = "red"
