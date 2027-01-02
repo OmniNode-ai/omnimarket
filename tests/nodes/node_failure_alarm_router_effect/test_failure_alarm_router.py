@@ -106,6 +106,44 @@ def test_red_main_rows_are_read_not_redetected() -> None:
     assert len(_msgs(ports)) == 1
 
 
+def test_post_names_the_owner_of_a_cause_that_has_one() -> None:
+    low_share = (
+        "2026-11-22T18:10:00Z | STATUS | lane=disk-watch | alarm=lane-path-share | host=h1"
+        " | share_pct=4 | bar_pct=10 | owner=example-owner | lane paths under the bar"
+    )
+    ports = FakePorts([*base_rows(), low_share])
+    _fire(ports)
+    assert "; owner example-owner; inbox message sent to " in ports.pushed[0]
+
+
+def test_new_read_refusal_is_posted_and_a_repeat_of_it_is_not() -> None:
+    ports = FakePorts(["this is not a ledger row"])
+    router = HandlerFailureAlarmRouter(ports=ports)
+    request = ModelFailureAlarmRequest(now=NOW)
+    for _ in range(2):
+        with pytest.raises(PositiveControlFailedError):
+            router.handle(request)
+    assert len(ports.pushed) == 1
+    ports.rows = []
+    with pytest.raises(PositiveControlFailedError):
+        router.handle(request)
+    assert len(ports.pushed) == 2
+
+
+def test_overlay_writer_command_is_accepted_and_never_checked() -> None:
+    from omnimarket.nodes.node_failure_alarm_router_effect.handler import CommandPorts
+
+    CommandPorts(
+        ModelFailureAlarmRequest(
+            now=NOW,
+            alert_command="echo pushed",
+            ledger_append_command="{python} writer",
+            python_interpreter="/nonexistent/python",
+            host="example-host",
+        )
+    )
+
+
 def test_router_ignores_its_own_alarm_rows() -> None:
     ports = FakePorts([*base_rows(), REFUSED_TERMINAL])
     _fire(ports)
@@ -167,14 +205,19 @@ def test_push_channel_is_the_alert_command_field() -> None:
     ports.push("hello")  # runs `echo pushed hello`; a non-zero exit would raise
 
 
-def test_push_failure_is_reported_and_the_cause_is_retried_next_fire() -> None:
+def test_push_failure_is_reported_and_the_post_is_retried_next_fire() -> None:
     ports = FakePorts([*base_rows(), REFUSED_TERMINAL], push_error=OSError("down"))
-    result = _fire(ports)
-    assert result.alarms == ()
+    router = HandlerFailureAlarmRouter(ports=ports)
+    request = ModelFailureAlarmRequest(now=NOW)
+    result = router.handle(request)
+    assert result.alarms[0].delivered_to == ("orchestrator-inbox",)
     assert result.failures
-    assert ports.appends == []
+    assert len(ports.appends) == 1
     ports._push_error = None
-    assert len(_fire(ports).alarms) == 1
+    assert router.handle(request).alarms == ()
+    router.handle(request)
+    assert len(ports.pushed) == 1
+    assert len(ports.appends) == 1
 
 
 def test_lookback_ignores_a_refusal_older_than_the_window() -> None:

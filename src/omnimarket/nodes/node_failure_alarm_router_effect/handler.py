@@ -15,18 +15,17 @@ The cause key is class plus subject. One alarm row and one delivery exist per ke
 written, and a resolved row carries the minutes the cause lasted. The orchestrator lane is resolved from the live
 open CLAIM rows when the alarm is delivered, never from a name written into this code; an addressee that resolves to
 no live lane is itself an alarm to the push channel. The push channel is the ``alert_command`` field the host
-reconcile alarm uses. A source that parses to zero rows refuses loudly (the 2026-11-22 refusal was exactly
-"positive control failed: zero CLAIM rows parsed"), and each fire first feeds a synthetic failure through in-memory
-sinks and refuses if one alarm does not reach both destinations.
+reconcile alarm uses. The row is written through the runtime's declared bus append command before the post, and
+the post says sent only when the writer took the row. A source that parses to zero rows refuses loudly (the
+2026-11-22 refusal was exactly "positive control failed: zero CLAIM rows parsed"), and each fire first feeds a
+synthetic failure through in-memory sinks and refuses if one alarm does not reach both destinations.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import shlex
-import socket
 import subprocess
 import sys
 import uuid
@@ -38,6 +37,10 @@ from typing import Protocol
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.handlers.ledger_append_via_node import (
+    HOST_BUS_APPEND_COMMAND_ENV,
+    append_row_via_bus,
+)
 from omnimarket.handlers.ledger_row_grammar import Row, parse_row
 from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
@@ -191,13 +194,11 @@ class CommandPorts:
                 "no operator push channel: alert_command is empty, so an alarm could not be delivered"
             )
         self._request = request
-        self._host = request.host or socket.gethostname()
         self.interpreter = request.python_interpreter.strip() or sys.executable
         if any(
             PYTHON_TOKEN in command
             for command in (
                 request.ledger_rows_command,
-                request.ledger_append_command,
                 request.alert_command,
             )
         ):
@@ -303,27 +304,15 @@ class CommandPorts:
         return found
 
     def append(self, request_id: str, rows: list[str]) -> None:
-        command = self._request.ledger_append_command
-        if not command.strip():
-            raise ValueError("no ledger writer: ledger_append_command is empty")
-        done = self._run(
-            [
-                *self._argv(command),
-                "--lane",
-                ROUTER_LANE,
-                "--host",
-                self._host,
-                "--request-id",
-                request_id,
-                "--rows-file",
-                "-",
-            ],
-            input_text="\n".join(rows) + "\n",
+        ok, detail = append_row_via_bus(
+            "\n".join(rows),
+            lane=ROUTER_LANE,
+            request_id=uuid.UUID(request_id),
+            command_env=HOST_BUS_APPEND_COMMAND_ENV,
+            timeout_s=COMMAND_TIMEOUT_S,
         )
-        if done.returncode:
-            raise RuntimeError(
-                f"ledger writer exited {done.returncode}: {cell(done.stderr or done.stdout, 160)}"
-            )
+        if not ok:
+            raise RuntimeError(f"ledger writer refused: {detail}")
 
     def push(self, text: str) -> None:
         done = self._run([*self._argv(self._request.alert_command), text])
@@ -369,10 +358,18 @@ class _MemoryPorts:
 
 def _deliver_message(
     ports: FailureAlarmPorts, request_id: str, rows: list[str], push_text: str
-) -> None:
-    """Push first, then write the rows: a failed push leaves no row, so the next fire retries it."""
-    ports.push(push_text)
+) -> str:
+    """Write the rows first, then post: a writer that refused the row leaves nothing claimed as sent.
+
+    The push's own text comes back when the push did not go, so the caller keeps it for the next fire;
+    the row is already written and is never sent twice.
+    """
     ports.append(request_id, rows)
+    try:
+        ports.push(push_text)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return push_text
+    return ""
 
 
 def _alarm_rows(
@@ -396,10 +393,16 @@ def _alarm_rows(
     return rows
 
 
-def _push_text(cause: Cause, orchestrator: str | None) -> str:
+def _alarm_text(cause: Cause) -> str:
+    """The alarm's own words (class, subject, kind, first seen, owner) with no destination claimed."""
     text = f"ALARM {cause.failure_class} {cell(cause.subject, 120)}: {cell(cause.kind)}; first {cause.first_at}"
     if cause.owner:
         text += f"; owner {cause.owner}"
+    return text
+
+
+def _push_text(cause: Cause, orchestrator: str | None) -> str:
+    text = _alarm_text(cause)
     if orchestrator is None:
         return f"{text}; no live orchestrator lane, so no inbox message was written"
     return f"{text}; inbox message sent to {orchestrator}"
@@ -549,7 +552,8 @@ class HandlerFailureAlarmRouter:
     ) -> None:
         self._ports = ports
         self._rules = rules or load_rules()
-        self._refusals_pushed: set[str] = set()
+        self._posted_once: set[str] = set()
+        self._unposted: dict[str, str] = {}
 
     def self_check(self) -> None:
         """Feed a synthetic failure row through in-memory sinks; raise unless one alarm reaches both."""
@@ -579,22 +583,44 @@ class HandlerFailureAlarmRouter:
         self.self_check()
         ports = self._ports or CommandPorts(request)
         now = request.now or datetime.now(UTC)
+        # A row already written whose push did not go is retried here, never inside _evaluate (the self-check
+        # runs that with in-memory sinks); a push that still refuses stays and is named in the result.
+        retries: list[str] = []
+        for key, text in list(self._unposted.items()):
+            try:
+                ports.push(text)
+            except (
+                OSError,
+                RuntimeError,
+                ValueError,
+                subprocess.TimeoutExpired,
+            ) as exc:
+                retries.append(f"{key} push: {cell(exc, 160)}")
+            else:
+                del self._unposted[key]
         try:
             result = self._evaluate(ports, request, now)
         except PositiveControlFailedError as exc:
-            self._push_refusal_once(ports, str(exc))
+            self._push_once(
+                ports, str(exc), f"ALARM failure alarm router refused to read: {exc}"
+            )
             raise
-        return result.model_copy(update={"self_check_passed": True})
+        return result.model_copy(
+            update={
+                "self_check_passed": True,
+                "failures": (*retries, *result.failures),
+            }
+        )
 
-    def _push_refusal_once(self, ports: FailureAlarmPorts, message: str) -> None:
-        if message in self._refusals_pushed:
+    def _push_once(self, ports: FailureAlarmPorts, key: str, text: str) -> None:
+        if key in self._posted_once:
             return
-        self._refusals_pushed.add(message)
-        # The refusal still raises to the caller; the push channel being down is not hidden by it.
-        with contextlib.suppress(
-            OSError, RuntimeError, ValueError, subprocess.TimeoutExpired
-        ):
-            ports.push(f"ALARM failure alarm router refused to read: {message}")
+        try:
+            ports.push(text)
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+            # The key is remembered only when the push went out, so a down push channel is tried again.
+            return
+        self._posted_once.add(key)
 
     def _evaluate(
         self, ports: FailureAlarmPorts, request: ModelFailureAlarmRequest, now: datetime
@@ -668,7 +694,7 @@ class HandlerFailureAlarmRouter:
                 )
             )
             try:
-                _deliver_message(
+                unposted = _deliver_message(
                     ports,
                     request_id,
                     _alarm_rows(cause, orchestrator, now, request_id),
@@ -680,8 +706,32 @@ class HandlerFailureAlarmRouter:
                 ValueError,
                 subprocess.TimeoutExpired,
             ) as exc:
-                failures.append(f"{cause.key}: {cell(exc, 160)}")
+                reason = " ".join(str(exc).split())
+                failures.append(f"{cause.key}: {reason}")
+                # The writer did not take the row, so no inbox message is claimed; the operator is told once.
+                self._push_once(
+                    ports,
+                    f"write:{cause.key}",
+                    f"{_alarm_text(cause)}; the ledger writer did not take the row,"
+                    f" so no inbox message is claimed: {reason}",
+                )
                 continue
+            self._posted_once.discard(f"write:{cause.key}")
+            if unposted:
+                # The row is written; its push is kept for the next fire and this alarm names no operator post.
+                self._unposted[cause.key] = unposted
+                failures.append(
+                    f"{cause.key} push: the row was written but the push did not go: {unposted}"
+                )
+                delivered_to: tuple[str, ...] = (
+                    ("orchestrator-inbox",) if orchestrator else ()
+                )
+            else:
+                delivered_to = (
+                    ("orchestrator-inbox", "operator-push")
+                    if orchestrator
+                    else ("operator-push",)
+                )
             alarms.append(
                 ModelCauseAlarm(
                     cause=cause.key,
@@ -691,11 +741,7 @@ class HandlerFailureAlarmRouter:
                     kind=cause.kind,
                     orchestrator=orchestrator,
                     orchestrator_source=orchestrator_source,
-                    delivered_to=(
-                        ("orchestrator-inbox", "operator-push")
-                        if orchestrator
-                        else ("operator-push",)
-                    ),
+                    delivered_to=delivered_to,
                 )
             )
 
@@ -750,8 +796,16 @@ class HandlerFailureAlarmRouter:
                 ValueError,
                 subprocess.TimeoutExpired,
             ) as exc:
-                failures.append(f"{key} resolved row: {cell(exc, 160)}")
+                reason = " ".join(str(exc).split())
+                failures.append(f"{key} resolved row: {reason}")
+                self._push_once(
+                    ports,
+                    f"resolved:{key}",
+                    f"ALARM {opened.failure_class} {cell(opened.subject, 120)} ended, but the ledger"
+                    f" writer did not take the resolved row, so no recovery is claimed: {reason}",
+                )
                 continue
+            self._posted_once.discard(f"resolved:{key}")
             resolved.append(
                 ModelCauseResolved(
                     cause=key,

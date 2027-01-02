@@ -26,8 +26,9 @@ class ModelFailureAlarmRequest(BaseModel):
     ``ledger_rows_file`` (or ``ledger_rows_command``, an argv whose stdout is the rows) is the ledger the
     failure classes are read from. ``controller_ticks_path`` is the landing controller's ticks.jsonl. The
     operator push channel is ``alert_command``, the command field the host reconcile alarm already uses:
-    the alarm text is appended to its argv as the last argument. ``ledger_append_command`` is that node's
-    bus ledger writer. A command whose first token is ``{python}`` runs under ``python_interpreter``, the
+    the alarm text is appended to its argv as the last argument. Ledger rows are written through the
+    runtime's declared bus append command (``append_row_via_bus``); ``ledger_append_command`` and ``host`` are
+    still accepted so that an installed overlay loads, and neither is read. A command whose first token is ``{python}`` runs under ``python_interpreter``, the
     declared setting, which is the running environment's own interpreter when left empty.
     """
 
