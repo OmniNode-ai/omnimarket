@@ -17,6 +17,8 @@ from omnimarket.nodes.node_commitment_ledger_compute.handlers.handler_commitment
     HandlerCommitmentLedger,
 )
 from omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_commitment_promises import (
+    COMMITMENT_LEDGER_PROTOCOL,
+    COMMITMENT_SOURCE_PROTOCOL,
     HandlerCommitmentPromises,
 )
 
@@ -43,10 +45,38 @@ def _row(
     return row
 
 
+class _Source:
+    def __init__(self, lines: tuple[str, ...]) -> None:
+        self._lines = lines
+
+    def ledger_lines(self) -> tuple[str, ...]:
+        return self._lines
+
+    def rules(self) -> ModelCommitmentRules:
+        return RULES
+
+
+class _Container:
+    def __init__(self, services: dict[object, object]) -> None:
+        self._services = services
+
+    def get_service(self, key: object) -> object:
+        return self._services[key]
+
+    def get_service_optional(self, key: object) -> object | None:
+        return self._services.get(key)
+
+
+def _commitment_services(*lines: str) -> dict[object, object]:
+    return {
+        COMMITMENT_LEDGER_PROTOCOL: HandlerCommitmentLedger(),
+        COMMITMENT_SOURCE_PROTOCOL: _Source(lines),
+    }
+
+
 def _reader(*lines: str) -> HandlerCommitmentPromises:
-    return HandlerCommitmentPromises(
-        ledger_lines=lambda: lines, rules=RULES, ledger=HandlerCommitmentLedger()
-    )
+    container: Any = _Container(_commitment_services(*lines))
+    return HandlerCommitmentPromises(container)
 
 
 def test_a_lane_reads_its_open_promises_as_overdue_pending_and_conditional() -> None:
@@ -91,13 +121,6 @@ def test_the_recovery_block_of_a_restarted_lane_names_its_overdue_promise() -> N
     class _NoCaptures:
         def captures(self, since: datetime) -> tuple[()]:
             return ()
-
-    class _Container:
-        def __init__(self, services: dict[object, object]) -> None:
-            self._services = services
-
-        def get_service(self, key: object) -> object:
-            return self._services[key]
 
     reader = _reader(_row("builder-1", "late one", "a1", due="2027-01-02T04:30:00Z"))
     container: Any = _Container(

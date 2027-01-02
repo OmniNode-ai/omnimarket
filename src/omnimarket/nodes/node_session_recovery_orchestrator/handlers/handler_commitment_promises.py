@@ -4,13 +4,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
-from omnimarket.models.commitment import (
-    ModelCommitmentLedgerRequest,
-    ModelCommitmentRules,
-)
+from omnimarket.models.commitment import ModelCommitmentLedgerRequest
 from omnimarket.nodes.node_session_recovery_orchestrator.models import (
     ModelCommitmentPromisesRequest,
     ModelCommitmentPromisesResult,
@@ -18,7 +15,15 @@ from omnimarket.nodes.node_session_recovery_orchestrator.models import (
 )
 from omnimarket.nodes.node_session_recovery_orchestrator.protocols import (
     ProtocolCommitmentLedger,
+    ProtocolCommitmentSource,
 )
+
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
+
+# A Protocol is the container's service key; it is never instantiated here.
+COMMITMENT_LEDGER_PROTOCOL: type[Any] = ProtocolCommitmentLedger
+COMMITMENT_SOURCE_PROTOCOL: type[Any] = ProtocolCommitmentSource
 
 _FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -26,16 +31,8 @@ _FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 class HandlerCommitmentPromises:
     """A lane's open commitments as promises, via the commitment ledger."""
 
-    def __init__(
-        self,
-        *,
-        ledger_lines: Callable[[], Sequence[str]],
-        rules: ModelCommitmentRules,
-        ledger: ProtocolCommitmentLedger,
-    ) -> None:
-        self._ledger_lines = ledger_lines
-        self._rules = rules
-        self._ledger = ledger
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
 
     def promises(self, lane: str, now: datetime) -> tuple[ModelPromise, ...]:
         """The ProtocolPromiseReader port the recovery renderer reads through."""
@@ -45,12 +42,18 @@ class HandlerCommitmentPromises:
         self, request: ModelCommitmentPromisesRequest
     ) -> ModelCommitmentPromisesResult:
         lane, now = request.lane, request.now
-        result = self._ledger.handle(
+        ledger: ProtocolCommitmentLedger = self._container.get_service(
+            COMMITMENT_LEDGER_PROTOCOL
+        )
+        source: ProtocolCommitmentSource = self._container.get_service(
+            COMMITMENT_SOURCE_PROTOCOL
+        )
+        result = ledger.handle(
             ModelCommitmentLedgerRequest(
                 operation="successor_list",
-                rules=self._rules,
+                rules=source.rules(),
                 now=now,
-                ledger_lines=tuple(self._ledger_lines()),
+                ledger_lines=tuple(source.ledger_lines()),
             )
         )
         promises: list[ModelPromise] = []
