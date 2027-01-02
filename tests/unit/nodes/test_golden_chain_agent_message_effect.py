@@ -28,6 +28,9 @@ from omnimarket.nodes.node_agent_message_effect.node import NodeAgentMessageEffe
 from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect import (
     HandlerEventEmitEffect,
 )
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -63,6 +66,7 @@ def test_a_sent_message_is_read_back_typed(tmp_path: Path) -> None:
             publish_adapter=broker, spool_dir=tmp_path / "spool"
         ),
         bus=broker,
+        registry=FakeAgentDirectory(),
     )
     sent = asyncio.run(
         node.handle(
@@ -94,6 +98,7 @@ def test_an_incomplete_message_is_refused_and_nothing_is_spooled(
     node = NodeAgentMessageEffect(
         emitter=HandlerEventEmitEffect(publish_adapter=broker, spool_dir=spool),
         bus=broker,
+        registry=FakeAgentDirectory(),
     )
     incomplete = {k: v for k, v in MESSAGE.items() if k != "platform"}
     result = asyncio.run(
@@ -119,7 +124,9 @@ def test_a_node_with_no_declared_broker_answers_broker_not_declared(
     monkeypatch.setenv("ONEX_EMIT_EFFECT_SPOOL_DIR", str(tmp_path / "spool"))
     monkeypatch.setenv("OMNIBASE_PATH", str(tmp_path / "empty-workspace"))
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "empty-workspace"))
-    node = NodeAgentMessageEffect(emitter=create_emitter())
+    node = NodeAgentMessageEffect(
+        emitter=create_emitter(), registry=FakeAgentDirectory()
+    )
     result = asyncio.run(
         node.handle(
             ModelAgentMessageRequest(

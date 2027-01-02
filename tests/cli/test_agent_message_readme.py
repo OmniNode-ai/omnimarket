@@ -142,5 +142,6 @@ def test_readme_names_the_read_answer_parts_and_the_limits() -> None:
         assert f"`{key}`" in text
     for reason in EnumAgentMessageVerificationReason:
         assert f"`{reason.value}`" in text
-    assert "h053" in text
+    assert "cannot be read, or holds no marker row, is refused" in text
+    assert "`messaging_store_marker`" in text
     assert "revoke is not merged" in text

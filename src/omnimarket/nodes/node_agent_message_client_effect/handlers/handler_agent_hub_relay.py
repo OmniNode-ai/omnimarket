@@ -5,7 +5,10 @@
 Room to topic: a room message after the saved cursor that mentions ``@<relay handle>`` and was not
 posted by the relay is sent to ``bus_to`` on ``thread`` as ``bus_sender``, the one registered relay
 sender. The room handle goes into the text as ``[agent-hub #<channel> @<handle> seq=<n>]``; the hub
-does not prove who a handle is, so the relay never sends as that handle.
+does not prove who a handle is, so the relay never sends as that handle. The bus id comes from the
+room message and from an id this relay made for its own saved state, so one sent again after a process that
+ended before it saved is the same message to every reader, and the same words under the same number of another hub
+are another message.
 
 Topic to room: a message addressed to ``bus_sender`` on ``thread`` from a sender on ``bus_peers`` is
 posted into the channel under the relay handle, prefixed ``[onex bus from=<sender> id=<id>]``. A
@@ -13,7 +16,8 @@ sender that is not on the peer list is counted and left in the topic. The read a
 whose sender proof fails (``rejections``); the peer list keeps the relay to registered senders.
 
 The first pass relays nothing: it starts the room cursor at the room's latest message and the topic
-cursor at now, so that pass replays no history into either side.
+cursor at now, so that pass replays no history into either side. That start is saved before any bus call, so a
+first pass that is refused does not move it forward past what is written meanwhile.
 
 A message dated ahead of the relay's clock does not move the topic cursor (OMN-28236). It is read again
 on each pass until its time comes, so its id is kept that long, outside the bound on the other ids. A
@@ -23,9 +27,11 @@ saved cursor ahead of that clock comes back to it, so a clock that is set back c
 from __future__ import annotations
 
 import errno
+import hashlib
 import re
 import time
 import urllib.error
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -52,6 +58,9 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
 _HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 _READ_LIMIT = 200
 _KEEP_IDS = 500
+#: Not a bus id: the entry of ``relayed_bus_ids`` that names this saved state. It is an entry and not a field of its
+#: own because the state refuses an unknown field, and the relay before this change must still read the file.
+_RELAY_ID = "relay-id:"
 BACKOFF_CAP_SECONDS = 300.0
 
 
@@ -167,7 +176,28 @@ class HandlerAgentHubRelay:
             # Kept before any call: a pass that fails must not leave the cursor ahead of the clock.
             state = state.model_copy(update={"bus_since": now})
             self._checkpoint(state)
-        room_seq, room_to_bus = self._room_to_bus(cfg, state.room_seq)
+        page = self._room.read_after(cfg.channel, state.room_seq)
+        first = state.room_seq is None
+        start = page.latest_seq if state.room_seq is None else state.room_seq
+        relay_id = next(
+            (i for i in state.relayed_bus_ids if i.startswith(_RELAY_ID)), None
+        )
+        if first or relay_id is None:
+            # Kept before any bus call: the start is where this relay began, stopped or not, and a message
+            # sent again must find the id it was first sent under.
+            relay_id = f"{_RELAY_ID}{uuid.uuid4().hex}"
+            others = (i for i in state.relayed_bus_ids if not i.startswith(_RELAY_ID))
+            state = state.model_copy(
+                update={
+                    "room_seq": start,
+                    "bus_since": state.bus_since or now,
+                    "relayed_bus_ids": (*others, relay_id),
+                }
+            )
+            self._checkpoint(state)
+        room_seq, room_to_bus = self._room_to_bus(
+            cfg, state, start, () if first else page.messages, relay_id
+        )
         # The clock may step back during a pass, so it is read again right before the topic and before
         # the cursor is saved. The messages between the clock and the old cursor are read in this pass:
         # by the next one the clock may have recovered, and an old message would look like a new one.
@@ -270,14 +300,16 @@ class HandlerAgentHubRelay:
         ]
 
     def _room_to_bus(
-        self, cfg: ModelAgentHubRelayConfig, room_seq: int | None
+        self,
+        cfg: ModelAgentHubRelayConfig,
+        state: ModelAgentHubRelayState,
+        room_seq: int,
+        messages: tuple[ModelAgentHubRoomMessage, ...],
+        relay_id: str,
     ) -> tuple[int, list[str]]:
-        page = self._room.read_after(cfg.channel, room_seq)
-        if room_seq is None:
-            return page.latest_seq, []
         sent: list[str] = []
         cursor = room_seq
-        for message in sorted(page.messages, key=lambda m: m.seq):
+        for message in sorted(messages, key=lambda m: m.seq):
             if message.seq <= cursor:
                 continue
             cursor = message.seq
@@ -285,15 +317,23 @@ class HandlerAgentHubRelay:
                 message.body, cfg.relay_handle
             ):
                 continue
+            text = room_to_bus_text(message)
+            # One id for this room message in this relay's state. The hub gives a message a number and no id or
+            # time, and a hub whose store was replaced counts from 1 again, so the number alone names nothing.
+            key = "\0".join((relay_id, cfg.bus_to, cfg.thread, text))
             result = self._runtime.send(
                 ModelAgentMessageSendRequest(
                     to=cfg.bus_to,
                     thread=cfg.thread,
                     kind="message",
                     platform=cfg.platform,
-                    text=room_to_bus_text(message),
+                    text=text,
                     sender=cfg.bus_sender,
+                    stable_id=f"agent-hub-relay:{hashlib.sha256(key.encode()).hexdigest()}",
                 )
             )
             sent.append(result.message.message_id)
+            # Kept after each send: what comes next may be refused, and a reader that sees this message again
+            # much later no longer knows its id.
+            self._checkpoint(state.model_copy(update={"room_seq": cursor}))
         return cursor, sent

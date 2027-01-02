@@ -5,7 +5,7 @@ schema_version: 1.0.0
 ticket_id: OMN-28236
 title: "onex agent-message relay-concord joins one Concord agent's inbox to the agent message topic"
 summary: "A peer on the agent message topic that is not on the host holding the Concord store had no way into a Concord workspace. relay-concord joins one Concord agent's inbox to the topic, once each way, under an hourly limit."
-delivers: [AC7]
+delivers: [AC9, AC10, AC11, AC12, AC14, AC15]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,21 @@ requirements:
     acceptance:
       - id: AC7
         statement: "AC7: records the emit spool sets aside raise one lab alarm request per host, topic and reason for each day with something new, send nothing while that set is unchanged, and send one OK when the quarantine empties -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_quarantine_report_omn28236.py -q fails at the merge base, where nothing reads the quarantine"
+  - id: req-agent-messages-stop-switch
+    statement: One row in the settings store stops every agent message sent or read through the node by a client that has this check and reads that store, and what waited is carried once after the row is gone, within the limits each relay already has.
+    acceptance:
+      - id: AC9
+        statement: "AC9: while the settings store holds messaging_stopped in /agent-message/policy, every send and every read that starts is refused as messaging_stopped and nothing is signed, queued or returned. A message already in the send queue still goes out, a read already running may still answer, the projection keeps recording, and a host whose store block names a different store that holds a marker row of its own (AC15) sees no stop row and is not stopped -- falsifier: a send or a read that starts while the row is in the store it reads is accepted"
+      - id: AC10
+        statement: "AC10: the row is read on every call, so one running node refuses the next call after a stop and takes the next call after the row is gone -- falsifier: a call answers from an earlier read of the row"
+      - id: AC11
+        statement: "AC11: a host whose store cannot be read, or that declares none, is refused every send and read as stop_state_unknown -- falsifier: a send or a read is accepted while the store is down, refuses, or is not declared"
+      - id: AC12
+        statement: "AC12: a relay pass during a stop saves no new read position, and after the start every waiting message is carried once, by both relays, within their existing limits: the agent hub relay reads the newest 200 topic messages, the Concord relay carries 30 an hour each way and refuses a topic message over that. A relay first started during a stop saves where it starts, which passes over no waiting message, and a pass that a stop cuts short keeps the place of what it had sent -- falsifier: a message inside those limits is missing or doubled after a stop"
+      - id: AC14
+        statement: "AC14: a stop, or a store that cannot be read, while an agent is working on an answer is a wait for the waker: the message is not marked done, no failure is counted, and after the start the message is answered once. The answer is held in memory only, so a waker restarted during the stop runs that turn a second time and still sends one answer. A held answer goes only to the message it was made for, and it is dropped with one log line when a read no longer returns that message. Failures of its own still end the waker, which says so on the host at once, and an alarm that the stop refused is sent after the start unless the waker was restarted in between -- falsifier: the message is marked done, a failure is counted, the answer is missing, doubled or sent to another message after the start, or the waker ends with its alarm refused by the stop"
+      - id: AC15
+        statement: "AC15: no stop row counts as go only when the same folder of the same store also holds the marker row messaging_store_marker, whatever its value; without it, or when it cannot be read, every send and read is refused as stop_state_unknown. The operator creates the marker once in each store -- falsifier: during a stop, a host whose store block names another root folder, another environment or a local store, without a marker there, sends or reads"
 evidence_requirements:
   - kind: tests
     description: The relay cases pass at the pushed head.
@@ -101,4 +116,44 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28236 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_quarantine_report_omn28236.py -q --no-cov
+        cwd: .
+  - id: dod-omn28236-stop-switch
+    description: "AC9, AC10 and AC11: the real node, sender directory and store reader against a local store server, and the command through all of them. Every case fails at the merge base, where the row is not read."
+    source: manual
+    binds_ac: [AC9, AC10, AC11]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_stop.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28236-stop-switch-relays
+    description: "AC12: the Concord relay and the agent hub relay over the real node, with a stop before a pass, in the middle of one and at a relay's first start, and the agent hub relay after its hub was replaced by one that counts from 1 again. The stop cases fail at the merge base, where nothing stops a pass; the replaced hub passes there and guards the bus id that keeps a repeat one message."
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_message_stop_relays.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28236-stop-switch-waker
+    description: "AC14: the waker with a stop, and with a store that cannot be read, that comes while a turn runs. The cases fail before the waker's change, where the answer is lost and the message counts as done."
+    source: manual
+    binds_ac: [AC14]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips -k during_a_stop
+        cwd: .
+  - id: dod-omn28236-stop-switch-marker
+    description: "AC15: the real node and store reader with a wrong root folder, a wrong environment and a local store during a stop, and a marker that goes and comes. The misdirected cases fail before the marker is read, where the host goes on."
+    source: manual
+    binds_ac: [AC15]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_stop.py -q --no-cov -p no:randomly --refuse-skips -k "wrong_place or marker"
+        cwd: .
+  - id: dod-omn28236-stop-switch-integration-proof
+    description: "On a lab host, at the pushed sha, the stop cases run through the lab work unit against fakes; no real stop is made."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28236 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_stop.py tests/cli/test_agent_message_stop_relays.py tests/cli/test_agent_wake.py -q --no-cov
         cwd: .

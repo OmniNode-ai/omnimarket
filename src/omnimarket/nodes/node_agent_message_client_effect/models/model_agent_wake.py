@@ -122,7 +122,13 @@ class ModelAgentWakeReport(BaseModel):
     answered: tuple[str, ...] = ()
     refused: tuple[ModelAgentWakeRefusal, ...] = ()
     failed: tuple[ModelAgentWakeFailure, ...] = ()
+    #: The message ids of held answers that were given up, because a read no longer returned their message.
+    dropped: tuple[str, ...] = ()
     held: int = 0
+    #: True when the pass did, held or dropped something, so the log gets a line.
+    eventful: bool = False
+    #: True in one pass, the one that ended the waker; ``stopped`` waits until its alarm left or was given up.
+    ended: bool = False
     stopped: bool = False
     alarm_sent: bool = False
     retry_after_seconds: float | None = None

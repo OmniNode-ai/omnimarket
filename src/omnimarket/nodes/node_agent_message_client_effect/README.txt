@@ -40,8 +40,11 @@ on (`target_message_id`, the id `read` shows).
   (`OMNIBASE_PATH`, and `ONEX_WORKSPACE_CONFIG_ROOT` where the workspace layout is not the default).
 - For a SASL lane with no stored login, `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`,
   `KAFKA_SECURITY_PROTOCOL` and `KAFKA_SASL_MECHANISM` in the environment of the process that runs
-  the client. A host's stored lane login is preferred over these, so to act as a different login
-  start the client with an empty `HOME`.
+  the client. A host's stored lane login is preferred over these. To act as a different login, start the
+  client with a `HOME` whose `.onex` holds this host's settings store block and the identity it names, and
+  no login for the lane.
+- A settings store this host can read, which holds the marker row (see below). An empty `HOME` declares none, so with one every send and read is
+  refused `stop_state_unknown`.
 
 MCP clients start the server with a trimmed environment (Codex passes almost nothing through), so
 what the server needs belongs in its registration, not in the shell that starts the client. The
@@ -150,12 +153,54 @@ A refusal prints one line on stderr and exits non-zero with no stack trace:
 | Refusal | Exit |
 | -- | -- |
 | `missing_recipient`, `missing_thread`, `empty_text`, `unknown_platform`, `unknown_kind`, `bad_since`, `bad_limit`, `sender_mismatch`, `missing_target`, `unexpected_target`, `unknown_target`, `not_original_sender` | 2 |
-| `undeclared_broker`, `broker_refused`, `node_unavailable` | 3 |
+| `undeclared_broker`, `broker_refused`, `node_unavailable`, `messaging_stopped`, `stop_state_unknown` | 3 |
 
 `sender_mismatch` means the `--from` name is registered to a different broker login than the one
 sending; nothing is published. Any other refusal of the node (for example `unknown_sender` when this
 host holds no signing key for the sender and legacy messages are switched off) comes back as
 `broker_refused`.
+
+`messaging_stopped` means the settings store this host reads holds the row `messaging_stopped` in
+`/agent-message/policy`: every send and read is refused until the row is gone, and the refusal says who
+stopped messages and why when the row does. `stop_state_unknown` means this host could not read the store
+(it is down, it refused, or the host declares none), or that the store holds no marker row, so nothing proves
+that messages are not stopped.
+
+The marker is the row `messaging_store_marker` in `/agent-message/policy`, with any value that is not a
+secret. The operator creates it once in each store that agent messages use, before the first client with
+this check runs there: until then every send and read is refused. Removing it stops messages too.
+
+What a stop does not reach:
+
+- A client from before this check, and a program that uses the topic without the agent message node.
+- A host whose store block names a different store that holds a marker of its own, for example the store of
+  another environment. It finds no stop row there and goes on, and nothing reports it. Before relying on a
+  stop, compare the store settings of each host: the `secret_store` block in `~/.onex/config.yaml` or,
+  without one, the store named in `~/.omnibase/.env`. A place without a marker is refused.
+- A call that runs at the moment the host's store settings are changed.
+- A message already in the send queue, which still goes out, and a call that had passed the check when
+  the row was written: a read already running may still answer.
+- The projection, which keeps recording what reaches the topic.
+
+A relay keeps its place through both refusals and carries what waited once after the start, within the
+limits it always has. The Agent Hub relay takes the newest 200 topic messages of a read, so of a longer
+wait the older ones are not carried. The Concord relay carries 30 messages an hour each way
+(`max_messages_per_hour`): a Concord message over that waits, a topic message over it is refused
+`rate_limited` and not posted later. A stop ends `relay-agent-hub`, also with `--interval` (exit 3): the
+installed unit starts it again, one started by hand stays down.
+
+The waker (below) holds an answer that is ready while messages are stopped and sends it after the start. A
+waker that failures end during a stop says so on stderr at once, answers nothing more, and ends after the
+start, when its alarm is sent. Its limits:
+
+- It looks for the start after pauses that grow to 300 seconds, so it may notice it that much later.
+- What it holds is in memory only. Restarted in between, it runs that turn again, and a held alarm is lost.
+- A held answer whose message a read no longer returns (its sender does not verify any more, or more than
+  1000 later messages came) is dropped, and one log line names the message id. If the message can be read
+  again later, it gets a second turn.
+- When the store fails between the check for a stop and the signing, the answer can still be lost: with only
+  the sender's key row unreadable the send is refused and counts as a failure. With the sender, revoked and
+  `accept_legacy` rows unreadable too, the answer goes out unsigned, as it did before this check.
 
 A login that holds no grant on the topic is refused by the broker: the command prints
 `broker_refused` with `ClusterAuthorizationFailedError` and exits 3.
@@ -183,7 +228,8 @@ ONEX_LANE=<registered relay sender> onex agent-message relay-agent-hub \
 - Topic to room: a message to the relay sender on `--thread` from a `--bus-peer` (default `--bus-to`)
   is posted into the channel as `@onex-bus`, prefixed `[onex bus from=<sender> id=<id>]`. An
   `@mention` in it wakes that agent if the hub's auto-wake is on. Other senders are counted and left.
-- The first pass relays nothing: it starts at the room's latest message and at the current time.
+- The first pass relays nothing: it starts at the room's latest message and at the current time, and saves
+  that start even when messages are stopped.
 - Each pass prints one JSON line; the cursors live in `--state-file`. The token is never printed.
 
 ## Waking an agent (OMN-28238)
@@ -226,8 +272,9 @@ its message counts as `unverified` for every reader.
 
 Limits that hold today:
 
-- The dev settings store is reachable from one lab host only (h053). From any other host a send
-  cannot sign and a read shows `unknown_sender` for the senders it cannot look up.
+- A host whose settings store cannot be read, or holds no marker row, is refused every send and read
+  (`stop_state_unknown`), legacy messages included. On 2026-12-31 four lab hosts could read
+  the settings store; the two agent hosts were not confirmed.
 - A sender registered for a test cannot yet be removed from the real store: the revoke is not merged
   and the store adapter can create a secret but not delete one. Use a test sender name that you
   expect to stay registered.
@@ -254,10 +301,10 @@ and one thread:
 
 The message text was made up for the run.
 
-A later run on h053 (the one host that reaches the dev settings store) registered a test sender and
+A later run on one lab host registered a test sender and
 read its messages back verified through both the command line and the MCP tool, and a forged
-`--from` was refused with `sender_mismatch`. The read on h051 showed `unknown_sender`, because
-h051 cannot reach the store.
+`--from` was refused with `sender_mismatch`. The read on a second host showed `unknown_sender`: it got
+no row for that sender. Why is not recorded here.
 
 ## Concord relay (OMN-17427)
 

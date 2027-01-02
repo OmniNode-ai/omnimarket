@@ -11,6 +11,11 @@ An answer never starts a turn, so two wakers cannot keep a round going; a thread
 it waits. After ``max_consecutive_failures`` failed turns or sends the waker stops and raises one alarm.
 A message whose sender did not verify starts no turn, whatever ``accept_legacy`` says.
 The answer goes to the sender, in the sender's thread; only the alarm goes to ``reply_to``.
+While agent messages are stopped, or nothing says they are not, a send is refused before anything is queued. That is no
+failure: the message waits and its answer is held in memory, so the start sends it with no second turn. A waker
+restarted in between has lost the answer and runs the turn again. A held answer goes only to the message it was made
+for, and one whose message a read no longer returns is dropped and reported by its id. An alarm waits too: the waker
+answers nothing more, and it ends only after the start took the alarm; restarted in between, it has lost the alarm.
 """
 
 from __future__ import annotations
@@ -40,6 +45,7 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_wake i
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.refusal import (
     AgentMessageRefusalError,
+    EnumAgentMessageRefusal,
 )
 from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_turn import (
     AgentTurnError,
@@ -60,6 +66,15 @@ _HOUR = timedelta(hours=_BOUNDS["rate_window_hours"])
 _EVERY_THREAD = "*"
 #: The header the Concord relay puts first on what it carries; it names whom the answer is for.
 _CONCORD_SENDER = re.compile(r"^\[concord from ([A-Za-z0-9._:-]+) id=")
+
+#: The causes of a refused send that prove nothing was queued: the node checks for a stop before anything else.
+_NOTHING_QUEUED = frozenset(
+    f"send_{code.value}"
+    for code in (
+        EnumAgentMessageRefusal.MESSAGING_STOPPED,
+        EnumAgentMessageRefusal.STOP_STATE_UNKNOWN,
+    )
+)
 
 
 class AgentWakeRefusalError(ValueError):
@@ -119,8 +134,19 @@ def reply_text(
     return f"@{mention} {answer.strip()}"[: config.max_reply_chars]
 
 
+def _question(message: ModelAgentMessage) -> tuple[str, str, str, str]:
+    """What an answer is for: the sender chooses the id, so another message can carry the same one."""
+    return message.message_id, message.sender, message.thread, message.text
+
+
 class HandlerAgentWake:
     """Answer the waiting messages of one agent, one turn at a time."""
+
+    def __init__(self) -> None:
+        #: The answers that a stop kept back, by question. Never written down: the state holds no text.
+        self._unsent: dict[tuple[str, str, str, str], str] = {}
+        #: The thread of an alarm that a stop kept back.
+        self._alarm_thread: str | None = None
 
     def handle(
         self,
@@ -134,7 +160,19 @@ class HandlerAgentWake:
         config, state = request.config, request.state
         _check_settings(config)
         if state.stopped_reason:
-            return ModelAgentWakeReport(stopped=True, state=state)
+            ended = self._alarm_thread is None
+            alarm_sent = self._alarm_thread is not None and self._alarm(
+                config, state, runtime, self._alarm_thread
+            )
+            waits = self._alarm_thread is not None
+            return ModelAgentWakeReport(
+                eventful=not waits,
+                ended=ended,
+                stopped=not waits,
+                alarm_sent=alarm_sent,
+                retry_after_seconds=config.retry_delay_seconds if waits else None,
+                state=state,
+            )
         if state.started_at is None:
             now = clock()
             state = state.model_copy(update={"started_at": now, "since": now})
@@ -195,6 +233,9 @@ class HandlerAgentWake:
             if m.message_id not in state.handled
             and (config.thread != _EVERY_THREAD or m.to == config.agent_name)
         ]
+        dropped = self._unsent.keys() - {_question(m) for m in pending}
+        for question in dropped:
+            del self._unsent[question]
         for message in result.messages:
             newest = max(newest, message.sent_at)
         for rejection in result.rejections:
@@ -250,7 +291,10 @@ class HandlerAgentWake:
             ):
                 refuse(message, EnumAgentWakeRefusal.ATTEMPTS_SPENT)
                 continue
-            if len(state.turns_at) >= config.max_turns_per_hour:
+            if (
+                _question(message) not in self._unsent
+                and len(state.turns_at) >= config.max_turns_per_hour
+            ):
                 rest = pending[index:]
                 held = len(rest)
                 waiting.extend(m.sent_at for m in rest)
@@ -258,17 +302,20 @@ class HandlerAgentWake:
                 retry_after = max(1.0, (free_at - now).total_seconds())
                 break
             attempt = state.attempts.get(message.message_id, 0) + 1
+            unsent = self._unsent.pop(_question(message), None)
             state = state.model_copy(
                 update={
                     "attempts": {**state.attempts, message.message_id: attempt},
-                    "turns_at": (*state.turns_at, now),
+                    "turns_at": (*state.turns_at, now)
+                    if unsent is None
+                    else state.turns_at,
                 }
             )
             checkpoint(state)
             cause = ""
             final = False
             try:
-                answer = turn.run(build_prompt(config, message))
+                answer = unsent or turn.run(build_prompt(config, message))
                 if not answer.strip():
                     raise AgentTurnError("empty_answer")
             except AgentTurnError as exc:
@@ -299,6 +346,22 @@ class HandlerAgentWake:
                 answered.append(message.message_id)
                 done(message)
                 continue
+            if cause in _NOTHING_QUEUED:
+                self._unsent[_question(message)] = answer
+                state = state.model_copy(
+                    update={
+                        "attempts": {
+                            **state.attempts,
+                            message.message_id: attempt - 1,
+                        }
+                    }
+                )
+                checkpoint(state)
+                rest = pending[index:]
+                held = len(rest)
+                waiting.extend(m.sent_at for m in rest)
+                retry_after = config.retry_delay_seconds
+                break
             failed.append(
                 ModelAgentWakeFailure(message_id=message.message_id, cause=cause)
             )
@@ -312,8 +375,10 @@ class HandlerAgentWake:
             if state.consecutive_failures >= config.max_consecutive_failures:
                 state = state.model_copy(update={"stopped_reason": cause})
                 checkpoint(state)
-                stopped = True
                 alarm_sent = self._alarm(config, state, runtime, message.thread)
+                stopped = self._alarm_thread is None
+                if not stopped:
+                    retry_after = config.retry_delay_seconds
             else:
                 retry_after = config.retry_delay_seconds
             rest = pending[index + 1 if final else index :]
@@ -341,7 +406,10 @@ class HandlerAgentWake:
             answered=tuple(answered),
             refused=tuple(refused),
             failed=tuple(failed),
+            dropped=tuple(sorted(message_id for message_id, *_ in dropped)),
             held=held,
+            eventful=bool(answered or failed or dropped or held or stopped),
+            ended=bool(state.stopped_reason),
             stopped=stopped,
             alarm_sent=alarm_sent,
             retry_after_seconds=retry_after,
@@ -375,8 +443,11 @@ class HandlerAgentWake:
                     sender=config.agent_name,
                 )
             )
-        except AgentMessageRefusalError:
+        except AgentMessageRefusalError as exc:
+            waits = f"send_{exc.code.value}" in _NOTHING_QUEUED
+            self._alarm_thread = failing_thread if waits else None
             return False
+        self._alarm_thread = None
         return True
 
 

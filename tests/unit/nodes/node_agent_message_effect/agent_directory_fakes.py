@@ -9,12 +9,20 @@ from dataclasses import dataclass, field
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from pydantic import SecretStr
 
 from omnimarket.models.agent_message.model_agent_signing_key import (
     ModelAgentSigningKey,
 )
 from omnimarket.models.agent_message.model_registered_agent_sender import (
     ModelRegisteredAgentSender,
+)
+from omnimarket.models.secret_store.model_secret_store_request import (
+    EnumSecretStoreOperation,
+)
+from omnimarket.models.secret_store.model_secret_store_result import (
+    EnumSecretStoreOutcome,
+    ModelSecretStoreResult,
 )
 
 
@@ -41,8 +49,6 @@ class TestAgent:
         )
 
     def signing_key(self) -> ModelAgentSigningKey:
-        from pydantic import SecretStr
-
         raw = self.private_key.private_bytes_raw()
         return ModelAgentSigningKey(
             key_id=self.key_id, seed=SecretStr(base64.b64encode(raw).decode())
@@ -65,12 +71,33 @@ class FakeAgentDirectory:
     registered: dict[str, ModelRegisteredAgentSender] = field(default_factory=dict)
     held_keys: dict[str, ModelAgentSigningKey] = field(default_factory=dict)
     legacy_allowed: bool = True
+    stopped: str | None = None
+    marked: bool = True
 
     async def lookup(self, name: str) -> ModelRegisteredAgentSender | None:
         return self.registered.get(name)
 
     async def accepts_legacy(self) -> bool:
         return self.legacy_allowed
+
+    @property
+    def store(self) -> FakeAgentDirectory:
+        return self
+
+    async def resolve(self, folder: str, name: str) -> ModelSecretStoreResult:
+        """The two rows the node asks for by itself: the stop, and the marker of a store that can hold one."""
+        rows = {
+            "messaging_stopped": self.stopped,
+            "messaging_store_marker": "here" if self.marked else None,
+        }
+        value = rows[name]
+        return ModelSecretStoreResult(
+            operation=EnumSecretStoreOperation.RESOLVE,
+            outcome=EnumSecretStoreOutcome.NOT_FOUND
+            if value is None
+            else EnumSecretStoreOutcome.RESOLVED,
+            value=None if value is None else SecretStr(value),
+        )
 
     async def signing_key(self, name: str) -> ModelAgentSigningKey | None:
         return self.held_keys.get(name)

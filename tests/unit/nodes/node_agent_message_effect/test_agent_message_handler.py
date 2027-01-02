@@ -22,6 +22,9 @@ from omnimarket.models.agent_message.model_agent_message_result import (
 from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
     HandlerAgentMessage,
 )
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+)
 from tests.unit.nodes.node_agent_message_effect.conftest import FakeBus, message_fields
 
 pytestmark = pytest.mark.unit
@@ -191,7 +194,9 @@ def test_a_node_with_no_declared_broker_answers_broker_not_declared() -> None:
         def handle(self, request: Any) -> Any:
             raise NodeBrokerResolutionError("no event_bus declared for node")
 
-    handler = HandlerAgentMessage(emitter=NoBroker(), bus=FakeBus())
+    handler = HandlerAgentMessage(
+        emitter=NoBroker(), bus=FakeBus(), registry=FakeAgentDirectory()
+    )
     result = _send(handler)
     assert result.accepted is False
     assert result.refusal is EnumAgentMessageRefusal.BROKER_NOT_DECLARED
@@ -201,7 +206,7 @@ def test_a_read_with_no_declared_broker_answers_broker_not_declared() -> None:
     def no_bus() -> FakeBus:
         raise NodeBrokerResolutionError("no event_bus declared for node")
 
-    handler = HandlerAgentMessage(bus_factory=no_bus)
+    handler = HandlerAgentMessage(bus_factory=no_bus, registry=FakeAgentDirectory())
     result = _read(handler, to="lane-b")
     assert result.accepted is False
     assert result.refusal is EnumAgentMessageRefusal.BROKER_NOT_DECLARED
@@ -212,6 +217,10 @@ def test_a_failed_publish_is_a_typed_refusal() -> None:
         def handle(self, request: Any) -> Any:
             raise RuntimeError("spool refused")
 
-    result = _send(HandlerAgentMessage(emitter=Boom(), bus=FakeBus()))
+    result = _send(
+        HandlerAgentMessage(
+            emitter=Boom(), bus=FakeBus(), registry=FakeAgentDirectory()
+        )
+    )
     assert result.accepted is False
     assert result.refusal is EnumAgentMessageRefusal.PUBLISH_FAILED

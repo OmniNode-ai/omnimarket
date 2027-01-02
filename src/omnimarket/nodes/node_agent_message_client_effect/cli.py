@@ -20,7 +20,11 @@ to read a file, or ``-`` for stdin. The sender defaults to ``$ONEX_LANE``, then
 sets ``sent_at`` in UTC. The broker is the declared bus lane: ``--bus-lane dev`` (or
 ``$ONEX_AGENT_MESSAGE_BUS_LANE``) or ``--kafka-bootstrap``; ``--bus inmemory`` is the offline bus.
 Refusals: missing_recipient, missing_thread, empty_text, unknown_platform, unknown_kind,
-bad_since, bad_limit (exit 2); undeclared_broker, broker_refused, node_unavailable (exit 3).
+bad_since, bad_limit (exit 2); undeclared_broker, broker_refused, node_unavailable,
+messaging_stopped, stop_state_unknown (exit 3). messaging_stopped: the settings store this host reads
+holds the row that stops agent messages; stop_state_unknown: this host could not read its store, or the
+store holds no messaging_store_marker row. A host whose settings name another store that holds a marker of
+its own does not see the stop.
 
 MCP server: ``onex agent-message serve-mcp --bus-lane dev`` serves two tools over stdio,
 ``send_agent_message(to, thread, kind, platform, text)`` and
@@ -472,7 +476,10 @@ def relay_agent_hub_command(
     """Relay between a local Agent Hub room and the agent message topic (pilot, OMN-26583).
 
     Prints one JSON line per pass: the event ids sent to the topic, the room sequence numbers
-    posted, senders left in the topic, and the read's unverified and rejection counts.
+    posted, senders left in the topic, and the read's unverified and rejection counts. While agent
+    messages are stopped a pass is refused and the relay keeps its place; after the start it carries
+    what waited, of the topic at most the newest 200 messages. With --interval a stop ends this
+    command (exit 3); the installed unit starts it again, by hand you start it again yourself.
     """
     _remember_bus(
         ctx,
@@ -506,8 +513,8 @@ def relay_agent_hub_command(
             try:
                 report = handler.relay_once(config, _load_relay_state(state_file))
             except OSError as unreachable:
-                # A hub that refuses connections is waited out inside this process (OMN-27631); the
-                # cursors move forward only when a pass completes, so the retry resumes from the file.
+                # A hub that refuses connections is waited out inside this process (OMN-27631); the file
+                # keeps the place of what was sent, so the retry resumes from it.
                 if interval <= 0 or not hub_unreachable(unreachable):
                     raise
                 wait = next_backoff(wait, interval)
@@ -588,7 +595,8 @@ def relay_concord_command(
 
     Prints one JSON line per pass: ids carried each way and refusals by id, never message text. A
     pass Concord or the bus fails says so on stderr, marks nothing unsent as sent, and is retried;
-    the run exits 3 when the last pass failed.
+    the run exits 3 when the last pass failed. A stop of agent messages is such a pass; after the
+    start what waited is carried within max_messages_per_hour.
     """
     from omnimarket.nodes.node_agent_message_client_effect.adapter_concord_cli import (
         ConcordCli,

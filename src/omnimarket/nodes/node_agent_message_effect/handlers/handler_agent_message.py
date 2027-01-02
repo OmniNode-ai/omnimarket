@@ -7,7 +7,7 @@ validates the message, then hands one event to the emit effect (the durable spoo
 broker); an invalid message is refused with a typed result and nothing reaches the emitter. ``read`` takes the
 topic from its oldest record to the end offsets it had when the read began and returns the typed messages for
 the recipient, oldest first. A read that does not reach those offsets within the budget is refused: it never
-answers with part of the topic.
+answers with part of the topic. Before either, every call asks the settings store whether agent messages are stopped.
 """
 
 from __future__ import annotations
@@ -46,10 +46,16 @@ from omnimarket.models.agent_message.model_agent_message_request import (
 from omnimarket.models.agent_message.model_agent_message_result import (
     ModelAgentMessageResult,
 )
+from omnimarket.models.agent_message.model_agent_messaging_stop import (
+    ModelAgentMessagingStop,
+)
+from omnimarket.models.secret_store.model_secret_store_result import (
+    EnumSecretStoreOutcome,
+)
 from omnimarket.nodes.node_agent_message_effect.protocols import (
     ProtocolAgentMessageBus,
+    ProtocolAgentMessageDirectory,
     ProtocolAgentMessageEmitter,
-    ProtocolAgentSenderRegistry,
     ProtocolAgentSigningKeys,
 )
 from omnimarket.nodes.node_event_emit_effect import ModelEmitRequest
@@ -143,7 +149,7 @@ class HandlerAgentMessage:
         emitter: ProtocolAgentMessageEmitter | None = None,
         bus: ProtocolAgentMessageBus | None = None,
         bus_factory: Callable[[], ProtocolAgentMessageBus] | None = None,
-        registry: ProtocolAgentSenderRegistry | None = None,
+        registry: ProtocolAgentMessageDirectory | None = None,
         signing_keys: ProtocolAgentSigningKeys | None = None,
         login_principal: Callable[[], str | None] | None = None,
         read_budget_seconds: float | None = None,
@@ -158,6 +164,9 @@ class HandlerAgentMessage:
             if read_budget_seconds is not None
             else subscription["read_budget_seconds"]
         )
+        layout = contract["message_contract"]["settings_store"]
+        self._stop_row = (layout["policy_folder"], layout["messaging_stopped_name"])
+        self._marker_row = (layout["policy_folder"], layout["messaging_marker_name"])
         self._emitter = emitter
         self._bus = bus
         self._bus_factory = bus_factory
@@ -169,11 +178,63 @@ class HandlerAgentMessage:
     async def handle(
         self, request: ModelAgentMessageRequest
     ) -> ModelAgentMessageResult:
+        stopped = await self._stop_refusal(request.operation)
+        if stopped is not None:
+            return stopped
         if request.operation is EnumAgentMessageOperation.SEND:
             return await self._send(request)
         return await self._read(request)
 
-    def _resolve_directory(self) -> ProtocolAgentSenderRegistry:
+    async def _stop_refusal(
+        self, operation: EnumAgentMessageOperation
+    ) -> ModelAgentMessageResult | None:
+        """The refusal of a call while messages are stopped, or None; asked on every call, no answer is kept.
+
+        The row stops messages by being there, whatever its value: a damaged value must never read as "go". Only a
+        value that parses is repeated. No stop row means "go" only beside the marker row: a host that reads the wrong
+        folder, environment or store finds neither, unless that store has a marker of its own.
+        """
+        try:
+            store = self._resolve_directory().store
+            row = await store.resolve(*self._stop_row)
+            marker = (
+                await store.resolve(*self._marker_row)
+                if row.outcome is EnumSecretStoreOutcome.NOT_FOUND
+                else None
+            )
+        except (
+            Exception
+        ) as exc:  # effect boundary: no answer is never taken for "not stopped"
+            # The type only: the message may quote a file or a value.
+            return self._stop_unknown(operation, type(exc).__name__)
+        if marker is not None:
+            if marker.outcome is EnumSecretStoreOutcome.RESOLVED:
+                return None
+            return self._stop_unknown(
+                operation, f"marker row {self._marker_row[1]}: {marker.outcome.value}"
+            )
+        if row.outcome is not EnumSecretStoreOutcome.RESOLVED or row.value is None:
+            return self._stop_unknown(operation, row.outcome.value)
+        try:
+            stop = ModelAgentMessagingStop.model_validate_json(
+                row.value.get_secret_value()
+            )
+        except ValidationError:
+            why = "agent messages are stopped; the stop row does not say by whom or why in a readable form"
+        else:
+            why = f"agent messages were stopped by {stop.by} at {stop.at.isoformat()}: {stop.reason}"
+        return self._refuse(operation, EnumAgentMessageRefusal.MESSAGING_STOPPED, why)
+
+    def _stop_unknown(
+        self, operation: EnumAgentMessageOperation, cause: str
+    ) -> ModelAgentMessageResult:
+        return self._refuse(
+            operation,
+            EnumAgentMessageRefusal.STOP_STATE_UNKNOWN,
+            f"the settings store did not say whether agent messages are stopped ({cause})",
+        )
+
+    def _resolve_directory(self) -> ProtocolAgentMessageDirectory:
         """The injected registry, or the settings store's when none was injected (which also supplies the keys)."""
         if self._registry is None:
             from omnimarket.nodes.node_agent_message_effect.container.container_agent_message_effect import (

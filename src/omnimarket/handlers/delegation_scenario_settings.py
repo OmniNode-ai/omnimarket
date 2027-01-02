@@ -37,6 +37,7 @@ from omnimarket.models.secret_store.model_secret_store_request import (
 )
 from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
+    ModelSecretStoreResult,
 )
 from omnimarket.nodes.node_secret_store_effect.adapters import IdentityFileStore
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_house_model_key import (
@@ -119,7 +120,8 @@ class SecretStoreSettingsReader:
                 self._host_env = handler
         return handler
 
-    async def read(self, folder: str, name: str) -> SecretStr | None:
+    async def resolve(self, folder: str, name: str) -> ModelSecretStoreResult:
+        """The store's whole answer: ``read`` answers None for "no such row" and for a store that is down alike."""
         request = ModelSecretStoreRequest(
             operation=EnumSecretStoreOperation.RESOLVE,
             folder=folder,
@@ -129,16 +131,15 @@ class SecretStoreSettingsReader:
         if (
             self._overlay is None
             and result.outcome is EnumSecretStoreOutcome.NOT_CONFIGURED
+            and (host_env := self._host_env_handler()) is not None
         ):
-            host_env = self._host_env_handler()
-            if host_env is None:
-                return None
             result = await host_env.handle(request)
         if result.outcome not in _ANSWERED:
             self._configured = self._host_env = None
-        if result.outcome is not EnumSecretStoreOutcome.RESOLVED:
-            return None
-        value = result.value
+        return result
+
+    async def read(self, folder: str, name: str) -> SecretStr | None:
+        value = (await self.resolve(folder, name)).value
         if value is None or not value.get_secret_value():
             return None
         return value
