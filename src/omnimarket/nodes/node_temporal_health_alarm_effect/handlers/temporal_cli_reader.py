@@ -61,6 +61,8 @@ def _tail(text: str) -> str:
     return " ".join(text.split())[-160:]
 
 
+# A timeout (124) or a remote shell that could not connect (255) says nothing about the environment.
+_ENVIRONMENT_UNREAD_EXITS = (124, 255)
 _STATUS_PREFIX = "WORKFLOW_EXECUTION_STATUS_"
 # Closed runs only; a run that continued as new has not ended, its successor has.
 _CLOSED_RUNS_QUERY = (
@@ -128,6 +130,27 @@ def _read_schedule_runs(
     return tuple(read), tuple(unread)
 
 
+def _read_environment(
+    settings: ModelTemporalHealthSettings, runner: Runner
+) -> tuple[bool | None, str]:
+    """Whether the watched shared environment imports, and the detail of a failed or unread import.
+
+    Only the error's type name is kept from the output: its message may quote values.
+    """
+    if not settings.environment_import_command:
+        return None, ""
+    code, _, err = runner(
+        list(settings.environment_import_command), settings.cli_timeout_s
+    )
+    if code == 0:
+        return True, ""
+    if code in _ENVIRONMENT_UNREAD_EXITS:
+        return None, f"environment import not read exit={code}"
+    lines = err.strip().splitlines()
+    error = lines[-1].split(":", 1)[0] if lines else ""
+    return False, f"environment import exit={code} {_tail(error)}".strip()
+
+
 def read_facts(
     settings: ModelTemporalHealthSettings,
     *,
@@ -136,6 +159,7 @@ def read_facts(
 ) -> ModelTemporalHealthFacts:
     read_at = now or datetime.now(UTC)
     common = ["--address", settings.address, "--namespace", settings.namespace]
+    imports, import_detail = _read_environment(settings, runner)
     code, out, err = runner(
         [
             settings.temporal_cli,
@@ -152,8 +176,9 @@ def read_facts(
             read_at=read_at,
             server_answers=False,
             worker_polling=False,
-            detail=f"cluster health exit={code} {_tail(err or out)}".strip(),
+            detail=f"cluster health exit={code} {_tail(err or out)} {import_detail}".strip(),
             unread_schedules=settings.schedules,
+            environment_imports=imports,
         )
     schedule_runs, unread = _read_schedule_runs(settings, runner)
     code, out, err = runner(
@@ -174,7 +199,8 @@ def read_facts(
             read_at=read_at,
             server_answers=True,
             worker_polling=False,
-            detail=f"task-queue describe exit={code} {_tail(err or out)}".strip(),
+            detail=f"task-queue describe exit={code} {_tail(err or out)} {import_detail}".strip(),
+            environment_imports=imports,
             schedule_runs=schedule_runs,
             unread_schedules=unread,
         )
@@ -189,7 +215,8 @@ def read_facts(
         server_answers=True,
         worker_polling=bool(times),
         newest_poll_at=newest,
-        detail=f"pollers={len(times)} task_queue={settings.task_queue}",
+        detail=f"pollers={len(times)} task_queue={settings.task_queue} {import_detail}".strip(),
+        environment_imports=imports,
         schedule_runs=schedule_runs,
         unread_schedules=unread,
     )
