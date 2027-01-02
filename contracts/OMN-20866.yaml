@@ -22,7 +22,7 @@ context:
         proposed_by: lane=q-rsd-goalatwrite-1345
         accepted_by: lane=q-rsd-goalbindshort-0430
         accepted_at: '2026-12-30T04:55:51Z'
-delivers: ["AC9"]
+delivers: ["AC2"]
 requirements:
   - id: "req-ac1"
     statement: "The handler builds PrLandingOrchestratorConfig from contract.yaml, and a test refuses a handler that ignores the declared mode."
@@ -297,3 +297,11 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_goal_at_write_omn_20866.py -q -k 'goal_at_write_a_refusal_gives_no_hold_facts or goal_at_write_an_unread_age_limit or goal_at_write_the_row_is_the_last_thing_read'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC9"]
+  - id: "dod-omn20866-ac2-merge-at-head-late-in-a-suite"
+    description: "AC2 landing step, late in a long run: a hand-built landing command is judged when it is built, not when the shared helpers were imported, so the merge-at-head and arm replays still send after the judgment age limit has passed since collection. The new test fails on the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_builders_judged_at_omn20866.py tests/unit/nodes/node_pr_landing_github_effect/test_clean_pr_merges_omn_20866.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
