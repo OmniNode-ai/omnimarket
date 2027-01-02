@@ -158,3 +158,54 @@ def test_a_passing_merged_tree_check_of_this_head_and_base_passes_the_gate(
         str(check),
     )
     assert json.loads(result.stdout)["gate_passes"] is True
+
+
+def test_a_merged_tree_run_older_than_a_later_merge_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    head = _clone(tmp_path, MERGED_9936)
+    held = json.loads(
+        _run(monkeypatch, tmp_path, "merge", f"{REPO}#9744", "--head-sha", head).stdout
+    )
+    check = tmp_path / "check.json"
+    check.write_text(
+        json.dumps(
+            {
+                "head_sha": head,
+                "base_head": held["base_head"],
+                "tests_run": held["tests_required"],
+                "verdict": "pass",
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = _run(
+        monkeypatch,
+        tmp_path,
+        "merge",
+        f"{REPO}#9744",
+        "--head-sha",
+        head,
+        "--merged-tree-check",
+        str(check),
+    )
+    assert json.loads(result.stdout)["gate_passes"] is True
+
+    _commit(tmp_path / "source", (_SHARED,), "another merged change")
+    _git(tmp_path / "clones" / "omnimarket", "fetch", "-q")
+
+    result = _run(
+        monkeypatch,
+        tmp_path,
+        "merge",
+        f"{REPO}#9744",
+        "--head-sha",
+        head,
+        "--merged-tree-check",
+        str(check),
+    )
+    assert result.exit_code == scm_cli.EXIT_FAILED
+    answer = json.loads(result.stdout)
+    assert answer["gate_passes"] is False
+    assert answer["reason"] == "merged_tree_superseded"
+    assert answer["merge_sent"] is False

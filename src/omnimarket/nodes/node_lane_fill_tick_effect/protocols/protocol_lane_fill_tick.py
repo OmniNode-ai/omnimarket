@@ -76,6 +76,24 @@ class ProtocolSettingsReader(Protocol):
     def __call__(self) -> ModelLaneQueueSettings: ...
 
 
+class ProtocolPendingLines(Protocol):
+    """The queue's store, as far as counting its waiting lines needs it."""
+
+    def pending(self) -> Sequence[str]: ...
+
+
+class ProtocolReaderLoader(Protocol):
+    """Loads the reading lines of the waiting drafts, never more than the free places."""
+
+    def __call__(
+        self,
+        free: int,
+        lanes: ModelLaneRows,
+        window: tuple[datetime, datetime],
+        /,
+    ) -> None: ...
+
+
 class ProtocolLanePlanner(Protocol):
     """Leases this pass's lines: the room, the lanes read, and the placer's run id are already bound."""
 

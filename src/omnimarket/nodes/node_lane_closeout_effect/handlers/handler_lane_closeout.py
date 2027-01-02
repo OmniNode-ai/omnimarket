@@ -228,7 +228,12 @@ class HandlerLaneCloseout:
                 f"Expected an absolute path to an existing Git tree: {request.tree}"
             )
 
-        verdict, detail = _guard(request, tree)
+        # A caller that read the tree and holds a read-back copy of its work asks only for the removal (OMN-28854).
+        verdict, detail = (
+            (EnumLaneGuardVerdict.OK, "")
+            if request.work_preserved
+            else _guard(request, tree)
+        )
         removed = False
         if verdict is EnumLaneGuardVerdict.KEEP:
             reason = detail

@@ -64,6 +64,7 @@ names:
       held_up_oldest_minutes: int; held_up_runs: int; outside_runs_per_day: int;
       start_limit_seconds: int; finish_limit_seconds: int; caller_gone_seconds: int;
       outside_lifetime_minutes: int; look_every_seconds: int; price_micro_usd_per_minute: int;
+      cost_micro_usd_per_day: int;
       keep_minutes: int; workflow: ModelOverflowWorkflowLimits
     requirement: >
       The settings overlay ci_overflow, validated as a whole. Repository and job key together are
@@ -103,7 +104,9 @@ names:
     signature: >
       ask_id: UUID; goes: bool; reason: EnumOverflowReason; job: ModelOverflowJob | None;
       overload: EnumOverflowSignal; held_up: EnumOverflowSignal; day_limit: int;
-      overtaxed_since: datetime | None; terms: ModelOverflowTerms | None
+      overtaxed_since: datetime | None; terms: ModelOverflowTerms | None;
+      day_cost_micro_usd: int | None; day_cost_limit_micro_usd: int | None;
+      cost_allows_runs: int | None
     requirement: >
       The answer. overtaxed_since is copied from the load it was decided on; day_limit is the
       limit in force.
