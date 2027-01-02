@@ -203,7 +203,7 @@ def test_reports_every_fault_of_one_run(
         code = runtime_lab_disk_watermark.main(
             ["run", "--host", "pool-a", "--overlay", str(host.overlay)]
         )
-    assert code == 2
+    assert code == 0  # both faults wrote their row, so the reading succeeded (AC173)
     assert "PAGE pool-a: /" in err.getvalue()
     assert "PAGE-CLEANUP-UNITS pool-a" in err.getvalue()
     assert "DISK-ALARM mark:/: row written=True" in err.getvalue()

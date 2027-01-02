@@ -125,11 +125,13 @@ def _run(
     return code, err.getvalue()
 
 
-def test_the_disk_alarm_exits_2_naming_every_dead_unit(
+def test_the_disk_alarm_names_every_dead_unit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code, err = _run(tmp_path, monkeypatch, DEAD)
-    assert code == 2
+    assert (
+        code == 0
+    )  # a local check with no alarm route: the units are said, not a failed run (AC173)
     for name, _ in DEAD:
         assert f"PAGE-CLEANUP-UNITS pool-a: {name}" in err
 

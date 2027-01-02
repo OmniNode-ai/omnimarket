@@ -15,7 +15,9 @@ import fcntl
 import fnmatch
 import os
 import re
+import shutil
 import stat
+import subprocess
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -1028,6 +1030,86 @@ def _runner_mount(
         remaining -= size
 
 
+def use_idle_io() -> None:
+    """Put this pass, and every program it starts, behind all other work on the disk.
+
+    On 2026-12-22 one pass read a spinning disk 1570 times a second beside the CI runners, and 172 processes waited for it.
+    A host with no ``ionice`` (macOS) keeps its own order.
+    """
+    if shutil.which("ionice"):
+        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
+
+
+def paths_left(result: ModelHostRetentionResult) -> list[str]:
+    """Paths explicitly left behind by an otherwise completed pass."""
+    return [
+        k.path
+        for k in result.kept
+        if k.reason in ("not_removable", "host_folder_not_mounted")
+    ]
+
+
+def _mismatched_mounts(
+    ports: HostRetentionPorts, container: str, user: str, roots: list[tuple[Path, str]]
+) -> set[Path]:
+    """Require a complete reading before matching host folders to runner mounts."""
+    proc = ports.runner_state.mount_stats(container, user, roots)
+    if proc.returncode:
+        raise OSError(
+            f"runner mount stat exited {proc.returncode}: {proc.stderr[:120]}"
+        )
+    identities = proc.stdout.splitlines()
+    if len(identities) != len(roots) or not all(
+        re.fullmatch(r"[0-9]+:[0-9]+", identity) for identity in identities
+    ):
+        raise OSError("invalid runner mount stat response")
+    different: set[Path] = set()
+    for (root, _), identity in zip(roots, identities, strict=True):
+        info = root.stat()
+        if identity != f"{info.st_dev}:{info.st_ino}":
+            different.add(root)
+    return different
+
+
+def _mounted_group(
+    group: ModelRunnerGroup,
+    runner_id: str,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> ModelRunnerGroup | None:
+    """Only measure and evict the same folder. An old private cache can now point at a shared mount."""
+    container = group.container_template.format(id=runner_id)
+    present: list[tuple[Path, ModelRunnerMount]] = []
+    for mount in group.mounts:
+        root = Path(mount.host_root_template.format(id=runner_id))
+        try:
+            if not stat.S_ISDIR(root.lstat().st_mode):
+                raise NotADirectoryError(f"not a directory: {root}")
+        except FileNotFoundError:
+            out.absent.append(str(root))
+            continue
+        except OSError as exc:
+            out.errors.append(f"{container}: runner mount check: {describe_error(exc)}")
+            continue
+        present.append((root, mount))
+    if not present:
+        return None
+    try:
+        different = _mismatched_mounts(
+            ports,
+            container,
+            group.container_user,
+            [(root, mount.container_root) for root, mount in present],
+        )
+    except OSError as exc:
+        out.errors.append(f"{container}: runner mount check: {describe_error(exc)}")
+        return None
+    for root in different:
+        out.keep(RUNNER_WORK, str(root), "host_folder_not_mounted")
+    matches = tuple(mount for root, mount in present if root not in different)
+    return group.model_copy(update={"mounts": matches}) if matches else None
+
+
 def _runner_group(
     group: ModelRunnerGroup,
     bounds: ModelRetentionBounds,
@@ -1046,11 +1128,15 @@ def _runner_group(
         idle = ports.runner_state.is_idle(container)
         if idle is None:
             out.keep(RUNNER_WORK, container, "runner_state_unknown")
-        elif idle is False:
+            continue
+        mounted = _mounted_group(group, runner_id, ports, out)
+        if mounted is None:
+            continue
+        if idle is False:
             if not dry_run:
-                _clear_leftovers(group, runner_id, bounds, ports, out)
+                _clear_leftovers(mounted, runner_id, bounds, ports, out)
             measure = whole > 0 and out.remaining(whole) > whole / 2
-            excess = _measure_excess(group, runner_id, bounds, out) if measure else []
+            excess = _measure_excess(mounted, runner_id, bounds, out) if measure else []
             if not excess or dry_run:
                 out.keep(RUNNER_WORK, container, "runner_busy")
                 for one in excess:
@@ -1058,9 +1144,9 @@ def _runner_group(
             else:
                 pending[container] = excess
         else:
-            for mount in group.mounts:
+            for mount in mounted.mounts:
                 _runner_mount(
-                    group,
+                    mounted,
                     mount,
                     runner_id,
                     bounds,

@@ -340,6 +340,8 @@ class ModelDiskAlarm(_Frozen):
     note: str = ""
     #: The alert channel took the message in this run (OMN-28174); a refused post is tried again on the next run.
     posted: bool = False
+    #: The ledger row or the channel post of this fault went out, in this run or an earlier one. A dry run reads False.
+    delivered: bool = False
 
 
 class ModelInodeReading(_Frozen):
@@ -402,6 +404,9 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     cleanup_units_status: str = ""
     #: Every disk fault of the run and whether its ledger row was written (OMN-28171). Result only, like the growth.
     disk_alarms: tuple[ModelDiskAlarm, ...] = ()
+
+    #: Keys of alarms of this run that reached nobody. Result only.
+    untold_keys: tuple[str, ...] = ()
 
 
 class ModelLabDiskWatermarkScheduleResult(_Frozen):

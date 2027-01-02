@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC120 for the deployed drain overlay: with two bus lanes a drain verb listens once per lane
-  and ends, although the declared cache time is shorter than one window.
-delivers: ["AC120"]
+  AC173: a scheduled disk reading and a uv cache retention pass that succeed end green. A page or a dead cleanup unit
+  whose alarm went out no longer fails the watermark run; one whose alarm reached nobody ends it with a named cause.
+delivers: ["AC173"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -225,6 +225,11 @@ requirements:
     acceptance:
       - id: "AC132"
         statement: "AC132: isolated: onex settings can write unit_slots of a lab host row, and the serve installer applies the written value, restarting a serve only when it holds no test unit, one host at a time -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q fails at the merge base, where the setting cannot be written, and passes on the change with a planted busy serve left running"
+  - id: "req-omn28167-watermark-and-uv-cache-exit"
+    statement: "The scheduled disk checks report their observations separately from command failures."
+    acceptance:
+      - id: "AC173"
+        statement: "AC173: isolated: the disk watermark run and the uv cache retention run end with exit zero when their reading succeeds, and a real failure names its cause -- falsifier: `uv run pytest tests -q -k watermark_and_uv_cache_exit` fails when a readable host ends the run with exit 2 or 3"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -637,6 +642,24 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-watermark-and-uv-cache-exit"
+    description: >-
+      Exercise the scheduled commands with a direct page before the ledger, repeated alarms, matching and different
+      runner folders, dead cleanup units told and untold, and failed reads, delivery and cleanup. Check exit codes and named causes.
+    source: "manual"
+    binds_ac: ["AC173"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_watermark_and_uv_cache_exit_omn28167.py -q"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-dead-unit-exit"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's handler separates told from untold alarms."
+    source: "manual"
+    binds_ac: ["AC173"]
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'def _with_untold(' > /dev/null"
         cwd: "."
   - id: "dod-omn28167-drain-lane-reading-kept"
     description: >-

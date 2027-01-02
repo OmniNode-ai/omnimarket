@@ -199,7 +199,7 @@ def test_the_reading_file_keeps_its_shape(tmp_path: Path) -> None:
     assert reading.level == "ok"
 
 
-def test_the_service_exits_2_and_names_the_owner_below_the_share(
+def test_the_run_pages_and_names_the_owner_below_the_share(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
@@ -217,7 +217,9 @@ def test_the_service_exits_2_and_names_the_owner_below_the_share(
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         code = main(["run", "--host", "pool-a", "--overlay", str(_overlay(tmp_path))])
-    assert code == 2
+    assert (
+        code == 0
+    )  # a local check with no alarm route: the page is said, not a failed run (AC173)
     assert "PAGE-INODES pool-a" in err.getvalue()
     assert f"owner={load_inode_alarm().owner}" in err.getvalue()
     assert "ONEX_LEDGER_BUS_APPEND_COMMAND is not set" in err.getvalue()

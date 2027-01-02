@@ -10,8 +10,9 @@ description: >-
   Read the used share of each volume a pool host declares, write the reading to the host's declared reading file, and
   page when a volume is past its page mark. A full root volume on h053 stopped every merge-queue job on that host's
   runners on 2026-11-09 with nothing reading it. A reading below the warn mark is `ok`, between the warn and page marks
-  `warn`, and at or past the page mark `page`: a page is the service exiting with status 2, a PAGE line in the journal
-  and the reading file's `level`, which the automation-liveness watchdog and the floor read. Every host, volume and mark
+  `warn`, and at or past the page mark `page`: a page is a PAGE line in the journal, its alarm and the reading file's
+  `level`, which the automation-liveness watchdog and the floor read. The run exits 0 once every alarm of the run went
+  out, and 5 while one reached nobody. Every host, volume and mark
   is a row of the node overlay, never of this node.
 
   OMN-23865: when the overlay declares `reading`, each run also measures the consumers of the host's disk by class (the
@@ -126,6 +127,8 @@ disk_alarm:
   ledger_append_timeout_seconds: 60
   # OMN-28174: each alarm is also posted once to the alert channel and once more when it has cleared, because a ledger row reaches
   # lanes and not people. A fault that comes back within the hour is the same one.
+  # A scheduled page goes directly to the alert channel before the ledger append, even without a ledger route.
+  # A fault whose row or post went out does not fail the run; one that reached nobody ends it with status 5 (OMN-28167).
   post_timeout_seconds: 30
   post_quiet_minutes: 60
 # OMN-28174: every run notes the day in a file beside the reading, before the class scan, so a run the start timeout ends still counts: the highest use of each volume, the volumes past their mark, the dead

@@ -44,6 +44,7 @@ from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
     read_snapshot_overlay,
 )
+from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.models.model_host_disk_reading import (
     FILESYSTEM_CLASSES,
     FailureReason,
@@ -59,12 +60,14 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_
     LaneBusHostDiskPublisher,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
+    CATEGORY,
     DiskFault,
+    _write_atomic,
+    alarm_row,
     baseline_of,
     drop_faults,
     grower,
     load_disk_alarm,
-    raise_disk_alarms,
     undeclared_volume_faults,
     volume_faults,
 )
@@ -90,6 +93,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_ports im
     ProtocolHostDiskPublisher,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
+    STAMP_FORMAT,
     InodeUsage,
     build_appender,
     inode_usage,
@@ -121,6 +125,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.protocols.protocol_host_dis
     ProtocolHeldPaths,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ModelAppendOutcome,
     ProtocolReadingAppender,
 )
 from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
@@ -356,6 +361,174 @@ def _with_early(
     return tuple(merged)
 
 
+def _floor_faults(
+    row: ModelWatermarkHost,
+    reading: ModelLabDiskWatermarkGrowthReading,
+    named: set[str],
+) -> list[DiskFault]:
+    """A growth page is a fault of its own unless the volume is already named, so it is told like the others."""
+    if row.growth is None:
+        return []
+    return [
+        DiskFault(
+            f"floor:{volume.path}",
+            f"{volume.path} on {row.name} reaches the {row.admission_floor_gb:g} GB admission floor in "
+            f"{volume.hours_to_floor:.1f} hours",
+        )
+        for volume in reading.growth
+        if volume.hours_to_floor is not None
+        and volume.hours_to_floor <= row.growth.page_hours_to_floor
+        and volume.path not in named
+    ]
+
+
+_POSTED, _ENDED = "posted ", "ended "
+
+
+def raise_disk_alarms(
+    host_name: str,
+    faults: Sequence[DiskFault],
+    declaration: ModelDiskAlarmDeclaration,
+    *,
+    now: datetime,
+    appender: ProtocolReadingAppender | None,
+    state_file: Path,
+    persist: bool,
+    channel: ProtocolAlarmChannel | None = None,
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+    judged: str = "",
+    still_open: frozenset[str] = frozenset(),
+) -> tuple[ModelDiskAlarm, ...]:
+    """One alarm per fault; its row is appended once, and again only after the fault has cleared and the quiet hours have passed.
+
+    A drop is an event and has no quiet hours: once it is neither a fault nor in ``still_open``, the next one alarms.
+
+    The alert channel gets one post when a fault begins and one when it ends. A row or a post that did not go out is
+    not remembered, so the next tick tries again, and the alarm says why.
+
+    ``judged`` is the key prefix ``faults`` is complete for: a remembered fault outside it is neither over nor forgotten.
+    Empty means every fault of the host."""
+    stamp = now.strftime(STAMP_FORMAT)
+    known = _load_state(state_file)
+    present = {fault.key for fault in faults} | still_open
+    quiet = timedelta(hours=declaration.quiet_hours)
+    # A fault that comes and goes around its limit (a volume at 84.9 and 85.1 percent) stays one row for the quiet hours.
+    state = {
+        key: at
+        for key, at in known.items()
+        if not _fault_key(key).startswith(judged)
+        or key.startswith(_POSTED)
+        or key in present
+        or (not key.startswith("drop:") and now - _parse(at, now) < quiet)
+    }
+    posts: dict[str, ModelAlarmSendReceipt] = {}
+    if persist and channel is not None:
+        for key in [k for k in state if k.startswith(_POSTED)]:
+            fault_key = key.removeprefix(_POSTED)
+            if fault_key in present or not fault_key.startswith(judged):
+                continue
+            ended = channel.send(
+                category=CATEGORY,
+                text=f":white_check_mark: Lab disks, {host_name}: over: {fault_key.replace(':', ' ', 1)}",
+            )
+            if ended.delivered:
+                del state[key]
+                state[_ENDED + fault_key] = stamp
+        # Send every page directly before the first ledger append can wait on its queue.
+        for fault in faults:
+            if _POSTED + fault.key in state:
+                continue
+            ended_at = state.get(_ENDED + fault.key)
+            if ended_at is not None and now - _parse(ended_at, now) < timedelta(
+                minutes=declaration.post_quiet_minutes
+            ):
+                continue
+            receipt = channel.send(
+                category=CATEGORY,
+                text=f":rotating_light: Lab disks: {fault.text}. Owner: {declaration.owner}.",
+            )
+            posts[fault.key] = receipt
+            if receipt.delivered:
+                state[_POSTED + fault.key] = stamp
+        # If the unit ends inside the append, the next tick retries only the row.
+        if state != known:
+            _write_atomic(state_file, json.dumps(state, sort_keys=True) + "\n")
+            known = state.copy()
+    alarms: list[ModelDiskAlarm] = []
+    for fault in faults:
+        row = alarm_row(declaration, host_name, fault, stamp)
+        written, note = False, ""
+        if not persist:
+            note = "dry run: row not appended"
+        elif fault.key in state:
+            note = f"already alarmed at {state[fault.key]}"
+        elif appender is None:
+            note = f"{declaration.ledger_append_command_env} is not set: the alarm row has no ledger route"
+        else:
+            outcome = appender.append(row + "\n", new_id())
+            written = outcome.ok
+            if outcome.ok:
+                state[fault.key] = stamp
+            else:
+                note = f"append {outcome.status}: {outcome.message[:200]}"
+        post = posts.get(fault.key)
+        if post is not None and not post.delivered:
+            note = f"{note}; not posted: {post.failure}".lstrip("; ")
+        alarms.append(
+            ModelDiskAlarm(
+                key=fault.key,
+                text=fault.text,
+                row=row,
+                written=written,
+                note=note,
+                posted=post is not None and post.delivered,
+                delivered=persist
+                and (fault.key in state or _POSTED + fault.key in state),
+            )
+        )
+    if persist and state != known:
+        _write_atomic(state_file, json.dumps(state, sort_keys=True) + "\n")
+    return tuple(alarms)
+
+
+def _fault_key(state_key: str) -> str:
+    return state_key.removeprefix(_POSTED).removeprefix(_ENDED)
+
+
+def _parse(stamp: str, fallback: datetime) -> datetime:
+    try:
+        return datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        return fallback
+
+
+def _load_state(state_file: Path) -> dict[str, str]:
+    try:
+        document = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(document, dict):
+        return {}
+    return {str(key): str(value) for key, value in document.items()}
+
+
+class _CaughtAppender:
+    """An append that raises is a refused append: the run goes on and the alarm's note names the cause (OMN-28167)."""
+
+    def __init__(self, inner: ProtocolReadingAppender) -> None:
+        self.inner = inner
+
+    def append(self, rows: str, request_id: str) -> ModelAppendOutcome:
+        try:
+            return self.inner.append(rows, request_id)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return ModelAppendOutcome(status="error", message=str(exc)[:2000])
+
+
+def _caught(appender: ProtocolReadingAppender | None) -> _CaughtAppender | None:
+    return None if appender is None else _CaughtAppender(appender)
+
+
 class HandlerLabDiskWatermark:
     """Take one reading; ``usage``, ``now``, ``home``, the class reader and the publisher are injected so a test names its own.
 
@@ -418,6 +591,33 @@ class HandlerLabDiskWatermark:
             )
         )
 
+    @staticmethod
+    def _with_untold(
+        reading: ModelLabDiskWatermarkGrowthReading, *, live: bool
+    ) -> ModelLabDiskWatermarkGrowthReading:
+        """A fault that was told is not a failure of this reading; one that reached nobody is (OMN-28167).
+
+        ``live`` is False for a dry run and for a local check with no alarm route: nothing was to be sent.
+        """
+        if not live:
+            return reading
+        told = {a.key for a in reading.disk_alarms if a.delivered}
+        untold = [
+            *(a.key for a in reading.disk_alarms if not a.delivered),
+            # an inode alarm is told when its rows went out now or inside the repeat interval
+            *(
+                f"inode:{a.path}"
+                for a in reading.inode_alarms
+                if not (a.written or a.note.startswith("already alarmed"))
+            ),
+            *(
+                f"cleanup:{d.unit}"
+                for d in reading.dead_cleanup_units
+                if f"cleanup:{d.unit}" not in told
+            ),
+        ]
+        return reading.model_copy(update={"untold_keys": tuple(dict.fromkeys(untold))})
+
     def handle(
         self, request: ModelLabDiskWatermarkRequest
     ) -> ModelLabDiskWatermarkGrowthReading:
@@ -471,8 +671,10 @@ class HandlerLabDiskWatermark:
             inode_readings,
             declaration,
             now=self.now(),
-            appender=self.inode_appender
-            or build_appender(declaration, row.name, self.environ),
+            appender=_caught(
+                self.inode_appender
+                or build_appender(declaration, row.name, self.environ)
+            ),
             state_file=reading_file.with_name(f"{reading_file.name}.inode-alarm.json"),
             persist=not request.dry_run,
         )
@@ -496,7 +698,12 @@ class HandlerLabDiskWatermark:
             ),
             cleanup_units_status=status_line(dead_units),
         )
-        route = self._alarm_route(row)
+        route = self._alarm_route(
+            row, scheduled=not request.overlay_file and not request.dry_run
+        )
+        live = not request.dry_run and (
+            route.channel is not None or route.appender is not None
+        )
         early: tuple[ModelDiskAlarm, ...] = ()
         if not request.dry_run:
             self._write(reading_file, reading)
@@ -508,12 +715,15 @@ class HandlerLabDiskWatermark:
             # day and judge the day before (OMN-28174).
             self._disk_day(row, reading, reading_file, route)
         if settings is None:
-            return reading.model_copy(
-                update={
-                    "disk_alarms": self._disk_alarms(
-                        row, reading, None, reading_file, not request.dry_run, route
-                    )
-                }
+            return self._with_untold(
+                reading.model_copy(
+                    update={
+                        "disk_alarms": self._disk_alarms(
+                            row, reading, None, reading_file, not request.dry_run, route
+                        )
+                    }
+                ),
+                live=live,
             )
         # The reading file is written first: the class scan walks whole caches and must never delay the level
         # placement reads (the unit's start timeout is the contract's, and is not widened for it).
@@ -531,36 +741,44 @@ class HandlerLabDiskWatermark:
             if request.dry_run
             else self.borrower_search_file(str(reading_file)),
         )
-        return reading.model_copy(
-            update={
-                "host_disk": host_disk,
-                "disk_alarms": _with_early(
-                    self._disk_alarms(
-                        row,
-                        reading,
-                        host_disk,
-                        reading_file,
-                        not request.dry_run,
-                        route,
+        return self._with_untold(
+            reading.model_copy(
+                update={
+                    "host_disk": host_disk,
+                    "disk_alarms": _with_early(
+                        self._disk_alarms(
+                            row,
+                            reading,
+                            host_disk,
+                            reading_file,
+                            not request.dry_run,
+                            route,
+                        ),
+                        early,
                     ),
-                    early,
-                ),
-                "scan_skipped": tuple(
-                    ModelClassScanSkip(class_name=name, skipped_entries=count)
-                    for name, count in self.classes.skipped_by_class()
-                ),
-            }
+                    "scan_skipped": tuple(
+                        ModelClassScanSkip(class_name=name, skipped_entries=count)
+                        for name, count in self.classes.skipped_by_class()
+                    ),
+                }
+            ),
+            live=live,
         )
 
-    def _alarm_route(self, row: ModelWatermarkHost) -> _AlarmRoute:
+    def _alarm_route(self, row: ModelWatermarkHost, *, scheduled: bool) -> _AlarmRoute:
         """The ledger appender and the alert channel of this run's alarms and day verdict."""
         declared = load_disk_alarm()
         appender = self.inode_appender or build_appender(
             declared, row.name, self.environ
         )
-        # A run by hand has no ledger route, and it posts nothing either.
-        channel = self.open_channel(declared.post_timeout_seconds) if appender else None
-        return _AlarmRoute(declared, appender, channel)
+        # The service reads the host overlay. Its direct page must work even without a ledger route.
+        # An explicit overlay with no ledger is a local check and stays off the live channel.
+        channel = (
+            self.open_channel(declared.post_timeout_seconds)
+            if scheduled or appender is not None
+            else None
+        )
+        return _AlarmRoute(declared, _caught(appender), channel)
 
     def _disk_alarms(
         self,
@@ -586,15 +804,17 @@ class HandlerLabDiskWatermark:
                 if c.status == "read"
             }
             unread = [c.class_name for c in host_disk.classes if c.status != "read"]
+        marked = volume_faults(
+            row.name,
+            reading.volumes,
+            baseline_of(volumes, now, span),
+            now,
+            declared.horizon_hours,
+            grower(baseline_of(folders, now, span), sizes, unread),
+        )
         faults = [
-            *volume_faults(
-                row.name,
-                reading.volumes,
-                baseline_of(volumes, now, span),
-                now,
-                declared.horizon_hours,
-                grower(baseline_of(folders, now, span), sizes, unread),
-            ),
+            *marked,
+            *_floor_faults(row, reading, {f.key.partition(":")[2] for f in marked}),
             *drop_faults(
                 row.name,
                 reading.volumes,
@@ -1650,6 +1870,7 @@ class HandlerLabDiskWatermark:
                     "scan_skipped",
                     "dead_cleanup_units",
                     "cleanup_units_status",
+                    "untold_keys",
                 }
             ),
             indent=2,

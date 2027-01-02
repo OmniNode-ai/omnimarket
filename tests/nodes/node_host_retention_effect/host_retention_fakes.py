@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -49,6 +50,14 @@ class FakeRunnerState:
         self.idle = idle
         self.flips_after = flips_after
         self.reads = 0
+
+    def mount_stats(
+        self, container: str, user: str, roots: Sequence[tuple[Path, str]]
+    ) -> subprocess.CompletedProcess[str]:
+        stats = [root.stat() for root, _ in roots]
+        return subprocess.CompletedProcess(
+            [], 0, "".join(f"{info.st_dev}:{info.st_ino}\n" for info in stats), ""
+        )
 
     def is_idle(self, container: str) -> bool | None:
         self.reads += 1
