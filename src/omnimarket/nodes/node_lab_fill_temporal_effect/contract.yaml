@@ -321,8 +321,8 @@ lane_queue:
   # The settings store record lane_queue_start_look switches it on, and is its only holder: keys enabled (boolean),
   # max_text_bytes (integer, bytes of one job text), max_look_milliseconds (integer, milliseconds from the hand-over
   # of a text to its row) and max_rows_file_bytes (integer, bytes of the row file). No value is written here, and
-  # while the record is not held whole, or enabled is false, the look is off and says so once. Set them with:
-  # onex settings set lane_queue_start_look <key> <value>.
+  # while the record is not held whole, or enabled is false, the look is off and says so once. Create the record with
+  # onex settings set lane_queue_start_look document '<json-object>' --actor <actor>
   start_look:
     # One line a start, under task_dir.
     rows_file: start-look.jsonl
