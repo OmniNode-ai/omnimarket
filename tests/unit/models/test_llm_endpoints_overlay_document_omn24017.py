@@ -60,3 +60,55 @@ def test_trailing_slash_is_stripped() -> None:
 def test_a_wrong_document_refuses(document: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         ModelLlmEndpointsOverlay.model_validate(document)
+
+
+def test_absent_endpoint_models_defaults_to_empty_dict() -> None:
+    overlay = ModelLlmEndpointsOverlay.model_validate(
+        {"schema_version": 1, "endpoint_urls": {"slot_a": VALID_URL}}
+    )
+    assert overlay.endpoint_models == {}
+
+
+def test_valid_endpoint_models_passes() -> None:
+    overlay = ModelLlmEndpointsOverlay.model_validate(
+        {
+            "schema_version": 1,
+            "endpoint_urls": {"slot_a": VALID_URL, "slot_b": "http://192.0.2.11:8101"},
+            "endpoint_models": {"slot_a": "model-a", "slot_b": "model-b"},
+        }
+    )
+    assert overlay.endpoint_models == {"slot_a": "model-a", "slot_b": "model-b"}
+
+
+def test_endpoint_models_unknown_slot_refused() -> None:
+    with pytest.raises(ValidationError, match="slot_unknown"):
+        ModelLlmEndpointsOverlay.model_validate(
+            {
+                "schema_version": 1,
+                "endpoint_urls": {"slot_a": VALID_URL},
+                "endpoint_models": {"slot_unknown": "model-a"},
+            }
+        )
+
+
+def test_endpoint_models_empty_value_refused() -> None:
+    with pytest.raises(ValidationError, match="slot_a"):
+        ModelLlmEndpointsOverlay.model_validate(
+            {
+                "schema_version": 1,
+                "endpoint_urls": {"slot_a": VALID_URL},
+                "endpoint_models": {"slot_a": ""},
+            }
+        )
+
+
+@pytest.mark.parametrize("value", ["model a", " model-a", "model-a ", "model\ta"])
+def test_endpoint_models_value_with_whitespace_refused(value: str) -> None:
+    with pytest.raises(ValidationError, match="slot_a"):
+        ModelLlmEndpointsOverlay.model_validate(
+            {
+                "schema_version": 1,
+                "endpoint_urls": {"slot_a": VALID_URL},
+                "endpoint_models": {"slot_a": value},
+            }
+        )
