@@ -116,6 +116,23 @@ def decide_host_disk(request: ModelHostDiskDecisionRequest) -> ModelHostDiskDeci
                 )
             )
             continue
+        if reading.jobs_unread:
+            alarms.append(
+                ModelHostDiskAlarm(
+                    host_name=host,
+                    kind=EnumHostDiskAlarmKind.JOBS_UNREAD,
+                    detail=(
+                        f"the work record of host {host} could not be read; "
+                        "no folder is judged by its job"
+                    ),
+                    floor_free_bytes=policy.floor_for(host),
+                    reading_age_seconds=age,
+                    reading_read_at=reading.read_at,
+                    idempotency_key=(
+                        f"{host}|{EnumHostDiskAlarmKind.JOBS_UNREAD}|{reading.read_at.isoformat()}"
+                    ),
+                )
+            )
         floor = policy.floor_for(host)
         volume_path = policy.volume_for(host)
         volume = next((v for v in reading.volumes if v.path == volume_path), None)

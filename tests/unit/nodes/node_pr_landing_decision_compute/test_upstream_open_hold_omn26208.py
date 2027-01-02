@@ -191,6 +191,35 @@ def test_a_new_head_read_from_the_blocker_ref_ends_the_hold() -> None:
     assert _workers(_tick(4, same.next_state, (held("4" * 40),))) == [HELD]
 
 
+def test_a_moved_upstream_still_gets_its_worker_after_a_tick_that_could_not_send() -> (
+    None
+):
+    """Red when the ended hold is dropped before a worker goes: the open ref holds again."""
+    state, _ = _ended_upstream_open(HELD)
+    moved = (
+        _pr(
+            HELD,
+            HEAD_1,
+            blocker_refs=(
+                ModelLandingBlockerRef(
+                    ref=UPSTREAM_REF, state="OPEN", head_sha="4" * 40
+                ),
+            ),
+        ),
+    )
+    busy = decide_landing(
+        ModelLandingFacts(
+            tick=3,
+            observed_at=START + timedelta(minutes=15),
+            state=state,
+            prs=moved,
+            load1=10_000.0,
+        )
+    )
+    assert _workers(busy) == []
+    assert _workers(_tick(4, busy.next_state, moved)) == [HELD]
+
+
 def test_the_hold_survives_the_state_being_stored_and_read_back() -> None:
     state, _ = _ended_upstream_open(HELD)
     stored = ModelLandingControllerState.model_validate_json(state.model_dump_json())

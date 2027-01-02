@@ -37,6 +37,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_
     OWNER_CONDITION,
     HandlerFailedRollAlarm,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_factory_job_follow import (
+    HandlerLabFactoryJobFollow,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate import (
     HandlerLabRollGate,
     scheduled_roll,
@@ -227,8 +230,8 @@ def create_handler(
         factory=FactoryImageReader(
             ctx,
             tags,
-            repository_name=str(factory["repository_name"]),
-            apply_namespaces=tuple(str(n) for n in factory["apply_namespaces"]),
+            repository_name=factory["repository_name"],
+            apply_namespaces=tuple(factory["apply_namespaces"]),
         ),
         pin_alarm=pin_alarm,
         image_commits=None if history is None else ImageCommitReader(ctx),
@@ -240,6 +243,7 @@ def create_handler(
         backup_gate=HandlerSchemaBackupGate(ctx=ctx, registry_root=registry_root),
         backup_alarm=backup_alarm,
         scheduled=scheduled,
+        factory_jobs=HandlerLabFactoryJobFollow(ctx=ctx),
     )
     namespace = reader.read(keys["namespace"])
     defaults = dict(_config_block("lab_rollout"))
