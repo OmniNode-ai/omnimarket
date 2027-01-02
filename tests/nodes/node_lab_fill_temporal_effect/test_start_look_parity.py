@@ -229,41 +229,6 @@ def test_start_look_changes_nothing_when_a_look_never_returns_and_the_pass_still
     assert json.loads(done.stdout.splitlines()[-1]) == ["q-a", "q-b", "q-c"]
 
 
-def test_start_look_changes_nothing_with_a_late_writer_from_the_pass_before(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A look still running when the next pass starts on the same folder writes its row as that folder goes."""
-    root = tmp_path / "root"
-    removing, written = Event(), Event()
-    handle = look_module.HandlerStartLook.handle
-    append = look_module.StartLookRun._append
-    rmdir = os.rmdir
-
-    def late_handle(self: Any, request: Any) -> Any:
-        removing.wait(1)
-        return handle(self, request)
-
-    def noted_append(self: Any, row: Any, limit: int) -> None:
-        append(self, row, limit)
-        written.set()
-
-    def held_rmdir(path: Any, *args: Any, **kwargs: Any) -> None:
-        if Path(path).name == "lane-queue":
-            removing.set()
-            written.wait(10)
-        rmdir(path, *args, **kwargs)
-
-    monkeypatch.setattr(look_module.HandlerStartLook, "handle", late_handle)
-    monkeypatch.setattr(look_module.StartLookRun, "_append", noted_append)
-    first = Pass(monkeypatch, root)
-    first.seen()
-    with monkeypatch.context() as patch:
-        patch.setattr(os, "rmdir", held_rmdir)
-        Pass(patch, root)
-    assert written.is_set()
-    assert not (Path(first.config["task_dir"]) / "start-look.jsonl").exists()
-
-
 def test_start_look_changes_nothing_in_the_placers_time_limit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

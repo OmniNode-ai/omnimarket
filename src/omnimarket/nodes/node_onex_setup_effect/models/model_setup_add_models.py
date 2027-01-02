@@ -52,6 +52,8 @@ class ModelSetupModelsAdded(BaseModel):
     saved: bool
     #: Stored, and no model's test failed.
     ok: bool
+    #: What the command said about the cloud (OMN-28737).
+    in_cloud: tuple[str, ...] = ()
     #: The key to offer for the cloud too; None when there is none to offer.
     for_cloud: ModelSetupCloudKey | None = None
 

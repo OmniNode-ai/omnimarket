@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28946
+title: "One named red required check runs as an orchestrator and reducer workflow with a delegated model step"
+summary: >-
+  A reducer node holds the state of one repair and refuses a step out of order or a try on the wrong route. An
+  orchestrator node reads the failure, picks the files, sends one code edit request per try (two on the lab route,
+  then one on the named Sonnet route), runs the named test, pushes, asks for one delegated reading and records the
+  outcome. A route that does not resolve ends the run by name, and equal lab and Sonnet route names are refused.
+  The declared on-demand command runs with the step service the node registers. No run on a live red check has been
+  made. The lab run criterion moved to a child ticket and is not delivered here.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28946-workflow
+    statement: One named red required check is repaired by a contract-declared reducer and orchestrator.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: a workflow generated from a contract holds state in a reducer node, decides the next step by rules, sends the model step as one delegation request, goes to Sonnet through delegation after two failed tries and records the outcome"
+evidence_requirements:
+  - kind: tests
+    description: Run the workflow's tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_red_check_repair -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28946-workflow
+    description: >-
+      State in the reducer, one request per try, the named Sonnet route after two failed tries and never a third lab
+      try, and every stop recorded by name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_red_check_repair -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28946-integration-proof
+    description: Run the workflow's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28946 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_red_check_repair -q --no-cov -n 0 -p no:randomly'
+        cwd: .

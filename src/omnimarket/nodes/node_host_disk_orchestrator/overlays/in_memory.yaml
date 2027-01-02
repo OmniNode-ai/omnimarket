@@ -6,6 +6,7 @@
 job_id: host_disk
 run_interval_seconds: 3600
 grace_seconds: 600
+schedule_enabled: true
 practice_mode: true
 result_deadline_seconds: 300
 alarm_channel: CEXAMPLE0001

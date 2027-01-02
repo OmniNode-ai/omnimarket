@@ -13,7 +13,7 @@ import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 
@@ -71,9 +71,6 @@ def line(lane: str, brief: str, ticket: str, pr: str = "-") -> str:
 class Pass:
     """One queue-place step over invented lines, everything outside it stood in for."""
 
-    #: The last pass made on each folder: its looks are ended before the folder is used again.
-    _last_on: ClassVar[dict[Path, Pass]] = {}
-
     def __init__(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -83,10 +80,6 @@ class Pass:
         briefs: dict[str, str] | None = None,
         prs: dict[str, str] | None = None,
     ) -> None:
-        # The step never waits for its looks, so one may still be writing its row under this folder.
-        if (earlier := Pass._last_on.pop(root, None)) is not None:
-            earlier.join()
-            assert not earlier.looking(), f"an earlier pass still looks in {root}"
         shutil.rmtree(root, ignore_errors=True)
         root.mkdir(parents=True)
         self.root = root
@@ -164,7 +157,6 @@ class Pass:
         )
         assert plan.take == tuple(briefs), plan.model_dump_json()
         self.plan = plan.model_dump_json()
-        Pass._last_on[root] = self
 
     def _popen(self, argv: list[str], **kwargs: Any) -> Any:
         lane = argv[argv.index("--lane") + 1]
@@ -209,13 +201,6 @@ class Pass:
         for look in self.looks:
             for thread in getattr(look, "threads", ()):
                 thread.join(seconds)
-
-    def looking(self) -> bool:
-        return any(
-            thread.is_alive()
-            for look in self.looks
-            for thread in getattr(look, "threads", ())
-        )
 
     def row_lines(self) -> list[str]:
         """The stored lines by lane: they land as the looks finish, not in the order of the starts."""

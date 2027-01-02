@@ -7,6 +7,7 @@ window has an error row and no passed or failed row: every cell is present, but
 no rung answered. An unresolved row is not a call.
 """
 
+import json
 import sys
 from datetime import timedelta
 
@@ -54,6 +55,29 @@ class HandlerRungEvalVerdict:
             ),
             exit_code=1 if failed or unanswered else 0,
         )
+
+    def receipt_answer(self, stdout: str) -> dict[str, object]:
+        """The answer in what ``onex delegate --json`` printed for one call.
+
+        A deployed-lane receipt keeps it at ``result.terminal_payload.payload``;
+        a flat receipt keeps it on ``result``.
+        """
+        for line in reversed(stdout.splitlines()):
+            if not line.startswith("{"):
+                continue
+            try:
+                receipt = json.loads(line)
+            except ValueError:
+                continue
+            result = receipt.get("result") if isinstance(receipt, dict) else None
+            if not isinstance(result, dict):
+                continue
+            terminal = result.get("terminal_payload")
+            payload = terminal.get("payload") if isinstance(terminal, dict) else None
+            for answer in (payload, result):
+                if isinstance(answer, dict) and "response" in answer:
+                    return answer
+        raise ValueError("onex delegate printed no receipt with a response")
 
     def exit_status(self, **fields: object) -> int:
         """The runner's call: report on stdout, notice on stderr, status returned.

@@ -15,6 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 class EnumConcordLedgerMode(StrEnum):
     RECORD = "record"
     CHECK = "check"
+    RECORD_WHEN_DUE = "record_when_due"
 
 
 class ModelConcordLedgerSettings(BaseModel):
@@ -106,6 +107,8 @@ class ModelConcordLedgerResult(BaseModel):
     missing: tuple[str, ...] = ()
     refused: tuple[str, ...] = ()
     error: str = ""
+    not_due: bool = False
+    """True when a pass of the same working folder started a short time ago, so nothing was read."""
 
 
 __all__ = [

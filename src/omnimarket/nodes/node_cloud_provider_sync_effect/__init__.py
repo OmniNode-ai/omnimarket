@@ -5,6 +5,7 @@
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
     HandlerCloudKeyAnswers,
     HandlerCloudKeyOffer,
+    HandlerCloudModelOrder,
     HandlerCloudProviderKeySave,
     HandlerCloudProviderList,
     HandlerCloudProviderModelsChange,
@@ -16,6 +17,7 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_pro
 __all__ = [
     "HandlerCloudKeyAnswers",
     "HandlerCloudKeyOffer",
+    "HandlerCloudModelOrder",
     "HandlerCloudProviderKeySave",
     "HandlerCloudProviderList",
     "HandlerCloudProviderModelsChange",

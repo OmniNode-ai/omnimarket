@@ -684,11 +684,11 @@ def _models_cloud_line(why: str) -> Callable[..., str]:
     """What ``onex models cloud`` says for one of its reasons (OMN-28737)."""
 
     def said(env: str, monkeypatch: pytest.MonkeyPatch, home: Path) -> str:
+        from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
+            EnumCloudSyncWhy,
+        )
         from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
             why_words,
-        )
-        from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
-            EnumCloudSyncWhy,
         )
 
         monkeypatch.setenv("HOME", str(home))
@@ -770,7 +770,7 @@ def test_customer_app_key_page_is_named_by_every_reason_of_models_cloud(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A reason that is added later and asks for a cloud key cannot leave out the page."""
-    from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
+    from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
         EnumCloudSyncWhy,
     )
 
