@@ -9,7 +9,7 @@ summary: >-
   landing bus tick node, node_pr_landing_bus_tick_effect. Each act step runs the declared act command at most once per
   action, using an intent mark and a done mark, so a pass whose worker dies is taken up by the next worker and no merge
   runs twice. The contract ships deciding only: act_enabled is false and act_argv is empty.
-delivers: ["AC3"]
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,8 @@ requirements:
         statement: "AC2: on a lab host the workflow decides the same as the Mac controller for three passes on the same snapshot -- falsifier: the compared decisions of any of the three passes differ with no named reason"
       - id: "AC3"
         statement: "AC3: the lane queue fill retires a line whose pull request is merged or closed at plan time, before it leases -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_gone_pr_lines.py fails at the merge base and passes on the change"
+      - id: "AC7"
+        statement: "AC7: isolated: the landing state mirror handler declares its runtime ownership and the change adds no ssh use above the effect bypass baseline -- falsifier: uv run pytest tests/validation/test_runtime_profile_contract_ownership.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -157,4 +159,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_effect_bypass_scan_effect -k landing_state_mirror -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-mirror-ownership-and-ssh-baseline"
+    description: >-
+      The runtime ownership declarations of every node contract, the landing state mirror's included, pass the ownership
+      test, and the effect bypass scan reads no count above its ceiling, ssh to lab hosts included.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/validation/test_runtime_profile_contract_ownership.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "command"
+        check_value: "env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_effect_bypass_scan_effect check --repository omnimarket --root . --baseline .onex_ratchets/effect_bypass_ceiling.yaml"
         cwd: "."

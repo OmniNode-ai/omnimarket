@@ -117,6 +117,8 @@ def _lab(tmp_path: Path, ticks: int) -> Path:
     _write(lab / "decisions.jsonl", "d\n" * ticks)
     _write(lab / "cost.jsonl", "c\n" * ticks)
     _write(lab / "state.json", json.dumps({"tick": ticks}))
+    _write(lab / "last-facts.json", json.dumps({"tick": ticks}))
+    _write(lab / "sidecar.json", json.dumps({"external_judged": {"tick": ticks}}))
     return lab
 
 
@@ -126,11 +128,15 @@ def test_only_the_new_bytes_of_the_append_files_are_pulled(tmp_path: Path) -> No
     _write(mac / "ticks.jsonl", "".join(TICK_LINE % n for n in range(1, 701)))
     _write(mac / "decisions.jsonl", "d\n" * 700)
     _write(mac / "state.json", json.dumps({"tick": 1}))
+    _write(mac / "last-facts.json", json.dumps({"tick": 700}))
     result = HandlerLandingStateMirror(_container(LabRunner(lab))).handle(
         _request(tmp_path)
     )
     assert result.exit_code == 0, result.reason
     assert (mac / "ticks.jsonl").read_bytes() == (lab / "ticks.jsonl").read_bytes()
+    assert json.loads((mac / "last-facts.json").read_text()) == {"tick": 900}
+    assert (mac / "sidecar.json").read_bytes() == (lab / "sidecar.json").read_bytes()
+    assert result.files["last-facts.json"] == result.files["sidecar.json"] == "replaced"
     assert (mac / "decisions.jsonl").read_bytes() == (
         lab / "decisions.jsonl"
     ).read_bytes()
