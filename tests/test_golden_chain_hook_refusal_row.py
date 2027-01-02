@@ -12,6 +12,9 @@ from omnimarket.models.error_normalizer import ModelErrorNormalizerFacts
 from omnimarket.nodes.node_hook_refusal_row_compute.handlers import (
     HandlerHookRefusalRowCompute,
 )
+from omnimarket.nodes.node_hook_refusal_row_compute.handlers.handler_hook_refusal_row import (
+    redact_detail,
+)
 from omnimarket.nodes.node_hook_refusal_row_compute.models import (
     ModelHookRefusalRowRequest,
     ModelHookRefusalRowResult,
@@ -75,5 +78,6 @@ def test_error_chain_hostile_text_is_neutralised_not_raised() -> None:
     )
     assert "\n" not in result.row
     assert "\r" not in result.row
-    assert result.detail == hostile  # OMN-27212: whole, never cut
+    assert result.detail == redact_detail(hostile)  # OMN-27212: whole, never cut
+    assert len(result.detail) > 200
     assert len(result.guard) <= 64

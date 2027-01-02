@@ -44,6 +44,9 @@ event_bus:
   - onex.evt.omnimarket.hook-refusal-row-built.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.hook-refusal-row-build.v1
+  on_demand:
+    command: node_hook_refusal_row_compute is built in process by the hook refusal recorder of OmniNode-ai/omniclaude (node_hook_refusal_record_effect) when a plugin hook refuses a call
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.hook-refusal-row-built.v1
 metadata:

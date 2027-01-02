@@ -7,7 +7,8 @@ Ported without a behaviour change from the omniclaude hook refusal recorder
 handling): one FRICTION row per refusal, keyed so a guard in a retry loop
 collapses to one row per class, lane and window. The rate-limit state, the
 ledger append and the lane resolution stay with the caller; this handler reads
-no clock, file or environment.
+no clock, file or environment. The detail is kept whole and not cut;
+secret-shaped spans are redacted first (OMN-27481).
 """
 
 import hashlib
@@ -20,6 +21,9 @@ from omnimarket.models.error_normalizer import (
 )
 from omnimarket.nodes.node_error_class_normalize_compute import (
     NodeErrorClassNormalizeCompute,
+)
+from omnimarket.nodes.node_hook_refusal_row_compute.handlers.secret_redactor_patterns import (
+    SECRET_PATTERNS,
 )
 from omnimarket.nodes.node_hook_refusal_row_compute.models import (
     ModelHookRefusalRowRequest,
@@ -37,13 +41,16 @@ SECRET_REPEAT_GUARD = "subagent_stop_secret_leak_guard.sh"
 
 # A refusal message quotes the refused command, and a refused command is
 # exactly the kind that carries a token: the redaction is deliberately blunt.
-_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+_TOKEN_SHAPES: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"\bsk-[A-Za-z0-9]{20,}"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+)
+_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    *_TOKEN_SHAPES,
     re.compile(r"(?i)\b(secret|token|password|api[_-]?key)\s*[=:]\s*\S+"),
 )
 # A path, URL or branch name is the instance, not the class: dropped whole,
@@ -60,10 +67,20 @@ def detail_cell(text: str) -> str:
     """*text*, whole, as one JSON string that can neither forge a column nor a row.
 
     OMN-27212, RULING 2026-12-06T22:19:23Z: a refusal's text is neither cut at a
-    length nor redacted. The pipe is written as its JSON escape and a newline as
-    ``\\n``, so ``json.loads`` of the cell returns the text exactly.
+    length. Secret-shaped spans are redacted first (OMN-27481). The pipe is
+    written as its JSON escape and a newline as ``\\n``, so ``json.loads`` of
+    the cell returns the text exactly.
     """
     return json.dumps(text).replace("|", "\\u007c")
+
+
+def redact_detail(text: str) -> str:
+    """Redact secret-shaped spans, keeping the rest of *text* whole."""
+    for pattern, replacement in SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    for pattern in _TOKEN_SHAPES:
+        text = pattern.sub("[redacted]", text)
+    return text
 
 
 def redact(text: str) -> str:
@@ -98,7 +115,7 @@ class HandlerHookRefusalRowCompute:
     def handle(self, request: ModelHookRefusalRowRequest) -> ModelHookRefusalRowResult:
         guard = redact(request.guard)[:MAX_GUARD_CHARS] or "unknown-guard"
         reason = normalise_reason(redact(request.reason))
-        detail = request.detail
+        detail = redact_detail(request.detail)
         repeated_secret = guard == SECRET_REPEAT_GUARD
         # The secret guard's retry budget is per session, never shared by two
         # sessions that both left their lane unresolved.
