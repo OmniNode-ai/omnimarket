@@ -13,7 +13,8 @@ runtime_profiles: []
 description: >
   Cuts the keys a call was made with out of what the server answered, a text or a whole JSON body: the key as it is,
   masked, sent as a number, or as JSON writes it with escapes. Every other word stays. The caller leaves out a very
-  short key, because it would cut ordinary words too. No I/O and no log.
+  short key, because it would cut ordinary words too. It also refuses, without naming it, a key with a
+  character that no API key can have, such as a line break inside (OMN-27629). No I/O and no log.
 
   The request holds keys. So the node has no topic, no route and no command, and its handler logs neither the request
   nor the result.
@@ -38,9 +39,12 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "Direct Python call, in the same process, by the text scrubbing that both call steps of node_llm_delegation_call_effect share, and by its call step for a local run (OMN-28736)."
+  external_trigger: "Direct Python call, in the same process, by the text scrubbing that both call steps of node_llm_delegation_call_effect share, and by its call step for a local run (OMN-28736). The CLI, the saving of a key and both call steps refuse an unusable key with it (OMN-27629)."
   callers:
+    - path: src/omnimarket/cli/cli_secret.py
+    - path: src/omnimarket/handlers/handler_model_keys.py
     - path: src/omnimarket/handlers/provider_secret_scrubbing.py
+    - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_inference_intent.py
     - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_llm_delegation_call.py
 
 descriptor:

@@ -22,7 +22,7 @@ from tests.nodes.node_own_computer_connect_effect.stand_ins import (
 
 pytestmark = pytest.mark.unit
 
-QUESTION = "Cloud tasks of this account will go to this computer first, and m will answer them. Connect?"
+QUESTION = "Cloud tasks of this account can go to this computer, and m will then answer them. Connect?"
 
 
 def _one_line(said: str) -> str:
@@ -39,20 +39,20 @@ def test_onex_connect_asks_first_and_remembers_the_yes_for_that_server_and_model
         assert QUESTION in _one_line(window.said)
         assert cloud.heard == []
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         assert cloud.offered() == ["m"]
         window.types("\x03")
         assert window.ends() == 0, window.said
         # The same server and model: no question, even without a terminal.
         again = Terminal("connect", "mine", "--model", "m")
-        assert again.reads("answers the cloud tasks"), again.said
+        assert again.reads("can answer with"), again.said
         assert "Connect?" not in again.said
         again.types("\x03")
         assert again.ends() == 0, again.said
         heard = len(cloud.heard)
         # Another model: asked again.
         other = Terminal("connect", "mine", "--model", "n")
-        assert other.reads("and n will answer them. Connect?"), other.said
+        assert other.reads("and n will then answer them. Connect?"), other.said
         other.types("n\n")
         other.ends()
         # The same name for another server: asked again.
@@ -88,7 +88,9 @@ def test_onex_connect_asks_first_and_sends_nothing_without_a_terminal(
         computer.save_server("mine", server.url, ["m"])
         run = Terminal("connect", terminal=False)
         assert run.ends() == 1
-        assert "no terminal to ask in" in _one_line(run.said)
+        said = _one_line(run.said)
+        assert "no terminal to ask in" in said
+        assert "Run onex --dev cloud connect in a terminal." in said
     assert cloud.heard == []
 
 
@@ -201,7 +203,7 @@ def test_onex_connect_asks_first_and_works_after_a_damaged_state_file(
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         window.types("\x03")
         assert window.ends() == int(fresh), window.said
         assert ("for up to 900 seconds" in window.said) is fresh

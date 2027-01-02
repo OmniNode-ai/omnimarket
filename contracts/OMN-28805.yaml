@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28805"
+title: "unit_slots is written and applied only to a serve that holds no test unit"
+summary: >-
+  The serve installer writes the number of test places into a serve's environment and restarts the serve only while the
+  serve holds no unit. A serve counts as holding one from before the unit runs until its receipt is published.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28805-idle-serves-only"
+    statement: "A lab host's new number of test places reaches a serve only while that serve holds no unit."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: isolated: unit_slots is written and applied only to a serve process that holds no test unit, and a serve that holds one keeps its number until it restarts by itself -- falsifier: a test applies the number to a serve holding a unit and the number changes"
+evidence_requirements:
+  - kind: "tests"
+    description: "Apply a written number to serves that hold a unit and to idle ones."
+    command: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28805-busy-serve-keeps-its-number"
+    description: >-
+      The setter writes unit_slots and the installer runs over the table it wrote. A serve holding a unit, by a child
+      process or by a held mark, keeps its number, also when the unit arrives after the installer's first reading; an
+      idle serve takes the new one. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28805-integration-proof"
+    description: "Run the installer's tests at the pushed revision on a lab worker. It binds no criterion."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28805 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."

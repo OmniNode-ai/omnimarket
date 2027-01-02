@@ -87,3 +87,6 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.demo-fanout-start.v1
+  on_demand:
+    command: the /onex:demo delegation skill dispatches node_demo_fanout_orchestrator; nothing schedules it
+    owner: OmniNode Platform Team

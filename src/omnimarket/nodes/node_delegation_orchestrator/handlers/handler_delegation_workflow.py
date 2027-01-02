@@ -7248,7 +7248,8 @@ class HandlerDelegationWorkflow:
         )
         # OMN-27599: routing says in its rationale that the tenant's connected
         # machine was away; a completed terminal repeats that as a scored rule
-        # that did not pass, so the answer does not stand in silence.
+        # that did not pass, so the answer does not stand in silence. A failed one
+        # cannot carry a rule when no model answered, so it says it in its reason.
         rule_evaluations = inputs.rule_evaluations
         rationale = (
             workflow.routing_decision.rationale
@@ -7300,7 +7301,9 @@ class HandlerDelegationWorkflow:
                 completion_tokens=served_output_tokens,
                 total_tokens=served_total_tokens,
                 fallback_to_claude=inputs.fallback_to_claude,
-                failure_reason=inputs.failure_reason,
+                failure_reason=inputs.failure_reason
+                if inputs.completed or not away
+                else f"{inputs.failure_reason}{OWN_MACHINE_AWAY_MARKER}{away}",
                 tokens_to_compliance=inputs.tokens_to_compliance,
                 compliance_attempts=inputs.compliance_attempts,
                 escalation_count=inputs.escalation_count,

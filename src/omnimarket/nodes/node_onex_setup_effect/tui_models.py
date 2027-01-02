@@ -48,6 +48,15 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine, Panel
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key import (
+    first_step,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_stored_status import (
+    HandlerSetupStoredStatus,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_undo_removal import (
+    with_cloud_lines,
+)
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     ModelSetupPickerProvider,
@@ -183,6 +192,7 @@ class SetupScreen(_TabbedScreen[None]):
     on the first cut with a provider list and key box here, "after enter api
     why this"). Providers and keys are Config's; this screen is only models."""
 
+    _stored_status = HandlerSetupStoredStatus()
     TAB = "model"
     HINT = "hint_add_models"
     NOTE = "#note"
@@ -408,24 +418,6 @@ class SetupScreen(_TabbedScreen[None]):
             ),
         )
 
-    def _as_stored(self, entry: ModelCatalogEntry, url: str) -> ModelCatalogEntry:
-        """A found model already set up shows its stored status, not "listed"."""
-        stored = next(
-            (
-                e
-                for e in self._selection.entries
-                if e.provider == entry.provider
-                and e.model_id == entry.model_id
-                and (e.server_url is None or e.server_url == _base(url))
-            ),
-            None,
-        )
-        if stored is None:
-            return entry
-        return entry.model_copy(
-            update={"status": stored.status, "status_reason": stored.status_reason}
-        )
-
     def _value(self, widget_id: str) -> str:
         return self.query_one(f"#{widget_id}", Input).value.strip()
 
@@ -571,7 +563,8 @@ class SetupScreen(_TabbedScreen[None]):
         if self._source() != wanted:  # the key, URL or provider changed meanwhile
             return
         self._tested_catalog = None
-        entries = [self._as_stored(e, wanted[1]) for e in entries]
+        kept, server = self._selection.entries, _base(wanted[1])
+        entries = [self._stored_status.handle(e, kept, server) for e in entries]
         self._accepted = accepted
         if isinstance(self, ProviderModelsScreen) and not accepted:
             self._show_rows([])
@@ -704,6 +697,8 @@ class SetupScreen(_TabbedScreen[None]):
 
         self._run(save)
 
+    #: What the page beneath says once this one is closed, for the toast goes.
+    ended: Text | None = None
     #: What the save said, carried to your model list.
     _saved_outcome: Text | str | None = None
 
@@ -1115,12 +1110,14 @@ class ProviderModelsScreen(SetupScreen):
                         url=url,
                     ),
                     self._runner,
+                    app.cloud_end,
                 )
                 if saved.problem:
                     self._note(saved.problem, "warning")
                     if saved.refused:  # nothing was added, so nothing is removed either
                         self._accepted = False
                     return
+            end = saved.in_cloud
             # Replacing a key writes the exact chosen list in one operation.
             if removed and not (key and chosen):
                 flags: tuple[str, ...] = ("--url", url) if url else ()
@@ -1128,13 +1125,19 @@ class ProviderModelsScreen(SetupScreen):
                 flags += tuple(part for m in removed for part in (flag, m))
                 if last:
                     flags += ("--allow-last",)
-                code, _, _ = await self._runner.capture(
+                code, _, err = await self._runner.capture(
                     ("models", "remove", provider, *flags)
                 )
                 if code:
-                    self._note(_say("add_save_retry"), "warning")
+                    self._note(
+                        with_cloud_lines(
+                            Text(_say("add_save_retry"), _style("warning")),
+                            end.lines,
+                        )
+                    )
                     self._accepted = False
                     return
+                end = app.cloud_end.handle(err, end)
             selection = await app.load_selection()
             if (
                 removed
@@ -1149,22 +1152,24 @@ class ProviderModelsScreen(SetupScreen):
                 )
             app.refresh_status_soon()
             app.read_usage_again()
-            in_cloud: tuple[Text, ...] = ()
             if saved.failures:
-                app.notify(
-                    _say("add_failed_test", model=", ".join(saved.failures)),
-                    severity="warning",
-                )
+                ended = _say("add_failed_test", model=", ".join(saved.failures))
+                app.notify(ended, severity="warning")
             else:
-                changed = ", ".join((*models, *removed)) or self._provider()
-                app.toast(_say("key_saved", models=changed), "success")
+                changed = ", ".join((*models, *removed)) or provider
+                ended = _say("key_saved", models=changed)
+                app.toast(ended, "success")
+            if end.lines:
+                self.ended = with_cloud_lines(Text(ended), end.lines)
+            in_cloud = tuple(map(Text, end.lines))
             if saved.for_cloud:  # the key that was typed here (OMN-27629 AC16)
-                in_cloud = await app.offer_in_cloud((saved.for_cloud,), self._note)
+                in_cloud += await app.offer_in_cloud((saved.for_cloud,), self._note)
+            await app.computer_on_page()
             self.dismiss(None)
             if models and not saved.failures and app.kept_task is None:
                 app.change_page(partial(self._on_to_models, app, in_cloud))
-            elif _say("in_cloud_sign_in") in [line.plain for line in in_cloud]:
-                app.toast(_say("in_cloud_sign_in"), "info")  # no toast has said it yet
+            elif (first := first_step()) in [t.plain for t in in_cloud]:
+                app.toast(first, "info")  # no toast has said it yet
         except Exception:
             self._accepted = False
             self._note(_say("add_save_retry"), "warning")

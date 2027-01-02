@@ -115,8 +115,8 @@ config:
     # The primary outcome judges tickets first claimed at least this long ago in both arms, so a ticket that has not had time to merge and run its reopen window never decides it.
     maturity_days: 14
     # The primary outcome's cohort: tickets first claimed from the adoption until this instant (the intake) and at least maturity_days old. Fixed now, so no later ticket joins it
-    # and the report's age changes only how many of the cohort have resolved.
-    intake_end: "2027-01-04T00:00:00Z"
+    # and the report's age changes only how many of the cohort have resolved. Moved from 4 January 2027 because no new ticket was dealt to the control after that moment (OMN-28873), so later tickets have no partner and do not join the comparison.
+    intake_end: "2026-12-31T17:53:48Z"
     # The instant the lane brief that writes arm= cells was running on the hosts that place lanes (the install row of its pull request), recorded here by the change that sets it.
     # Null until then: no ticket is put in an arm and the comparison states `not-installed`. Tickets first claimed between adoption_at and it were in neither the baseline nor an arm.
     # Recorded 2026-12-21: the true instant of the first real labelled lab start, never inferred or backdated. It is the CLAIM row of lane rsdarmproof-0320 (ticket OMN-26938,
