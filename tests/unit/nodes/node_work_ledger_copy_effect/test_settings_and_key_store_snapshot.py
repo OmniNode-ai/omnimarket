@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
     DailyReporter,
@@ -115,6 +116,7 @@ class _Lab:
         ssh.write_text(
             '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\nshift\n'
             'if [ "$1" = hostname ]; then echo "$FAKE_TARGET"; exit 0; fi\n'
+            'if [ "$1" = "hostname -I" ]; then echo "$FAKE_ADDRESSES"; exit "$FAKE_ADDRESS_EXIT"; fi\n'
             'exec sh -c "$1"\n'
         )
         for path in (kubectl, ssh):
@@ -127,6 +129,8 @@ class _Lab:
         monkeypatch.setenv("FAKE_STATE", str(self.state_file))
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         monkeypatch.setenv("FAKE_TARGET", "second-host")
+        monkeypatch.setenv("FAKE_ADDRESSES", "192.0.2.20 2001:db8::20 ")
+        monkeypatch.setenv("FAKE_ADDRESS_EXIT", "0")
         self.state: dict[str, object] = {
             "node": "holder-node",
             "tables": {"public.a": 3, "public.b": 0},
@@ -153,11 +157,12 @@ class _Lab:
                 "settings_store": {"pod": "settings-pg-0"},
                 "key_store_dev": {"pod": "keys-dev-pg-0"},
                 "key_store_stability": {"pod": "keys-stab-pg-0"},
+                "cluster_copy_hosts": ["cluster-copy-host"],
                 **more,
             }
         )
 
-    def run(self, run_id: str = RUN) -> ModelStoreSnapshotResult:
+    def run(self, run_id: str = RUN, **more: object) -> ModelStoreSnapshotResult:
         self.state_file.write_text(json.dumps(self.state))
         lab = self
 
@@ -168,7 +173,7 @@ class _Lab:
                 lab.rows.append(reporter.stores_row(result, datetime.now(UTC)))
 
         handler = HandlerWorkLedgerStoreSnapshot(
-            dumps=KubeStoreDumps(self.settings()),
+            dumps=KubeStoreDumps(self.settings(**more)),
             reporter=Reporter(),
             min_free_bytes=1,
         )
@@ -334,6 +339,117 @@ def test_a_store_cannot_be_left_out_of_the_overlay(lab: _Lab) -> None:
     body.pop("key_store_stability")
     with pytest.raises(ValueError, match="key_store_stability"):
         ModelDailyStoreDumps.model_validate(body)
+
+
+# --- no store copy on a machine that holds a copy of the cluster database (OMN-27588) ------------------------------
+
+
+def _assert_refused_without_a_copy(lab: _Lab, result: ModelStoreSnapshotResult) -> None:
+    assert lab.outcomes(result) == dict.fromkeys(
+        LAB_STORES, "store-refused-cluster-copy"
+    )
+    assert result.alert
+    # refused before anything is made on the target, the space read's mkdir included
+    assert not lab.directory.exists()
+    assert "pg_dump" not in lab.log.read_text()
+
+
+@pytest.mark.parametrize(
+    "declared", ["second-host", "Second-Host.example.invalid", "second-host."]
+)
+def test_store_copy_colocation_refuses_a_target_named_as_a_cluster_copy_host(
+    lab: _Lab, declared: str
+) -> None:
+    result = lab.run(cluster_copy_hosts=["another-host", declared])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_refuses_a_target_declared_by_its_address(
+    lab: _Lab,
+) -> None:
+    result = lab.run(ssh_target="copier@192.0.2.9", cluster_copy_hosts=["192.0.2.9"])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_refuses_when_the_setting_names_no_machine(
+    lab: _Lab,
+) -> None:
+    result = lab.run(cluster_copy_hosts=[])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_allows_a_target_that_holds_no_cluster_copy(
+    lab: _Lab,
+) -> None:
+    result = lab.run(cluster_copy_hosts=["another-host", "192.0.2.9"])
+    assert lab.outcomes(result) == dict.fromkeys(LAB_STORES, "store-verified")
+
+
+@pytest.mark.parametrize(
+    "declared",
+    ["192.0.2.20", "2001:db8::20", "2001:0DB8:0000:0000:0000:0000:0000:0020"],
+)
+def test_store_copy_colocation_refuses_a_target_listed_by_address_and_reached_by_name(
+    lab: _Lab, declared: str
+) -> None:
+    result = lab.run(cluster_copy_hosts=[declared])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_refuses_a_target_listed_by_the_name_it_reports(
+    lab: _Lab,
+) -> None:
+    result = lab.run(ssh_target="copier@192.0.2.30", cluster_copy_hosts=["second-host"])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_reads_a_long_destination_name_as_the_listed_short_one(
+    lab: _Lab,
+) -> None:
+    result = lab.run(
+        ssh_target="copier@Store-Alias.example.invalid",
+        cluster_copy_hosts=["store-alias"],
+    )
+    _assert_refused_without_a_copy(lab, result)
+
+
+@pytest.mark.parametrize(("addresses", "code"), [("", "0"), ("192.0.2.20", "1")])
+def test_store_copy_colocation_makes_no_copy_when_the_addresses_are_unread(
+    lab: _Lab, monkeypatch: pytest.MonkeyPatch, addresses: str, code: str
+) -> None:
+    monkeypatch.setenv("FAKE_ADDRESSES", addresses)
+    monkeypatch.setenv("FAKE_ADDRESS_EXIT", code)
+    result = lab.run()
+    assert lab.outcomes(result) == dict.fromkeys(LAB_STORES, "store-unread")
+    assert result.alert
+    assert not lab.directory.exists()
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        "",
+        " ",
+        " second-host",
+        "copier@second-host",
+        "192.0.2.20/24",
+        "[2001:db8::20]",
+        "second-host:22",
+        "192.0.2.20:5432",
+    ],
+)
+def test_store_copy_colocation_refuses_a_setting_entry_that_names_no_machine(
+    lab: _Lab, declared: str
+) -> None:
+    with pytest.raises(ValidationError):
+        lab.settings(cluster_copy_hosts=[declared])
+
+
+def test_store_copy_colocation_setting_is_dumped_only_when_it_names_a_machine(
+    lab: _Lab,
+) -> None:
+    assert "cluster_copy_hosts" not in lab.settings(cluster_copy_hosts=[]).model_dump()
+    assert lab.settings().model_dump()["cluster_copy_hosts"] == ("cluster-copy-host",)
 
 
 # --- the workflow server's SQLite file (OMN-18944) -----------------------------------------------------------------

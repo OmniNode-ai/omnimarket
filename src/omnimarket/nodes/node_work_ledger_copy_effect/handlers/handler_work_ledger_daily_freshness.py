@@ -90,6 +90,12 @@ class HandlerWorkLedgerDailyFreshness:
             return end(EnumFreshnessOutcome.STALE, newest)
         return end(EnumFreshnessOutcome.FRESH, newest)
 
+    def _why_none_verified(self) -> str:
+        try:
+            return self._store.why_none_verified()
+        except CopyStepError as exc:
+            return f"the step could not be read: {exc}"
+
     def _judge(self, now: datetime) -> ModelFreshnessResult:
         try:
             newest = self._store.newest_verified()
@@ -105,7 +111,7 @@ class HandlerWorkLedgerDailyFreshness:
                 outcome=EnumFreshnessOutcome.NONE_VERIFIED,
                 newest_verified=None,
                 age_seconds=None,
-                detail="the store holds no verified copy",
+                detail=f"the store holds no verified copy: {self._why_none_verified()}",
             )
         taken = datetime.strptime(newest, _STAMP).replace(tzinfo=UTC)
         age = now - taken

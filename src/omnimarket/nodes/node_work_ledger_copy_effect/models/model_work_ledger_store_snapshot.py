@@ -9,11 +9,13 @@ environment already carries.
 
 from __future__ import annotations
 
+import ipaddress
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Annotated, Any
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -39,6 +41,7 @@ class EnumStoreOutcome(StrEnum):
     VERIFIED = "store-verified"
     NOT_DECLARED = "store-not-declared"
     REFUSED_SHARED_NODE = "store-refused-shared-node"
+    REFUSED_CLUSTER_COPY = "store-refused-cluster-copy"
     REFUSED_LOW_SPACE = "store-refused-low-space"
     UNREAD = "store-unread"
     DUMP_FAILED = "store-dump-failed"
@@ -84,6 +87,12 @@ class ModelSqliteStore(BaseModel):
     )
 
 
+def _bare_host(value: str) -> str:
+    if ":" in value:
+        ipaddress.ip_address(value)
+    return value
+
+
 class ModelDailyStoreDumps(BaseModel):
     """Where the stores run and where their dumps go. No key names a login."""
 
@@ -95,6 +104,17 @@ class ModelDailyStoreDumps(BaseModel):
     namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     # the second lab host: it must not be the node that runs a store's pod
     ssh_target: str = Field(min_length=1)
+    # every machine that holds a copy of the lab cluster's database, by host name or address (OMN-27588). No store
+    # copy goes to one of them. Empty, no target can be judged and every store is refused.
+    # an entry is a bare host name or address: any other spelling would match no machine, so it is refused at load
+    cluster_copy_hosts: tuple[
+        Annotated[
+            str,
+            StringConstraints(pattern=r"^[A-Za-z0-9._:-]+$"),
+            AfterValidator(_bare_host),
+        ],
+        ...,
+    ] = ()
     directory: str = Field(min_length=1)
     keep: int = Field(ge=1)
     min_free_bytes: int = Field(ge=1)
@@ -112,6 +132,8 @@ class ModelDailyStoreDumps(BaseModel):
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
+        if not data.get("cluster_copy_hosts"):
+            data.pop("cluster_copy_hosts", None)
         if data.get("temporal_store") is None:
             data.pop("temporal_store", None)
         return data

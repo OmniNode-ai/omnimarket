@@ -131,6 +131,12 @@ class KubeStoreDumps:
     def _sqlite(self, store: str) -> ModelSqliteStore | None:
         return self._s.temporal_store if store == SQLITE_STORE else None
 
+    def cluster_copy_hosts(self) -> tuple[str, ...]:
+        return self._s.cluster_copy_hosts
+
+    def target_destination(self) -> str:
+        return self._s.ssh_target
+
     # -- command building -------------------------------------------------
     def _kube(self, *args: str, namespace: str | None = None) -> str:
         """One shell command that runs kubectl with ``args``, in the Postgres stores' namespace unless named."""
@@ -194,6 +200,14 @@ class KubeStoreDumps:
         if not name:
             raise CopyStepError("target", "the second host's name could not be read")
         return name
+
+    def target_addresses(self) -> tuple[str, ...]:
+        addresses = tuple(self._on_target("target-address", "hostname -I").split())
+        if not addresses:
+            raise CopyStepError(
+                "target-address", "the second host's addresses could not be read"
+            )
+        return addresses
 
     def free_bytes(self) -> int:
         directory = shlex.quote(self._s.directory)

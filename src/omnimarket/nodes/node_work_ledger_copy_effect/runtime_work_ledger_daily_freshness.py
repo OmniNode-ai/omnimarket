@@ -75,6 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status": result.outcome.value,
             "newest_verified": result.newest_verified,
             "alert": result.alert,
+            "detail": result.detail,
             "stores": {s.store: s.outcome.value for s in result.stores},
         },
     )

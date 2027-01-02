@@ -51,6 +51,15 @@ class ProtocolStoreDumps(Protocol):
 
     def target_host(self) -> str: ...
 
+    def target_destination(self) -> str:
+        """The second host as the setting spells it."""
+
+    def target_addresses(self) -> tuple[str, ...]:
+        """The addresses the second host holds; ``CopyStepError`` if unreadable."""
+
+    def cluster_copy_hosts(self) -> tuple[str, ...]:
+        """The machines the setting says hold a copy of the cluster database; empty when it names none."""
+
     def free_bytes(self) -> int: ...
 
     def dump(self, store: str, run_id: str) -> ModelStoreManifest: ...
@@ -176,6 +185,9 @@ class ProtocolDailyReplicator(Protocol):
 class ProtocolDailyVerifiedStore(Protocol):
     def newest_verified(self) -> str | None:
         """The run id of the newest copy that was restored and matched its manifest, or None."""
+
+    def why_none_verified(self) -> str:
+        """The step that left the store without a verified copy; ``CopyStepError`` if unreadable."""
 
 
 class ProtocolStoreVerifiedMarkers(Protocol):
