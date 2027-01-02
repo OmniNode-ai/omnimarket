@@ -1099,24 +1099,22 @@ def _report(
             f"    - {'declared fork skip: ' * (g in FORK_SKIPPABLE_GATE_JOBS)}{g}: {row}"
         )
     lines.append(f"  test matrix: {matrix_state}")
-    if strict_failures:
-        lines.append(f"  strict-gate failures: {', '.join(strict_failures)}")
-    if skippable_failures:
-        lines.append(f"  skippable-gate failures: {', '.join(skippable_failures)}")
-    if sweep_failures:
-        lines.append(f"  default-deny sweep failures: {', '.join(sweep_failures)}")
-    if sweep_running:
-        lines.append(
-            "  default-deny sweep rows still running (PENDING, re-polled): "
-            + ", ".join(sweep_running)
-        )
-    if gate_missing_or_pending:
-        lines.append(f"  gates missing/pending: {', '.join(gate_missing_or_pending)}")
-    if provisional_own_cancellations:
-        lines.append(
-            "  own-job cancellations awaiting the newer run: "
-            + ", ".join(provisional_own_cancellations)
-        )
+    for label, names in (
+        ("  strict-gate failures: ", strict_failures),
+        ("  skippable-gate failures: ", skippable_failures),
+        ("  default-deny sweep failures: ", sweep_failures),
+        (
+            "  default-deny sweep rows still running (PENDING, re-polled): ",
+            sweep_running,
+        ),
+        ("  gates missing/pending: ", gate_missing_or_pending),
+        (
+            "  own-job cancellations awaiting the newer run: ",
+            provisional_own_cancellations,
+        ),
+    ):
+        if names:
+            lines.append(label + ", ".join(names))
     lines.append(
         "  NOTE: the in-run layers above (1-3) summarize ci.yml jobs ONLY; "
         f"{len(EXPECTED_EXTERNAL_CONTEXTS)} contexts from OTHER workflow files "
@@ -1199,52 +1197,54 @@ def _skip_partition_key(raw: dict[str, object]) -> tuple[str, str]:
 
 def drop_superseded_skips(
     check_runs: list[dict[str, object]],
+    workflow_runs: list[dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     """Drop ``skipped`` rows for names that also carry a non-skipped row (OMN-18062).
 
     MECHANISM this closes, measured on onex_change_control#8709 (2026-09-08): a
-    ``gh pr edit`` of the PR body fires a SECOND ``pull_request`` run of a
-    workflow whose ``types:`` include ``edited``. A job in that run whose own
-    ``if:`` excludes ``edited`` is SKIPPED, and GitHub writes a FRESH check-run
-    with conclusion ``skipped`` onto the same, unchanged head SHA where that
-    very job reported ``success`` 64 seconds earlier. Latest-wins resolution
-    picks the skip, :data:`EXTERNAL_GOOD_CONCLUSIONS` admits only ``success``,
-    and ``CI Summary`` fails closed on a head nothing regressed on. Re-running
-    ``CI Summary`` cannot clear it — the skip is and stays the newest row for
-    that name — so only a new head SHA can, and every lane that edits a PR body
-    (OCC autobind stamps, union-resolves) pays a re-push cycle. This repo is
-    exposed through the same door: ``call-reject-skip.yml``,
-    ``pr-title-check.yml``, ``main-target-guard.yml``, ``non-dev-base-guard.yml``
-    all carry ``edited`` in their ``pull_request`` ``types:``.
-
-    A ``skipped`` row is evidence about a WORKFLOW RUN — a job's ``if:`` was
-    false for that run's event — not about the head. When a non-skipped row for
-    the same name exists on the same head, that row is the verdict about the
-    head and the skip is a re-trigger artifact.
+    ``gh pr edit`` fires a SECOND ``pull_request`` run, a job whose ``if:``
+    excludes ``edited`` is SKIPPED there, and that newest row sits on the same
+    head where the job reported ``success``. A ``skipped`` row is evidence about
+    a WORKFLOW RUN, not about the head, so a non-skipped row for the same name
+    on the same head is the verdict.
 
     What this deliberately does NOT relax:
 
-    * ``skipped`` with **no** non-skipped row for that name still stands and
-      still fails closed — a producer whose ``if:`` was false for the whole life
-      of the head never ran, which is exactly the skip-as-pass vector
-      (OMN-15057 / OMN-14854) the strict external bar exists for.
-    * A ``failure`` (or ``cancelled``) after a ``success`` still wins on
-      recency — a failure IS a verdict about the head.
-    * A still-running row is non-skipped, so a later skip can never suppress
-      PENDING into a stale green.
-    * A skip on a DIFFERENT head SHA. Supersession is partitioned by
-      ``(name, head_sha)``, not by name alone — see
-      :func:`_skip_partition_key`.
+    * A ``skipped`` with no other row for its name fails closed (OMN-15057).
+    * A later ``failure`` or ``cancelled`` still wins on recency, and a
+      still-running row is non-skipped, so PENDING never turns stale green.
+    * A matrix ``(python)`` leg supersedes a skip of its own workflow only.
+    * A skip on a DIFFERENT head SHA: see :func:`_skip_partition_key`.
     """
 
-    ran = {_skip_partition_key(r) for r in check_runs if not _is_skipped_row(r)}
+    flows = {_run_int(r, "id"): _run_int(r, "workflow_id") for r in workflow_runs or ()}
     # OMN-26815: a caller that ran writes only ``<caller> / <job>`` rows.
-    # OMN-27895: a matrix job that ran writes only ``<job> (python)``.
-    ran |= {(re.split(r" / | \(python\)", n)[0], h) for n, h in ran}
+    # OMN-27895: a matrix job that ran writes only ``<job> (python)``; an unread
+    # workflow is filed under the leg name, which no skipped row asks for.
+    ran = {
+        entry
+        for r in check_runs
+        if not _is_skipped_row(r)
+        for name, head in [_skip_partition_key(r)]
+        for entry in (
+            (name, head, None),
+            (name.partition(" / ")[0], head, None),
+            (
+                name.partition(" (python)")[0],
+                head,
+                flows.get(check_run_workflow_run_id(r)) or name,
+            ),
+        )
+    }
     return [
-        raw
-        for raw in check_runs
-        if not (_is_skipped_row(raw) and _skip_partition_key(raw) in ran)
+        r
+        for r in check_runs
+        if not _is_skipped_row(r)
+        or not ran
+        & {
+            (*(key := _skip_partition_key(r)), None),
+            (*key, flows.get(check_run_workflow_run_id(r))),
+        }
     ]
 
 
@@ -1715,22 +1715,22 @@ def evaluate_external(
             failures.append(name)
 
     lines = [f"External contexts asserted: {len(expected)}"]
-    if failures:
-        lines.append(f"  external-context failures: {', '.join(sorted(failures))}")
-    if missing:
-        lines.append(
-            f"  external-context missing/pending: {', '.join(sorted(missing))}"
-        )
-    if provisional:
+    for label, names in (
+        ("  external-context failures: ", failures),
+        ("  external-context missing/pending: ", missing),
         # Distinct from the line above on purpose: "pending because a red is
         # about to be replaced by an automatic re-run" and "pending because
         # nothing has started" are different diagnoses of a wedged PR, and one
         # line reads the same for both.
-        lines.append(
+        (
             "  external contexts awaiting an automatic replacement (cancelled, "
             "or failed or skipped inside the re-run window, or their workflow is "
-            "running again on this head): " + ", ".join(sorted(provisional))
-        )
+            "running again on this head): ",
+            provisional,
+        ),
+    ):
+        if names:
+            lines.append(label + ", ".join(sorted(names)))
 
     if failures:
         return EXIT_FAILURE, "\n".join(lines)
@@ -1936,7 +1936,7 @@ def evaluate_external_sweep(
     ]
     rows = [
         raw
-        for raw in drop_superseded_skips(pr_rows)
+        for raw in drop_superseded_skips(pr_rows, workflow_runs)
         if str(raw.get("name") or "") not in accounted
         and check_run_workflow_run_id(raw) not in own_run_ids
     ]

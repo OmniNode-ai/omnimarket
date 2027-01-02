@@ -1661,6 +1661,26 @@ def test_drop_superseded_skips_is_per_name() -> None:
     assert drop_superseded_skips(rows) == rows
 
 
+_MATRIX_JOB = "CodeQL Security Analysis"
+_MATRIX_LEG = f"{_MATRIX_JOB} (python)"
+_SECURITY_SCANNING = 257507947
+
+
+def _run_row(
+    name: str, run_id: int, job_id: int, *, conclusion: str, completed_at: str = ""
+) -> dict[str, object]:
+    return {
+        **_check_run(name, conclusion=conclusion),
+        "id": job_id,
+        "completed_at": completed_at,
+        "html_url": f"https://github.com/o/r/actions/runs/{run_id}/job/{job_id}",
+    }
+
+
+def _runs(*ids: int, workflow_id: int = _SECURITY_SCANNING) -> list[dict[str, object]]:
+    return [{"id": i, "workflow_id": workflow_id, "event": "pull_request"} for i in ids]
+
+
 @pytest.mark.parametrize(
     ("leg", "expected"),
     [("success", EXIT_SUCCESS), ("failure", EXIT_FAILURE)],
@@ -1671,12 +1691,33 @@ def test_skipped_matrix_caller_is_superseded_by_its_leg(
     """omnimarket#9885: a draft-time skip of the matrix job must not outlive its leg."""
 
     rows = [
-        _check_run("CodeQL Security Analysis", conclusion="skipped"),
-        _check_run("CodeQL Security Analysis (python)", conclusion=leg),
+        _run_row(_MATRIX_JOB, 1, 10, conclusion="skipped"),
+        _run_row(_MATRIX_LEG, 2, 20, conclusion=leg),
     ]
-    assert drop_superseded_skips(rows) == rows[1:]
-    code, report = evaluate_external_sweep(rows, expected=())
+    assert drop_superseded_skips(rows, _runs(1, 2)) == rows[1:]
+    code, report = evaluate_external_sweep(rows, expected=(), workflow_runs=_runs(1, 2))
     assert code == expected, report
+
+
+@pytest.mark.parametrize(
+    "workflow_runs",
+    [_runs(1) + _runs(2, workflow_id=1), _runs(1), _runs(2), [], None],
+    ids=["other-workflow", "leg-unread", "skip-unread", "none-read", "no-index"],
+)
+def test_skipped_matrix_caller_stands_beside_a_leg_of_another_workflow(
+    workflow_runs: list[dict[str, object]] | None,
+) -> None:
+    """A leg speaks only for its own workflow; an unread workflow speaks for none."""
+
+    rows = [
+        _run_row(_MATRIX_JOB, 1, 10, conclusion="skipped"),
+        _run_row(_MATRIX_LEG, 2, 20, conclusion="success"),
+    ]
+    code, report = evaluate_external_sweep(
+        rows, expected=(), workflow_runs=workflow_runs
+    )
+    assert code == EXIT_FAILURE, report
+    assert f"{_MATRIX_JOB} (skipped)" in report
 
 
 @pytest.mark.parametrize(
@@ -1694,6 +1735,82 @@ def test_skipped_matrix_caller_still_stands_without_a_declared_leg(
     rows: list[dict[str, object]],
 ) -> None:
     assert drop_superseded_skips(rows) == rows
+
+
+# Security Scanning rows recorded from five pull request heads on 2 January: the
+# run ids, job ids, conclusions and completion times are as GitHub wrote them.
+# On #9937 and #9909 the draft-event run was cancelled and wrote no job.
+_RECORDED_MATRIX_HEADS: dict[str, tuple[list[dict[str, object]], tuple[int, ...]]] = {
+    "9886": (
+        [
+            _run_row(
+                _MATRIX_JOB,
+                53218977844,
+                164804958035,
+                conclusion="skipped",
+                completed_at="2027-01-01T23:52:05Z",
+            ),
+            _run_row(_MATRIX_LEG, 53218991596, 164804904796, conclusion="success"),
+        ],
+        (53218977844, 53218991596),
+    ),
+    "9962": (
+        [
+            _run_row(
+                _MATRIX_JOB,
+                53209848602,
+                164776004728,
+                conclusion="skipped",
+                completed_at="2027-01-01T22:32:04Z",
+            ),
+            _run_row(_MATRIX_LEG, 53209862969, 164792820156, conclusion="success"),
+        ],
+        (53209848602, 53209862969),
+    ),
+    "9937": (
+        [_run_row(_MATRIX_LEG, 53218596813, 164803706614, conclusion="success")],
+        (53218583031, 53218596813),
+    ),
+    "9909": (
+        [_run_row(_MATRIX_LEG, 53218667416, 164803927649, conclusion="success")],
+        (53218652808, 53218667416),
+    ),
+    "9439": (
+        [
+            _run_row(
+                _MATRIX_JOB,
+                53128452919,
+                164519296557,
+                conclusion="skipped",
+                completed_at="2027-01-01T10:55:02Z",
+            ),
+            _run_row(_MATRIX_LEG, 53218562688, 164803557177, conclusion="success"),
+        ],
+        (53128452919, 53218562688),
+    ),
+}
+
+
+@pytest.mark.parametrize("pr", sorted(_RECORDED_MATRIX_HEADS))
+def test_skipped_matrix_caller_recorded_head_passes(pr: str) -> None:
+    rows, run_ids = _RECORDED_MATRIX_HEADS[pr]
+    code, report = evaluate_external_sweep(
+        rows, expected=(), workflow_runs=_runs(*run_ids)
+    )
+    assert code == EXIT_SUCCESS, report
+
+
+@pytest.mark.parametrize("pr", sorted(_RECORDED_MATRIX_HEADS))
+def test_skipped_matrix_caller_recorded_head_with_a_red_leg_fails(pr: str) -> None:
+    rows, run_ids = _RECORDED_MATRIX_HEADS[pr]
+    red = [
+        {**r, "conclusion": "failure"} if r["name"] == _MATRIX_LEG else r for r in rows
+    ]
+    code, report = evaluate_external_sweep(
+        red, expected=(), workflow_runs=_runs(*run_ids)
+    )
+    assert code == EXIT_FAILURE, report
+    assert f"{_MATRIX_LEG} (failure)" in report
 
 
 # --------------------------------------------------------------------------- #
