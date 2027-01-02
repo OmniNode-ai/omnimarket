@@ -75,7 +75,7 @@ chains:
         handler: node_llm_delegation_call_effect.HandlerTenantInferenceIntent
         topic: onex.evt.omnibase-infra.inference-response.v1
       - name: terminal_projection
-        handler: node_projection_delegation.HandlerProjectionDelegation
+        handler: node_projection_delegation.DelegationProjectionWriter
         topic: onex.evt.omnibase-infra.delegation-completed.v1
 
   # OMN-12660: WS-G — Error chain D3 (cloud tier routing regression guard)
@@ -219,8 +219,8 @@ chains:
       - compliance_attempts
     stages:
       - name: delegation_completed
-        handler: node_projection_delegation.HandlerProjectionDelegation
+        handler: node_projection_delegation.DelegationProjectionWriter
         topic: onex.evt.omnibase-infra.delegation-completed.v1
       - name: delegation_events_row
-        handler: node_projection_delegation.HandlerProjectionDelegation
+        handler: node_projection_delegation.DelegationProjectionWriter
         table: delegation_events

@@ -301,3 +301,30 @@ class TestRegistryIntegrationWithSweep:
         assert result.overall_status == EnumSweepStatus.PASS
         assert result.chains_total == 14
         assert result.chains_passed == 14
+
+
+@pytest.mark.unit
+def test_every_stage_handler_is_routed_by_its_node_contract() -> None:
+    """A stage names its owner as `node_x.Class`; the contract must route it.
+
+    The program board joins the two on `handler_routing.handlers[]`. A name the
+    contract no longer routes is a chain whose declared owner does not exist.
+    """
+    nodes = Path(__file__).resolve().parents[1] / "src" / "omnimarket" / "nodes"
+    named, unrouted = 0, []
+    for chain in load_registry():
+        for stage in chain.stages:
+            owner = stage.get("handler")
+            if not owner:
+                continue
+            node, _, cls = owner.rpartition(".")
+            contract = yaml.safe_load((nodes / node / "contract.yaml").read_text())
+            routed = {
+                (entry.get("handler") or {}).get("name")
+                for entry in contract.get("handler_routing", {}).get("handlers", [])
+            }
+            named += 1
+            if cls not in routed:
+                unrouted.append(f"{chain.name}/{stage['name']}: {owner}")
+    assert named > 0
+    assert unrouted == []
