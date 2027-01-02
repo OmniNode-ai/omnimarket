@@ -1,0 +1,25 @@
+{
+  "node_name": "BatchDueCompute",
+  "node_kind": "compute",
+  "protocol_name": "BatchDue",
+  "protocol_source": "from typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass ModelDueFacts(BaseModel):\n    count: int\n    limit: int\n\n\nclass ModelDueResult(BaseModel):\n    due: bool\n\n\nclass BatchDue(Protocol):\n    def is_due(self, facts: ModelDueFacts) -> ModelDueResult:\n        \"\"\"A batch is due at or above its limit.\"\"\"\n        ...\n",
+  "bodies": [
+    {
+      "name": "is_due",
+      "source": "def is_due(facts: ModelDueFacts) -> ModelDueResult:\n    \"\"\"A batch is due at or above its limit.\"\"\"\n    return ModelDueResult(due=facts.count >= facts.limit)\n"
+    }
+  ],
+  "layout": {
+    "profile": "local-compute-v1",
+    "description": "Determine whether to flush a batch.",
+    "pack": "batch",
+    "caller": "Batch planner calls on each arrival.",
+    "adapter_reference": "omnimarket.nodes.node_batch_due_compute.handlers.handler_batch_due_compute:PluginBatchDue",
+    "body_digests": [
+      {
+        "name": "is_due",
+        "sha256": "c4989d43ffd39e4afdc2135cf8db7aec13063d41c6e418e2411dadb77b14a82e"
+      }
+    ]
+  }
+}

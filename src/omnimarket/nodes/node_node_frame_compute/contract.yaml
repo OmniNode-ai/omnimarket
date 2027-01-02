@@ -13,19 +13,31 @@ node_version:
 description: Write a node's models, handler and plain typed decisions without a body from one protocol with full types and a few
   declared fields, for the kinds compute and reducer, without I/O, and, from the stored bodies of all decisions, the complete
   handler module. A protocol or body it cannot express is refused by method and parameter.
+  The command also accepts a layout profile or the complete declaration of where to write each file.
+input_model:
+  name: ModelNodeFrameCommandRequest
+  module: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_profile
+  description: Supply exactly one of these three JSON objects directly as the command payload.
+  variants:
+  - name: ModelNodeFrameComputeRequest
+    description: A plain frame requires node_name, node_kind, protocol_name and protocol_source.
+  - name: ModelNodeFrameProfileRequest
+    description: A plain frame with a layout object containing the local-compute-v1 options.
+  - name: ModelNodeFrameLayoutRequest
+    description: A nested plain frame and all nine layout declarations from types_files through entry_names.
 inputs:
   node_name:
     type: str
-    required: true
+    required: false
   node_kind:
     type: str
-    required: true
+    required: false
   protocol_name:
     type: str
-    required: true
+    required: false
   protocol_source:
     type: str
-    required: true
+    required: false
   package_root:
     type: str
     required: false
@@ -39,6 +51,30 @@ inputs:
   versioned_reducer:
     type: dict
     required: false
+  layout:
+    type: dict
+    required: false
+    description: The profile variant requires all six options.
+    fields:
+      profile: {type: str, required: true, enum: [local-compute-v1]}
+      description: {type: str, required: true}
+      pack: {type: str, required: true}
+      caller: {type: str, required: true}
+      adapter_reference: {type: str, required: true}
+      body_digests: {type: list, required: true}
+  frame:
+    type: dict
+    required: false
+    description: A plain frame nested in a fully declared layout.
+  types_files: {type: list, required: false}
+  protocol_files: {type: list, required: false}
+  existing: {type: list, required: false}
+  aliases: {type: list, required: false}
+  handler_exports: {type: list, required: false}
+  documents: {type: dict, required: false, nullable: true}
+  body_digests: {type: list, required: false}
+  adapter_reference: {type: str, required: false}
+  entry_names: {type: list, required: false}
 outputs:
   files:
     type: list
@@ -58,22 +94,37 @@ outputs:
     type: list
   complete_files:
     type: list
+  registration:
+    type: dict
+    required: false
+    description: Only a successful layout profile returns this registration proposal.
+    fields:
+      entries: {type: list, required: true}
+      manual_files: {type: list, required: true}
+      caller: {type: str, required: true}
 handler_routing:
   routing_strategy: operation_match
   handlers:
   - operation: handle
+    # The receiver needs the concrete model to deserialize the command.
+    event_model:
+      name: ModelNodeFrameCommandRequest
+      module: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_profile
     handler:
       name: HandlerNodeFrameCompute
       module: omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_compute
-    input_model: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute.ModelNodeFrameComputeRequest
+    input_model: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_profile.ModelNodeFrameCommandRequest
     output_model: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute.ModelNodeFrameComputeResult
-# Bound in process by a caller through ProtocolFrameLayout. It subscribes to nothing, so
-# it is declared here and not in handler_routing.
+# Only the frame handler subscribes. Joining frames remains an in-process operation.
 in_process_handlers:
   frame_layout:
     handler:
       module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_layout"
       class: "HandlerNodeFrameLayout"
+  frame_profile:
+    handler:
+      module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_profile"
+      class: "HandlerNodeFrameProfile"
   frame_join:
     handler:
       module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_join"

@@ -21,6 +21,7 @@ from omnimarket.codegen.models import ModelGeneratedFile
 from omnimarket.nodes.node_node_frame_compute.container.container_frame_compute import (
     FRAME_COMPUTE,
     import_key,
+    import_table,
     natural_key,
     stem_text,
 )
@@ -44,6 +45,7 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_layout_doc
 )
 
 _LINE = 88
+ONE_IMPORT_TWO_NAMES = "one import under two names"
 
 
 class LayoutRefusedError(Exception):
@@ -64,6 +66,51 @@ def refuse(reason: str, parameter: str = "", method: str = "") -> NoReturn:
 def dotted_module(path: str) -> str:
     """The import path of a written file: its path without ``src/`` and ``.py``."""
     return path.removeprefix("src/").removesuffix(".py").replace("/", ".")
+
+
+def import_bindings(
+    layouts: Sequence[ModelNodeFrameLayoutRequest],
+) -> list[tuple[int, str, str, str, bool]]:
+    """Every (member, local name, module, original name, is existing) a member imports and uses, or takes.
+
+    Read the original bindings before the layout redirects imports to their owners.
+    """
+    found: list[tuple[int, str, str, str, bool]] = []
+    for number, layout in enumerate(layouts):
+        frame = layout.frame
+        tree = ast.parse(frame.protocol_source)
+        sources = [tree, *(ast.parse(body.source) for body in frame.bodies)]
+        used = {
+            node.id
+            for source in sources
+            for node in ast.walk(source)
+            if isinstance(node, ast.Name)
+        }
+        for local, entries in sorted(import_table(tree).items()):
+            if local in used:
+                found.extend(
+                    (number, local, module, original, False)
+                    for _, module, original, _ in sorted(entries)
+                )
+        found.extend(
+            (number, item.name, item.module, item.name, True)
+            for item in layout.existing
+        )
+    return found
+
+
+def import_alias_conflict(
+    locals_of: dict[tuple[str, str], tuple[str, int]],
+    module: str,
+    original: str,
+    local: str,
+    member: int,
+) -> tuple[str, int] | None:
+    """Remember the local name, or report the import and the first member that named it differently."""
+    previous, first = locals_of.setdefault((module, original), (local, member))
+    if previous == local:
+        return None
+    return (f"{module}.{original}" if module else original), first
 
 
 def import_text(entries: Sequence[tuple[str, str, str]], top: str) -> str:
@@ -118,13 +165,14 @@ def import_text(entries: Sequence[tuple[str, str, str]], top: str) -> str:
         for module in sorted(from_modules, key=natural_key):
             items = from_modules[module]
             unaliased = sorted((n for n, a in items if not a), key=import_key)
-            aliased = sorted((n for n, a in items if a), key=import_key)
-            alias_map = {n: a for n, a in items if a}
+            aliased = sorted(
+                (item for item in items if item[1]),
+                key=lambda item: import_key(item[0]),
+            )
             statements: list[list[tuple[str, str]]] = []
             if unaliased:
                 statements.append([(n, "") for n in unaliased])
-            for n in aliased:
-                statements.append([(n, alias_map[n])])
+            statements.extend([item] for item in aliased)
             for stmt in statements:
                 parts = [f"{n} as {a}" if a else n for n, a in stmt]
                 one_line = f"from {module} import {', '.join(parts)}"
@@ -1161,6 +1209,11 @@ def lay_out(request: ModelNodeFrameLayoutRequest) -> ModelNodeFrameComputeResult
             top,
         )
         check_existing_used(existing, used)
+        locals_of: dict[tuple[str, str], tuple[str, int]] = {}
+        for number, local, module, original, _ in import_bindings((request,)):
+            conflict = import_alias_conflict(locals_of, module, original, local, number)
+            if conflict is not None:
+                refuse(ONE_IMPORT_TWO_NAMES, parameter=conflict[0])
         documents = write_documents(
             request,
             root_package,
@@ -1262,7 +1315,8 @@ class HandlerNodeFrameLayout:
         ordered as the formatter orders them (constants, classes, others). Statements are grouped standard
         library, other packages, then <top>, groups separated by one empty line, modules in natural order. A
         statement of at most 88 characters is one line; a longer one holds one name per line, each with a trailing
-        comma, in parentheses. An ``existing`` name that no written file uses is refused.
+        comma, in parentheses. An ``existing`` name that no written file uses is refused. An import used under
+        two local names is refused with the original import in ``parameter``.
 
         DOCUMENTS. The header is each line of ``documents.header`` as "# <line>" with trailing blanks removed.
         The YAML is ``yaml.dump`` with sort_keys=False, no line wrapping, list items indented under their key.

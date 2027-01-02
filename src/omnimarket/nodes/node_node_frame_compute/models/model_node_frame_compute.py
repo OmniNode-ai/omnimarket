@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.codegen.models import ModelGeneratedFile
@@ -128,6 +130,26 @@ class ModelNodeFrameDecision(BaseModel):
     signature: str
 
 
+class ModelFrameEntryPoint(BaseModel):
+    """One proposed project entry point. No installer runs during generation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    group: Literal["onex.nodes", "onex.domain_plugins"]
+    name: str
+    target: str
+
+
+class ModelFrameRegistration(BaseModel):
+    """Exact registration targets and the paths the worker must reconcile."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entries: tuple[ModelFrameEntryPoint, ModelFrameEntryPoint]
+    manual_files: tuple[str, ...]
+    caller: str
+
+
 class ModelNodeFrameComputeResult(BaseModel):
     """The written frame, or the refusals and nothing else."""
 
@@ -142,16 +164,21 @@ class ModelNodeFrameComputeResult(BaseModel):
     decisions: tuple[ModelNodeFrameDecision, ...] = ()
     refusals: tuple[ModelFrameRefusal, ...] = ()
     complete_files: tuple[ModelGeneratedFile, ...] = ()
+    registration: ModelFrameRegistration | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 __all__ = [
     "ModelFrameBody",
+    "ModelFrameEntryPoint",
     "ModelFrameEnum",
     "ModelFrameField",
     "ModelFrameMethod",
     "ModelFramePick",
     "ModelFrameRecord",
     "ModelFrameRefusal",
+    "ModelFrameRegistration",
     "ModelFrameVersionedReducer",
     "ModelNodeFrameComputeRequest",
     "ModelNodeFrameComputeResult",
