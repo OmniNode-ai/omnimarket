@@ -23,6 +23,7 @@ from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers.deploy_g
 )
 from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers.handler_integration_proof import (
     check_integration_proof,
+    runtime_paths,
 )
 from omnimarket.nodes.node_ticket_contract_prerequisite_effect.models.model_integration_proof_request import (
     ModelIntegrationProofRequest,
@@ -37,6 +38,7 @@ from omnimarket.nodes.node_umbrella_ticket_compute.handlers.handler_umbrella_tic
     PR_FIX,
     umbrella_evidence,
 )
+from omnimarket.occ_content_probe import classify_dependency_pin_only
 
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 _UMBRELLA_ENV = "ONEX_UMBRELLA_TICKETS"
@@ -159,7 +161,7 @@ def _own_revisions(sha: str, base_sha: str) -> tuple[str, ...]:
 
 
 def _contract_at_base(path: str, sha: str, base: str | None) -> str | None:
-    """The contract where the outgoing head left the base; ``None`` when absent or unread."""
+    """A file (a contract, or the root manifest) where the outgoing head left the base; ``None`` when absent or unread."""
     try:
         base_sha = _resolve_base(base) if base is not None else None
         if base_sha is None:
@@ -167,6 +169,25 @@ def _contract_at_base(path: str, sha: str, base: str | None) -> str | None:
         return _git("show", f"{_git('merge-base', base_sha, sha)}:{path}")
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def _owes_own_evidence(sha: str, base: str | None, changed: tuple[str, ...]) -> bool:
+    """Whether carried evidence alone is refused: the change runs and is not a pin.
+
+    The hosted gate refuses a contract that adds no evidence, and exempts a
+    dependency-pin-only and a release diff. A release cut and a root pin bump
+    touch no path that runs; a manifest or lock under a runtime root can, and is
+    judged by the hosted gate's own pin classifier on the root manifest, as the
+    gate reads it (OMN-28359).
+    """
+    if not runtime_paths(changed):
+        return False
+    pin_only, _ = classify_dependency_pin_only(
+        changed,
+        pyproject_head=_blob(sha, "pyproject.toml") or None,
+        pyproject_base=_contract_at_base("pyproject.toml", sha, base),
+    )
+    return not pin_only
 
 
 def _changed_paths(sha: str, base: str | None) -> tuple[str, ...]:
@@ -455,11 +476,13 @@ def check(
         )
         # Unreadable objects never count as a present contract.
         text = None if exists.returncode else _git("show", f"{sha}:{path}")
+        if text is not None and changed is None:
+            changed = _changed_paths(sha, base)
         failure = contract_prerequisite(
             ticket,
             text,
             base_text=_contract_at_base(path, sha, base) if text else None,
-            refuse_carried=False,
+            refuse_carried=_owes_own_evidence(sha, base, changed or ()),
         )
         if failure and text is None:
             if release_cut is None:
@@ -469,10 +492,8 @@ def check(
         if failure:
             failures.append(failure)
             continue
-        if text is None:
+        if text is None or changed is None:
             continue
-        if changed is None:
-            changed = _changed_paths(sha, base)
         proof_request = ModelIntegrationProofRequest(
             ticket_id=ticket, contract_text=text, changed_paths=changed
         )
