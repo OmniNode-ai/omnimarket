@@ -82,6 +82,15 @@ system_volume:
   grow_online:
     ext4: [resize2fs, "{volume}"]
     xfs: [xfs_growfs, "{mount}"]
+# OMN-28167: the write fence of the host's lab units. A host whose row of the settings record `record` says
+# install_in_serve gets `words_env` in its main serve's environment: the serve's python running `program`. The install is
+# refused while the host's own copy of the record (`host_copy_folder` under the home), which the fence reads, lacks the row.
+# The way back is the row saying off and the next install, which removes the line and restarts the serve once it is idle.
+write_fence:
+  record: lane_write_fence
+  words_env: ONEX_LANE_WRITE_FENCE
+  program: omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_write_fence
+  host_copy_folder: .local/state/onex/overlay-store
 # The unit declaration, moved from the private host installer contract.
 unit:
   header: "# Written by node_host_installer_serve_units ({ticket}). Re-run it; do not hand-edit.\n"

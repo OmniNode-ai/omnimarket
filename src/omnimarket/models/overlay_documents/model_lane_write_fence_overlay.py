@@ -42,6 +42,10 @@ class ModelLaneWriteFenceHost(BaseModel):
         default=None,
         description="A loaded AppArmor profile the command is moved into, which denies those sockets.",
     )
+    install_in_serve: bool = Field(
+        default=False,
+        description="True: the serve unit installer writes ONEX_LANE_WRITE_FENCE into this host's serve environment.",
+    )
 
 
 class ModelLaneWriteFenceOverlay(BaseModel):
