@@ -3,7 +3,7 @@
 """Install the declared root-owned files of a Linux pool host, byte for byte, and take them away again.
 
 The units are data: an overlay directory holds ``units.yaml`` and the payload files. A unit names the hosts it may
-install on, each file's destination, mode and sha256, and its kind. This handler never edits a payload: the bytes it
+install on, each file's destination, mode and sha256, and its kind. Apart from the additions named below, the bytes it
 writes are the payload's bytes (with the host interface filled in where the unit says ``render: interface``), and a
 rendered byte string whose sha256 differs from the declared pin is refused before anything is written.
 
@@ -30,6 +30,8 @@ unit's ``gpu_budget`` measurements. A unit that declares ``serving: true`` must 
 unit file whose value is in the contract's ``restart_policies``; this check runs before the sha256 pin check.
 A unit that declares ``card_memory`` is refused, before anything is written, when its GPU cannot hold the declared
 size of every unit placed on it plus what undeclared processes hold there (``card-over-budget``).
+A ``.service`` unit that names a GPU in ``CUDA_VISIBLE_DEVICES`` gets, after its pin is checked, one ``ExecStartPre``
+line per card asking ``nvidia-smi`` for it, so it does not start while that card does not answer (OMN-18925).
 A file entry may carry its payload inline via ``content`` instead of a ``source`` file name; the bytes are the UTF-8
 encoding of that string and the same rendering, pin and serving checks apply.
 
@@ -57,6 +59,7 @@ import math
 import os
 import platform
 import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -790,6 +793,12 @@ class HandlerNetUnits:
                     "digest-mismatch",
                     f"{item.destination}: rendered bytes hash to {hashlib.sha256(data).hexdigest()}, the declared pin is {pin}",
                 )
+        if (
+            item.is_unit_file
+            and not item.is_dropin
+            and item.destination.endswith(".service")
+        ):
+            data = self.add_card_guard(data)
         if item.destination == self.contract["nut_low_battery"]["destination"]:
             data = self.add_low_battery_limits(request, item, data)
         if limited:
@@ -863,6 +872,43 @@ class HandlerNetUnits:
             template,
             self.contract["render"]["values"],
         )
+
+    def add_card_guard(self, data: bytes) -> bytes:
+        """Ask for each card the unit names before every start (OMN-18925)."""
+        rule = self.contract["card_guard"]
+        variable = rule["variable"]
+        no_card_values = rule["no_card_values"]
+        command = rule["command"]
+        text = data.decode("utf-8")
+        value = None
+        for line in text.splitlines():
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                continue
+            if stripped.startswith("Environment="):
+                for token in shlex.split(stripped.removeprefix("Environment=")):
+                    name, assigned, token_value = token.partition("=")
+                    if assigned and name == variable:
+                        value = token_value
+        if value is None:
+            return data
+        cards = [
+            part.strip()
+            for part in value.split(",")
+            if part.strip() and part.strip() not in no_card_values
+        ]
+        if not cards:
+            return data
+        lines = text.splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            if line.lstrip().startswith("ExecStart="):
+                inserted = "".join(
+                    f"ExecStartPre={command.format(card=card)}\n" for card in cards
+                )
+                return "".join([*lines[:index], inserted, *lines[index:]]).encode(
+                    "utf-8"
+                )
+        return data
 
     def add_low_battery_limits(
         self, request: ModelNetUnitsRequest, item: FilePlan, data: bytes

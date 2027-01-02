@@ -4,28 +4,28 @@
   "receipts": [
     {
       "case_name": "golden_two_hosts_over_for_the_hold_goes",
-      "case_hash": "d107ded5dc63da33ec0ee0fcafde6dae7c7fd79c3ffaff463e180c697b5e45f5",
+      "case_hash": "8cf88a482210815f7c0982dfe301593c120188ffb96fdfaa7668b8563b8d49bc",
       "injected_break": "DROP_TERMINAL_PUBLISH",
       "outcome": "red",
       "failed_assertion": "SILENCE"
     },
     {
       "case_name": "golden_two_hosts_over_for_the_hold_goes",
-      "case_hash": "d107ded5dc63da33ec0ee0fcafde6dae7c7fd79c3ffaff463e180c697b5e45f5",
+      "case_hash": "8cf88a482210815f7c0982dfe301593c120188ffb96fdfaa7668b8563b8d49bc",
       "injected_break": "WRONG_CORRELATION_ID",
       "outcome": "red",
       "failed_assertion": "CORRELATION"
     },
     {
       "case_name": "error_job_key_not_in_limits_is_refused",
-      "case_hash": "b22c997e2903fb7cf27cce30d1629d27a9d445057410abc084498441310f9a2f",
+      "case_hash": "531ab1ed08d1d022a587a57c0d93ce230ac1dfd2196e0b59046ace6cb6d1a9da",
       "injected_break": "DROP_TERMINAL_PUBLISH",
       "outcome": "red",
       "failed_assertion": "SILENCE"
     },
     {
       "case_name": "error_job_key_not_in_limits_is_refused",
-      "case_hash": "b22c997e2903fb7cf27cce30d1629d27a9d445057410abc084498441310f9a2f",
+      "case_hash": "531ab1ed08d1d022a587a57c0d93ce230ac1dfd2196e0b59046ace6cb6d1a9da",
       "injected_break": "WRONG_CORRELATION_ID",
       "outcome": "red",
       "failed_assertion": "CORRELATION"

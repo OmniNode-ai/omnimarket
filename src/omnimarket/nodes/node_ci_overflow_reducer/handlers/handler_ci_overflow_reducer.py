@@ -90,6 +90,9 @@ def dispatch(
                 event=event,
                 day=today.day,
                 places_left=event.day_limit - today.runs,
+                cost_places_left=None
+                if event.decision.cost_allows_runs is None
+                else event.decision.cost_allows_runs - today.runs,
                 load=load,
             )
             records = tuple(
@@ -480,6 +483,15 @@ def fold_decided(
             update={
                 "phase": EnumOverflowPhase.STAYED,
                 "reason": EnumOverflowReason.DAY_LIMIT,
+                "decision": decision,
+                "closed_at": event.at,
+            }
+        )
+    if offer.cost_places_left is not None and offer.cost_places_left <= 0:
+        return record.model_copy(
+            update={
+                "phase": EnumOverflowPhase.STAYED,
+                "reason": EnumOverflowReason.DAY_COST,
                 "decision": decision,
                 "closed_at": event.at,
             }
