@@ -142,7 +142,7 @@ def test_onex_connect_away_says_so_when_the_cloud_refuses_the_sign_in_for_good(
         cloud.realm_refuses = True
         cloud.sign_ins.clear()
         assert run.ended().reason == "sign_in_ended"
-    assert "Run onex --dev login" in _words(computer)
+    assert "run onex --dev login" in _words(computer)
     assert cloud.offered() == []
 
 
@@ -293,7 +293,12 @@ def test_onex_connect_away_says_so_not_when_a_slow_clock_hides_the_renewal(
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         run = computer.connect()
-        assert until(lambda: cloud.story.count("attach 1") >= 3, 20)
+        # The cloud counts an attach before onex has its answer. The detach of the session before it shows
+        # that onex knows the new one.
+        assert until(
+            lambda: cloud.story.count("attach 1") >= 3 and cloud.story[-1] == "detach",
+            20,
+        )
         run.stop()
         run.ended()
     assert cloud.too_late == 0
@@ -372,6 +377,17 @@ class _Gateway:
                 "terminal_failure_reason": "all tiers failed: own-machine-timeout",
             },
             "Your connected computer did not answer this task in time.",
+        ),
+        (
+            {"status": "failed", "terminal_failure_reason": "own-machine-failed"},
+            "Your connected computer gave no usable answer to this task.",
+        ),
+        (
+            {
+                "status": "failed",
+                "terminal_failure_reason": "own-machine-tenant-refused",
+            },
+            "The cloud did not accept your connected computer for this task. Connect it again.",
         ),
         (
             {
@@ -970,6 +986,11 @@ def test_onex_connect_away_says_so_when_it_ends_with_a_session_left_open(
             window.process.kill()
             window.process.wait()
             assert "can still send it tasks" in _words(computer)
+            assert "onex keeps trying" not in _words(computer)
+            # Nobody holds the connection, so nothing stands in the way of a new one.
+            cloud.refuse.clear()
+            again = Terminal("connect")
+            assert again.reads("can answer with"), again.said
             return
         window.types("\x03")
         assert window.ends(15) == 0, window.said
@@ -1157,6 +1178,29 @@ def test_onex_connect_away_says_so_when_the_first_session_cannot_be_noted(
     assert cloud.story.count("attach 1") == 1
 
 
+def test_onex_connect_tui_matches_cli_without_a_terminal_command_on_a_full_disk(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The onex TUI holds the connection: also a state that cannot be written names its own keys."""
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_own_computer_cli import (
+        _Held,
+    )
+
+    failed = _full_disk(monkeypatch, lambda record: record.reason is not None)
+    told: list[str] = []
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        connection = choose_own_computer(computer.onex).connection
+    held = _Held(computer.onex, connection, lambda words, _: told.append(words))
+    held.thread.join(30)
+    assert not held.thread.is_alive()
+    assert failed
+    assert "onex cannot write" in told[-1], told
+    assert "mine does not answer" in told[-1], told
+    assert "press n in /config" in told[-1], told
+    assert "onex --dev" not in told[-1], told
+
+
 @pytest.mark.parametrize("confirmed", [True, False])
 def test_onex_connect_away_says_so_in_a_folder_nobody_can_write_while_the_model_hangs(
     computer: Computer, cloud: StandInCloud, confirmed: bool
@@ -1269,6 +1313,22 @@ def test_onex_connect_away_says_so_at_a_sign_out_the_cloud_did_not_confirm(
     assert "Signed out" in window.said
 
 
+def test_onex_connect_away_says_so_at_a_sign_out_without_a_way_to_connect(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """Who signs out is not told to connect again, whatever ended the connection before."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        run = computer.connect()
+        cloud.refuse["detach"] = 503
+        computer.save_server("mine", f"{server.url}/moved", ["m"])
+        assert run.ended(40).reason == "server_changed"
+        window = Terminal(group="logout", terminal=False)
+        assert window.ends() == 0, window.said
+    assert MAY_COUNT in window.said
+    assert "cloud connect" not in window.said, window.said
+
+
 def test_onex_connect_away_says_so_with_each_session_in_the_file_at_once(
     computer: Computer, cloud: StandInCloud
 ) -> None:
@@ -1313,8 +1373,8 @@ def test_onex_connect_away_says_so_not_for_a_look_during_which_a_task_began(
         computer.save_server("mine", server.url, ["m"])
         computer.connect(missed_lists=1, server_check_timeout_seconds=20)
         first = set(cloud.sessions)
-        server.lists = False
         server.list_free.clear()
+        server.lists = False
         time.sleep(0.3)  # a look that began before this is over
         assert until(server.listing.is_set)
         task = cloud.send_task(computer.name)
@@ -1323,6 +1383,49 @@ def test_onex_connect_away_says_so_not_for_a_look_during_which_a_task_began(
         server.list_free.set()
         assert until(lambda: any(h.status == 500 for h in server.heard))
         server.lists = True
+        assert until(lambda: cloud.answer_to(task) is not None, 15)
+        assert set(cloud.sessions) == first
+
+
+def test_onex_connect_away_says_so_not_while_a_task_waits_for_the_settings(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another program holds the settings when a task arrives: the silent server may be busy with it."""
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_model_server import (
+        HandlerOwnModelServer,
+    )
+
+    reads, waits, free = (
+        HandlerOwnModelServer.saved,
+        threading.Event(),
+        threading.Event(),
+    )
+    free.set()
+
+    def saved(self: HandlerOwnModelServer) -> Any:
+        if not free.is_set():
+            waits.set()
+            free.wait(20)
+        return reads(self)
+
+    monkeypatch.setattr(HandlerOwnModelServer, "saved", saved)
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect(missed_lists=1, server_check_timeout_seconds=20)
+        first = set(cloud.sessions)
+        server.list_free.clear()
+        server.lists = False
+        time.sleep(0.3)  # a look that began before this is over
+        assert until(server.listing.is_set)
+        free.clear()
+        task = cloud.send_task(computer.name)
+        assert until(waits.is_set)
+        assert server.listing.is_set()
+        server.list_free.set()
+        assert until(lambda: any(h.status == 500 for h in server.heard))
+        server.lists = True
+        time.sleep(0.5)  # the look that failed has been judged
+        free.set()
         assert until(lambda: cloud.answer_to(task) is not None, 15)
         assert set(cloud.sessions) == first
 

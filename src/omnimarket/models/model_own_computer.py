@@ -41,9 +41,13 @@ class EnumOwnComputerReason(StrEnum):
     SERVER_AWAY = "server_away"
     SERVER_SILENT = "server_silent"
     SERVER_REFUSED_KEY = "server_refused_key"
+    SERVER_WANTS_KEY = "server_wants_key"
     SERVER_NO_LIST = "server_no_list"
     NOT_SERVED = "not_served"
     SERVER_CHANGED = "server_changed"
+    SETTINGS_UNREADABLE = "settings_unreadable"
+    SIGN_IN_UNREADABLE = "sign_in_unreadable"
+    DELIVERY_FILE_DAMAGED = "delivery_file_damaged"
     STOPPED_ABRUPTLY = "stopped_abruptly"
 
 
@@ -90,6 +94,9 @@ class ModelOwnComputerRecord(BaseModel):
     agreed: ModelOwnComputerYes | None = None
     #: A broken session stays open on purpose, for a running task, while onex tries again.
     left_open: bool = False
+    #: onex waits to try again by itself. True only while a living onex holds the connection.
+    #: Left out of the file when false, so that an onex without this field still reads it.
+    retrying: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class ModelOwnComputerSettings(BaseModel):
@@ -121,6 +128,11 @@ class ModelOwnComputerSettings(BaseModel):
     failed_answer: str
     task_notes: dict[str, str]
     reasons: dict[EnumOwnComputerReason, str]
+    keeps_trying: str
+    try_again: str
+    try_again_after: tuple[EnumOwnComputerReason, ...]
+    #: How each step is said in a terminal and in the onex TUI, which names no terminal command.
+    steps: dict[Literal["terminal", "app"], dict[str, str]]
 
     @model_validator(mode="before")
     @classmethod

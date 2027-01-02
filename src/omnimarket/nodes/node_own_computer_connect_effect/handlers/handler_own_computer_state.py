@@ -56,7 +56,9 @@ class HandlerOwnComputerState:
 class OwnComputerRecord:
     """Reads, writes and guards this computer's connection state."""
 
-    def __init__(self, onex_home: Path) -> None:
+    def __init__(self, onex_home: Path, *, app: bool = False) -> None:
+        #: Whether the onex TUI holds this connection: its sentences name no terminal command.
+        self._app = app
         self.path = onex_home / "own-computer.json"
         self.delivery_store = onex_home / "own-computer-delivery.sqlite3"
         self._lock = onex_home / "own-computer.lock"
@@ -64,10 +66,10 @@ class OwnComputerRecord:
     def read(self) -> ModelOwnComputerRecord:
         """What is true now; a computer never connected gets a new random name, not saved yet."""
         record = self._saved() or self._not_readable() or _never_connected()
-        if _ended(record) or self.held():
+        if (_ended(record) and not record.retrying) or self.held():
             return record
-        # Read again: the holder may have ended properly between the two looks.
-        record = self._saved() or record
+        # Read again: the holder may have ended properly between the two looks. Nobody tries now.
+        record = (self._saved() or record).model_copy(update={"retrying": False})
         if _ended(record):
             return record
         return record.model_copy(
@@ -128,7 +130,7 @@ class OwnComputerRecord:
 
     def words(self, record: ModelOwnComputerRecord) -> str:
         """One sentence for a state that the file may not hold."""
-        return own_computer_words(record)
+        return own_computer_words(record, app=self._app)
 
     def held(self) -> bool:
         """Whether some onex on this computer holds the connection."""
@@ -234,15 +236,16 @@ def disconnect_own_computer(
     return False
 
 
-def own_computer_words(record: ModelOwnComputerRecord) -> str:
-    """One sentence for the state, the same wherever it is shown. It names the environment."""
+def own_computer_words(record: ModelOwnComputerRecord, *, app: bool = False) -> str:
+    """The state in words, the same wherever it is shown but for the steps: ``app`` is the onex TUI.
+    It names the environment."""
     if record.state is EnumOwnComputerState.NOT_CONNECTED:
         reason = record.reason or EnumOwnComputerReason.DISCONNECTED
         # That sentence names the 900 seconds itself, so it is said only while they run.
         abrupt = reason is EnumOwnComputerReason.STOPPED_ABRUPTLY
         if abrupt and not still_counted(record):
             reason = EnumOwnComputerReason.DISCONNECTED
-        said = reason_words(reason, record)
+        said = reason_words(reason, record, app=app)
         if abrupt or record.left_open or not still_counted(record):
             return said
         settings = ModelOwnComputerSettings.model_validate({})
@@ -270,17 +273,29 @@ def cloud_command_for(environment: str | None, command: str = "connect") -> str:
     return f"onex{FLAG_OFF_PROD.get(environment or 'prod', '')} cloud {command}"
 
 
-def reason_words(reason: EnumOwnComputerReason, record: ModelOwnComputerRecord) -> str:
-    return (
-        ModelOwnComputerSettings.model_validate({})
-        .reasons[reason]
-        .format(
-            server=record.server,
-            model=record.model,
-            where=_where(record.environment),
-            sign_in=sign_in_command(record.environment or "prod"),
-            connect=cloud_command_for(record.environment),
-        )
+def reason_words(
+    reason: EnumOwnComputerReason, record: ModelOwnComputerRecord, *, app: bool = False
+) -> str:
+    """Why, and then either that onex keeps trying or how the person tries again."""
+    settings = ModelOwnComputerSettings.model_validate({})
+    steps = settings.steps["app" if app else "terminal"]
+    sign_in = sign_in_command(record.environment or "prod")
+    connect = cloud_command_for(record.environment)
+    said = settings.reasons[reason]
+    if record.retrying:
+        said = f"{said} {settings.keeps_trying}"
+    elif reason in settings.try_again_after:
+        said = f"{said} {settings.try_again}"
+    return said.format(
+        server=record.server,
+        model=record.model,
+        where=_where(record.environment),
+        sign_in=steps["sign_in"].format(command=sign_in),
+        sign_in_other=steps["sign_in_other"].format(command=sign_in),
+        connect=steps["connect"].format(command=connect),
+        disconnect=steps["disconnect"].format(
+            command=cloud_command_for(record.environment, "disconnect")
+        ),
     )
 
 
@@ -386,6 +401,7 @@ def _where(environment: str | None) -> str:
 __all__ = [
     "HandlerOwnComputerState",
     "OwnComputerRecord",
+    "causes",
     "cloud_command_for",
     "disconnect_own_computer",
     "own_computer_lines",

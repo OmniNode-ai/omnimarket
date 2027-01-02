@@ -586,8 +586,62 @@ async def test_onex_connect_tui_matches_cli_a_silent_server_is_named_in_the_cli_
             20,
         ), _popups(app)
         assert "mine does not answer" in _status()
-        await _details_say(pilot, app, _status())
+        # The cause in the same words; the step is the one of the place where it is read.
+        cause, _, step = _status().partition(" To try again, ")
+        assert "cloud connect" in step, step
+        await _details_say(pilot, app, f"{cause} To try again, press n in /config.")
         assert cloud.offered() == []
+
+
+async def test_onex_connect_tui_matches_cli_the_end_is_read_whole_in_a_small_window(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """At 80 columns the notice shows only its beginning, and the person may be on the first page."""
+    with StandInModelServer(["m"]) as server, StandInModelServer(["m"]) as other:
+        computer.save_server("mine", server.url, ["m"])
+        _agree(computer)
+        app = _app()
+        async with app.run_test(size=SMALL, notifications=True) as pilot:
+            await _offer(app, pilot)
+            await pilot.press("n")
+            assert await sup.until(pilot, lambda: computer.state() == "connected", 20)
+            await pilot.press("escape")
+            assert await sup.until(
+                pilot, lambda: not isinstance(app.screen, ProvidersScreen), 20
+            )
+            computer.save_server("mine", other.url, ["m"])
+            whole = (
+                "This computer is not connected: the saved server mine was changed or "
+                "removed. If you removed it, save it again first. To try again, press n in /config."
+            )
+            assert await sup.until(
+                pilot, lambda: whole in " ".join(_log_text(app).split()), 40
+            ), _log_text(app)
+
+
+async def test_onex_connect_tui_matches_cli_an_unconfirmed_end_is_said_once(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The connection and the key that ended it both know the sentence; the person reads one."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        _agree(computer)
+        app = _app()
+        async with app.run_test(size=WIDE, notifications=True) as pilot:
+            await _offer(app, pilot)
+            await pilot.press("n")
+            assert await sup.until(pilot, lambda: computer.state() == "connected", 20)
+            cloud.refuse["detach"] = 503
+            await pilot.press("n")
+            await _wait(pilot, app, "n connect")
+            await pilot.press("escape")  # an error stays up until esc; then the page
+            await pilot.press("escape")
+            assert await sup.until(
+                pilot, lambda: not isinstance(app.screen, ProvidersScreen), 20
+            )
+            await sup.settle(pilot)
+            said = " ".join(_log_text(app).split())
+            assert said.count("The cloud did not confirm the disconnect") == 1, said
 
 
 async def test_onex_connect_tui_matches_cli_the_page_rests_under_another_window(
@@ -1140,7 +1194,9 @@ async def test_onex_connect_tui_matches_cli_a_store_in_use_leaves_onex_open(
                 await pilot.pause(1.5)
                 assert app._exception is None, type(app._exception).__name__
                 await pilot.press("n")
-                await _still_open(pilot, app, lambda: _popups(app, "error") != "", 30)
+                await _still_open(
+                    pilot, app, lambda: "just now" in _popups(app, "error"), 30
+                )
                 assert not app.screen.query_one("#damaged").display
                 _tells_nothing(app, computer, server, caplog.text)
             finally:
@@ -1152,14 +1208,28 @@ async def test_onex_connect_tui_matches_cli_a_store_in_use_leaves_onex_open(
     assert cloud.heard == []
 
 
-@pytest.mark.parametrize("fault", ["closed_folder", "no_text", "odd_shape"])
+@pytest.mark.parametrize(
+    ("fault", "words"),
+    [
+        ("closed_folder", "permissions and those of its folder"),
+        (
+            "closed_file",
+            "delegation.sqlite and",
+        ),
+        ("no_text", "could not read your local models in"),
+        ("no_such_date", "could not read your local models in"),
+        ("odd_tag", "could not read your local models in"),
+        ("odd_shape", "bifrost_overrides.yaml. To try again, press n in /config."),
+    ],
+)
 async def test_onex_connect_tui_matches_cli_settings_nobody_can_read_leave_onex_open(
     fault: str,
+    words: str,
     computer: Computer,
     cloud: StandInCloud,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """C20: the page looks again and again; n says it, and works once the files are right."""
+    """C20: the page looks again and again; n says what to look at, and works once the files are right."""
     caplog.set_level(logging.DEBUG)
     folder = computer.store.parent
     by_hand = folder / "bifrost_overrides.yaml"
@@ -1172,30 +1242,51 @@ async def test_onex_connect_tui_matches_cli_settings_nobody_can_read_leave_onex_
             try:
                 if fault == "closed_folder":
                     folder.chmod(0)
+                elif fault == "closed_file":
+                    computer.store.chmod(0)
+                elif fault == "no_such_date":
+                    by_hand.write_text("backends: 2026-13-01\n")
+                elif fault == "odd_tag":
+                    by_hand.write_text("backends: !!bool foo\n")
                 elif fault == "no_text":
                     by_hand.write_bytes(b"\xff\xfe\x00" + right)
                 else:
                     by_hand.write_text("backends: 5\n")
                 with pytest.raises(
-                    (OSError, ValueError, TypeError)
+                    (
+                        OSError,
+                        ValueError,
+                        TypeError,
+                        KeyError,
+                        sqlite3.OperationalError,
+                    )
                 ):  # it is in the way
                     await asyncio.to_thread(own_servers)
                 await pilot.pause(2.5)  # two looks at least
                 assert app._exception is None, type(app._exception).__name__
                 await pilot.press("n")
                 await _still_open(
-                    pilot,
-                    app,
-                    lambda: "could not read your saved" in _popups(app, "error"),
+                    pilot, app, lambda: "could not read" in _popups(app, "error")
                 )
                 _tells_nothing(app, computer, server, caplog.text)
             finally:
                 folder.chmod(0o700)
+                computer.store.chmod(0o600)
                 by_hand.write_bytes(right)
             await _still_open(pilot, app, lambda: "n connect" in _seen(app))
             await pilot.press("n")
             await _still_open(pilot, app, lambda: "Connect?" in _seen(app))
             await pilot.press("escape")
+            for _ in range(3):  # the box, a notice, the page
+                if isinstance(app.screen, ProvidersScreen):
+                    await pilot.press("escape")
+                    await sup.settle(pilot)
+            # The notice shows only the beginning; here the sentence is whole. A path can break anywhere.
+            await _still_open(
+                pilot,
+                app,
+                lambda: "".join(words.split()) in "".join(_log_text(app).split()),
+            )
     assert cloud.heard == []
 
 

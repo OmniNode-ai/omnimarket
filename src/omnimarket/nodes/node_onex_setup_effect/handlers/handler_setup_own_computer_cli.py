@@ -69,6 +69,7 @@ from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_comp
     how_it_ended,
     let_threads_end,
     own_servers,
+    servers_unread_words,
     signed_in_here,
 )
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
@@ -208,8 +209,9 @@ class _Held:
                 self._connection,
                 on_change=self._changed,
                 begin=self._begin,
+                app=True,
             )
-            words, failed = how_it_ended(self._onex_home, ended)
+            words, failed = how_it_ended(self._onex_home, ended, app=True)
         except ModelOnexError as error:
             words, failed = str(error.message), True
         except Exception as error:
@@ -229,7 +231,7 @@ class _Held:
             return  # the page says it
         ended = record.reason is EnumOwnComputerReason.DISCONNECTED
         self._tell(
-            own_computer_words(record),
+            own_computer_words(record, app=True),
             record.state is EnumOwnComputerState.CONNECTED
             or (ended and not still_counted(record)),
         )
@@ -279,7 +281,7 @@ class HandlerSetupOwnComputer:
         except Exception as error:  # whatever is wrong with the files, onex stays open
             _LOG.warning("the saved servers were not read: %s", type(error).__name__)
             if not _is_damage(error):  # the page itself says that the file is damaged
-                say_end(Text(say("own_computer_unread")), ok=False)
+                say_end(Text(await asyncio.to_thread(_unread, error)), ok=False)
         finally:
             self._pressed = False
 
@@ -296,8 +298,11 @@ class HandlerSetupOwnComputer:
             return  # another window was faster: the row says so at the next look, which follows now
         if held:
             mine = self.connected
-            words, failed = await asyncio.to_thread(end_own_computer, home)
-            if failed or not mine:  # its own connection has said it already
+            words, failed = await asyncio.to_thread(
+                partial(end_own_computer, home, app=True)
+            )
+            # Its own connection has said it already, also when the cloud did not confirm the end.
+            if not mine or (failed and words != self._said):
                 say_end(Text(words), ok=not failed)
             return
         if self.connected:  # the press before this one has not come as far as the lock
@@ -406,6 +411,8 @@ class HandlerSetupOwnComputer:
                     "success" if ok else "error",
                     title=say("toast_done" if ok else "toast_failed"),
                 )
+                if not ok and isinstance(app, OwnComputerApp):
+                    app.keep_said(line.plain)
 
             # Without rows, n ends the connection, whichever row it was made on.
             row = provider if provider in self._seen.rows else _OWN_ROWS[0]
@@ -530,6 +537,10 @@ class OwnComputerApp(OnexApp):
         self._write(Text(f"{tui_design().glyphs.failed} {said}", style=style("error")))
         self.toast(said, "error")
 
+    def keep_said(self, words: str) -> None:
+        """In the log of the first page too: a pop-up shows only the beginning at 80 columns."""
+        self._write(Text(words, style=style("warning")))
+
     def _say_away(self, document: Mapping[str, object]) -> None:
         """What this person's own computer had to do with a cloud task that was answered."""
         if note := _own_note(document.get("own_computer_away")):
@@ -555,6 +566,13 @@ def _is_damage(error: Exception) -> bool:
     )
 
 
+def _unread(error: Exception) -> str:
+    """Only a file that another program holds is right again by itself."""
+    if isinstance(error, sqlite3.OperationalError) and "locked" in str(error):
+        return say("own_computer_unread")
+    return servers_unread_words(error, app=True)
+
+
 def _look(before: _Seen) -> _Seen:
     """Reads this computer, and a key store the person declared for a server saved without a name.
     ``before`` stays where the saved servers cannot be read now."""
@@ -562,7 +580,7 @@ def _look(before: _Seen) -> _Seen:
     server: str | None = None
     try:
         now, held = own_computer_state(home), OwnComputerRecord(home).held()
-        words, server = own_computer_words(now), now.server
+        words, server = own_computer_words(now, app=True), now.server
     except ModelOnexError as error:  # nobody can read the connection file
         words, held = str(error.message), False
     settings = ModelOwnComputerSettings.model_validate({})

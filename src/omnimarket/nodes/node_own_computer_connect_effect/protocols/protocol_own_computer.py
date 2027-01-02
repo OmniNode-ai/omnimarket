@@ -52,6 +52,9 @@ class ProtocolOwnModelServers(Protocol):
 
     def saved(self) -> tuple[ModelOwnServer, ...]: ...
 
+    def check_models_file(self) -> None:
+        """Raises when the file with the local models is there but cannot be read."""
+
     def fingerprint(self, server: ModelOwnServer, salt: str) -> str: ...
 
     async def key(self, server: ModelOwnServer) -> SecretStr | None: ...
