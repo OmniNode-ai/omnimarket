@@ -61,5 +61,4 @@ def test_golden_chain_lab_disk_hygiene_effect(tmp_path: Path) -> None:
             "containers",
             "images",
             "build_cache",
-            "volumes",
         }

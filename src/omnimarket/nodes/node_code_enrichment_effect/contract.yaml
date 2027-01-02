@@ -251,3 +251,8 @@ externally_produced_topics:
 externally_consumed_topics:
   # referenced outside the node graph at omnimarket/src/omnimarket/nodes/node_code_enrichment_effect/handlers/handler_code_enrichment_effect.py
   - onex.evt.omnimarket.code-enriched.v1
+
+# OMN-28895: the bounds of one enrichment call.
+limits:
+  max_tokens: 200
+  request_timeout_seconds: 30

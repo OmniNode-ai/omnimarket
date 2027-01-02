@@ -7,8 +7,10 @@ one-minute load of 8, a 32-core host at load 34.5 and a many-core server at 12.7
 floor counted slots from fixed per-host caps. Here the bars are per logical core and per share of total
 memory, and the cap follows headroom:
 
-- ``cpu_headroom_slots``: the load the host may still take at ``slot_load_per_core``, in units of
-  ``cores_per_slot``.
+- ``cpu_headroom_slots``: the CPU room of the host in units of ``cores_per_slot``. When the reading carries
+  CPU and I/O pressure, the room is the share of the CPU pressure bar still unused, of the cores at
+  ``slot_load_per_core`` (OMN-27592); I/O pressure only refuses. Without pressure it is the load the host may
+  still take at ``slot_load_per_core``.
 - ``memory_headroom_slots``: the memory above ``min_free_memory_ratio`` of the total, in units of
   ``memory_per_slot_gb``.
 - CPU or I/O pressure (PSI some avg60) over its bar refuses the host when the reading carries both; load per
@@ -39,6 +41,8 @@ class HandlerHostCapacity:
 
         # Pressure judges a host that reads both CPU and I/O pressure (the remote-lane runner's rule, OMN-26462):
         # load counts tasks blocked in I/O as CPU load. Load per core judges only a reading without pressure.
+        # One source for the bar and the cap's CPU room (OMN-27592).
+        has_pressure = r.cpu_psi_avg60 is not None and r.io_psi_avg60 is not None
         if r.cpu_psi_avg60 is not None and r.io_psi_avg60 is not None:
             for name, have, bar in (
                 ("CPU", r.cpu_psi_avg60, lim.max_cpu_psi),
@@ -73,9 +77,11 @@ class HandlerHostCapacity:
                     f"swap-in {r.swap_in_kb_s:.0f} KB/s > {lim.max_swap_in_kb_s:.0f} KB/s (paging)"
                 )
 
-        cpu_room = max(
-            0.0, lim.slot_load_per_core * r.logical_cores - r.load_one_minute
-        )
+        full_room = lim.slot_load_per_core * r.logical_cores
+        if has_pressure and r.cpu_psi_avg60 is not None:
+            cpu_room = full_room * max(0.0, 1.0 - r.cpu_psi_avg60 / lim.max_cpu_psi)
+        else:
+            cpu_room = max(0.0, full_room - r.load_one_minute)
         cpu_slots = math.floor(cpu_room / lim.cores_per_slot)
         mem_room = max(0.0, r.mem_avail_gb - lim.min_free_memory_ratio * r.mem_total_gb)
         mem_slots = math.floor(mem_room / lim.memory_per_slot_gb)

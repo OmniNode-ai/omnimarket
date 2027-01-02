@@ -21,6 +21,8 @@ runtime_profiles: []
 description: >-
   Builds the ledger row that records an operator ask as a commitment, and folds commitment rows into commitments with
   their status. A row that does not read (a missing cell, a reading for a commitment no row opened) is named in malformed.
+  An opening row may carry a due cell (due=<stamp>); successor_list orders the open and regressed commitments by due
+  date and reports the overdue ones.
 input_model:
   name: "ModelCommitmentLedgerRequest"
   module: "omnimarket.models.commitment"
@@ -46,11 +48,18 @@ handler_routing:
       handler:
         name: "HandlerCommitmentLedger"
         module: "omnimarket.nodes.node_commitment_ledger_compute.handlers.handler_commitment_ledger"
+    - operation: "successor_list"
+      handler:
+        name: "HandlerCommitmentLedger"
+        module: "omnimarket.nodes.node_commitment_ledger_compute.handlers.handler_commitment_ledger"
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation: the ledger skills build a row with it, the check runner and the work-state projection's effect fold with it."
+  callers:
+    - path: src/omnimarket/nodes/node_commitment_writer_effect/runtime_commitment_writer.py
+    - path: src/omnimarket/nodes/node_commitment_check_runner_effect/runtime_commitment_check.py
 descriptor:
   node_archetype: compute
   purity: pure

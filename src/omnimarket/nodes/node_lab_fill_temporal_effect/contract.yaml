@@ -78,6 +78,14 @@ handler_routing:
       handler:
         name: HandlerSecondReaderOutcome
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_outcome
+    - operation: second_reader_asked
+      handler:
+        name: HandlerSecondReaderAsked
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_asked
+    - operation: second_reader_pass
+      handler:
+        name: HandlerSecondReaderPass
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_pass
     - operation: place_line
       handler:
         name: HandlerLanePlacement
@@ -259,8 +267,9 @@ lane_queue:
     window_seconds: 30
     line_host: lab
     record_command: "onex ticket record-reading"
-  # A draft whose lane asked for a second reader becomes one line per head (OMN-27838): the plan step reads the MSG and
-  # TERMINAL rows of the lookback that carry the words, over the lane_rows command, and loads the line through the same load.
+  # A draft whose lane asked for a second reader, or ended READY, becomes one line per head (OMN-27838): the plan step reads
+  # the MSG and TERMINAL rows of the lookback that carry the words or a result cell, over the lane_rows command, and loads the
+  # line through the same load.
   # How far back the read looks and how many lines a pass may load are operating limits, held only by the settings store's
   # second_reader_limits record (lookback_seconds, max_lines_per_pass). With no record the pass loads no reading line and
   # says so. Set both at once: onex settings set second_reader_limits document
@@ -270,6 +279,29 @@ lane_queue:
     phrase: wants a second reader
     limits_overlay: second_reader_limits
     line_host: lab
+    # A writer that ends READY needs no words: a TERMINAL carrying pr=, head= and only the ready value in these result
+    # cells asks too, once it is bound to a CLAIM of new or continued work, and the not-ready value of the same head
+    # withdraws the request. A CLAIM with no work kind asks only if it carries the named cell. A reader is a lane whose
+    # CLAIM carries a reader work kind or whose name matches a reader pattern: its ending never asks, and its verdict
+    # (a result value, or one of the verdict outcomes, and never cannot_check) answers the head it names, so that head
+    # gets no further line. The same lookback and stored limit hold.
+    ready_endings:
+      cells: [rsd-check, rsd-handover]
+      ready: READY
+      not_ready: NOT-READY
+      claim_work_kinds: [continuation]
+      claim_cell_without_work_kind: delivers
+      # A stored reading line ends in -v; q-rd... and ...reader-HHMM are the names reading jobs are written under.
+      reader_lane_patterns: ['-v$', '^q-rd[0-9]', 'reader[0-9a-z]?-[0-9][0-9][0-9][0-9][a-z]?$']
+      # The pr= cell is required: a writer whose subject ends in "read" has the same name shape, and only a reading lane's CLAIM names the pull request.
+      claim_named_reader_lane_patterns: ['read[0-9]?-[0-9][0-9][0-9][0-9](-?r[0-9]+)?$', '^q-rqm[0-9]*-[0-9][0-9][0-9][0-9]']
+      reader_work_kinds: [review]
+      verdict_outcomes: [done, completed, refused]
+      # An ending with this cell is a reader's, whatever its lane is called, and only these words answer a head.
+      verdict_cell: verdict
+      verdict_words: [accept, accepted, refuse, refused]
+      cannot_check: CANNOT-CHECK
+      endings_term: head=
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:
@@ -289,8 +321,8 @@ lane_queue:
   # The settings store record lane_queue_start_look switches it on, and is its only holder: keys enabled (boolean),
   # max_text_bytes (integer, bytes of one job text), max_look_milliseconds (integer, milliseconds from the hand-over
   # of a text to its row) and max_rows_file_bytes (integer, bytes of the row file). No value is written here, and
-  # while the record is not held whole, or enabled is false, the look is off and says so once. Set them with:
-  # onex settings set lane_queue_start_look <key> <value>.
+  # while the record is not held whole, or enabled is false, the look is off and says so once. Create the record with
+  # onex settings set lane_queue_start_look document '<json-object>' --actor <actor>
   start_look:
     # One line a start, under task_dir.
     rows_file: start-look.jsonl

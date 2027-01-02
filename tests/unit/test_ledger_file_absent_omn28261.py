@@ -81,6 +81,13 @@ def _stamp(minutes_ago: int = 5) -> str:
 CLAIM = f"{_stamp()} | CLAIM | lane=lane-a | ticket=OMN-1 | login=acct-a | x"
 
 
+@pytest.fixture(autouse=True)
+def _times_of_this_test() -> None:
+    """Take the time when the test runs: one taken at load ages past the limit."""
+    global CLAIM
+    CLAIM = f"{_stamp()} | CLAIM | lane=lane-a | ticket=OMN-1 | login=acct-a | x"
+
+
 class Rows:
     def __init__(self, *rows: str) -> None:
         self.rows = rows

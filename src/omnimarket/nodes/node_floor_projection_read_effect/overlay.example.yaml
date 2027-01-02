@@ -5,6 +5,7 @@
 bus: inmemory
 bus_lane: null
 kafka_bootstrap: null
+# The limit on one topic's read. A read ends when it reaches the end the topic had when it began.
 read_window_s: 4.0
 projections:
   overlay_store_fleet:

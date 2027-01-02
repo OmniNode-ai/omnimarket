@@ -15,9 +15,12 @@ skip: an entry that sits directly under a declared temp directory is removed whe
 * the declared keep list holds it neither by its name nor by a path inside it, and
 * no git repository inside it holds own work: uncommitted or untracked files, or a commit that is on no
   remote ref. A repository git cannot be asked about counts as holding work. The common Git store
-  of a registered linked worktree also stays, even when the checkout is elsewhere.
+  of a registered linked worktree also stays, even when the checkout is elsewhere. An alternate
+  object store declared by a clone under any temp root keeps both the borrower and its source.
 
 An entry the keep list or the git check holds is named apart in the report with its reason.
+So is an entry holding a folder that may not be read; that folder does not stop the pass from
+judging the other entries.
 
 The filesystem enters the shorter retention window when either byte or inode use reaches the pressure mark.
 A directory is removed whole and a symlink is removed itself, never its target. A package store is
@@ -41,6 +44,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -322,7 +326,9 @@ class _Scan:
     locked: bool = False
     kept_path: str = ""
     repositories: list[Path] = field(default_factory=list)
+    object_dirs: set[Path] = field(default_factory=set)
     worktree_registry: Path | None = None
+    unreadable_folder: Path | None = None
 
 
 def _scan(
@@ -352,7 +358,9 @@ def _scan(
     )
     kept_path = keep_path_reason((path.name,), keep_paths)
     repositories: list[Path] = []
+    object_dirs: set[Path] = set()
     worktree_registries: set[Path] = set()
+    unreadable_folder: Path | None = None
     stack: list[tuple[Path, tuple[str, ...]]] = (
         [(path, (path.name,))] if stat.S_ISDIR(info.st_mode) else []
     )
@@ -369,7 +377,9 @@ def _scan(
                     )
                     try:
                         child = entry.stat(follow_symlinks=False)
-                    except OSError:
+                    except OSError as exc:
+                        if isinstance(exc, PermissionError):
+                            unreadable_folder = directory
                         newest = float(
                             "inf"
                         )  # an unreadable child counts as just touched
@@ -381,13 +391,17 @@ def _scan(
                         locked = True
                     if stat.S_ISDIR(child.st_mode):
                         stack.append((Path(entry.path), (*parts, entry.name)))
-        except OSError:
+        except OSError as exc:
+            if isinstance(exc, PermissionError):
+                unreadable_folder = directory
             newest = float("inf")
             continue
         # A work tree holds ``.git``; a bare repository holds the three git names itself.
         git_store = {"HEAD", "objects", "refs"} <= names
         if ".git" in names or (".git" not in parts and git_store):
             repositories.append(directory)
+        if git_store:
+            object_dirs.add(directory / "objects")
         # Visit the store before its children. Only a real, empty directory
         # clears the hold. Never follow a link or open the checkout it names.
         if git_store and "worktrees" in names:
@@ -400,7 +414,9 @@ def _scan(
         locked=locked,
         kept_path=kept_path,
         repositories=repositories,
+        object_dirs=object_dirs,
         worktree_registry=min(worktree_registries, default=None),
+        unreadable_folder=unreadable_folder,
     )
 
 
@@ -454,17 +470,19 @@ def tree_bytes(path: Path, spent: Callable[[], bool] | None = None) -> int:
 def _held_names(root: Path, refs: ProcessReferences) -> set[str]:
     """The first path component under ``root`` that any live process names."""
     names: set[str] = set()
-    for directory in refs.directories:
-        with contextlib.suppress(ValueError):
-            relative = directory.relative_to(root)
-            if relative.parts:
-                names.add(relative.parts[0])
-    pattern = re.compile(re.escape(str(root)) + NAME_AFTER_ROOT)
-    for blob in refs.blobs:
-        for token in pattern.findall(blob):
-            for candidate in (token, *LIST_MARKS.split(token)):
-                names.add(candidate)
-                names.add(candidate.split()[0] if candidate.split() else candidate)
+    # A working directory is named by its real path, so a symlinked root is compared both ways (OMN-28934).
+    for spelled in {root, root.resolve()}:
+        for directory in refs.directories:
+            with contextlib.suppress(ValueError):
+                relative = directory.relative_to(spelled)
+                if relative.parts:
+                    names.add(relative.parts[0])
+        pattern = re.compile(re.escape(str(spelled)) + NAME_AFTER_ROOT)
+        for blob in refs.blobs:
+            for token in pattern.findall(blob):
+                for candidate in (token, *LIST_MARKS.split(token)):
+                    names.add(candidate)
+                    names.add(candidate.split()[0] if candidate.split() else candidate)
     return names
 
 
@@ -524,6 +542,91 @@ def _holds_foreign(path: Path, uid: int) -> bool:
 
 
 # ------------------------------------------------------------------------------------------- git
+
+
+def _alternate_sources(objects: Path, spent: Callable[[], bool] | None) -> set[Path]:
+    """Read only a regular alternates file, preserving spaces and filesystem bytes."""
+    marker = objects / "info" / "alternates"
+    if objects.is_symlink() or marker.parent.is_symlink():
+        raise ValueError("redirected Git object metadata")
+    try:
+        mode = marker.lstat().st_mode
+    except FileNotFoundError:
+        return set()
+    if not stat.S_ISREG(mode):
+        raise ValueError("irregular Git alternates file")
+
+    sources: set[Path] = set()
+    fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as lines:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Git alternates file changed while opening")
+        limit = os.fpathconf(fd, "PC_PATH_MAX")
+        if limit <= 0:
+            raise ValueError("unknown filesystem path bound")
+        while line := lines.readline(limit + 1):
+            _check_deadline(spent, marker)
+            if len(line) > limit or line.startswith(b'"'):
+                # Never compare a truncated or Git-quoted path as a literal.
+                raise ValueError("cannot resolve Git alternate")
+            name = os.fsdecode(line.removesuffix(b"\n"))
+            if name and not name.startswith("#"):
+                # Relative names start at the object directory, one level above info.
+                sources.add((objects / name).resolve())
+    return sources
+
+
+def _shared_object_dirs(
+    roots: tuple[ModelTempRoot, ...], spent: Callable[[], bool] | None
+) -> set[Path] | None:
+    """Find both ends of Git alternates, or return None if the inventory is incomplete.
+
+    Only the borrower records the relationship. Include young, busy and protected
+    borrowers in every declared root, independently of removal order. A folder below a
+    root that may not be read is passed over: the pass keeps and names its entry, and
+    the inventory goes on for the rest. Every other read error leaves it incomplete.
+    """
+    shared: set[Path] = set()
+
+    try:
+        paths = {Path(root.path) for root in roots}
+        for root in paths:
+            # Some declared roots are children of other roots in the same pass.
+            if any(parent in paths for parent in root.parents):
+                continue
+            try:
+                mode = root.lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(mode) or root.resolve() != root:
+                return None
+
+            def unreadable(error: OSError, top: str = str(root)) -> None:
+                if not isinstance(error, PermissionError) or error.filename == top:
+                    raise error
+
+            for directory, dirs, files in os.walk(root, onerror=unreadable):
+                _check_deadline(spent, directory)
+                if "HEAD" not in files or "objects" not in dirs or "refs" not in dirs:
+                    continue
+                # Submodules have their own stores. Skip only the bulk object data.
+                dirs.remove("objects")
+                objects = Path(directory) / "objects"
+                try:
+                    sources = _alternate_sources(objects, spent)
+                except PermissionError:
+                    # An unreadable folder stays with its entry; an unreadable file does not.
+                    if os.access(objects / "info", os.R_OK | os.X_OK):
+                        raise
+                    continue
+                if sources:
+                    shared.add(objects)
+                    shared.update(sources)
+    except ScanBudgetSpentError:
+        raise
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return shared
 
 
 def _git(repository: Path, timeout: float, *args: str) -> str:
@@ -649,6 +752,7 @@ def _pass_root(
     out: dict[str, Any],
     refresh: Callable[[], ProcessReferences | None],
     keep: ModelKeepList,
+    shared_objects: Callable[[], set[Path] | None],
 ) -> None:
     root = _check_declared_path(
         declared.path,
@@ -677,7 +781,10 @@ def _pass_root(
         except OSError:
             continue
         if info.st_uid != uid:
-            _name_kept(out, "owned by another user")
+            if stat.S_ISDIR(info.st_mode) and not os.access(entry, os.R_OK | os.X_OK):
+                _name_kept(out, "owned by another user", entry, "unreadable folder")
+            else:
+                _name_kept(out, "owned by another user")
             continue
         if any(p.fullmatch(entry.name) for p in protected):
             _name_kept(out, "protected name")
@@ -696,15 +803,26 @@ def _pass_root(
         if scan.locked:
             _name_kept(out, "locked")
             continue
+        if scan.unreadable_folder is not None:
+            where = scan.unreadable_folder.relative_to(entry.parent)
+            _name_kept(
+                out, "unreadable folder", entry, f"unreadable folder (in {where})"
+            )
+            continue
         if scan.newest >= cutoff:
             _name_kept(out, "inside the age window")
             continue
         if scan.kept_path:
             _name_kept(out, "keep list", entry, scan.kept_path)
             continue
-        work = HandlerTempRetention.git_keep_reason(
-            entry, scan, bounds.git_timeout_seconds
-        )
+        try:
+            work = HandlerTempRetention.git_keep_reason(
+                entry, scan, bounds.git_timeout_seconds, shared_objects
+            )
+        except ScanBudgetSpentError:
+            out["deferred"] += len(entries) - index
+            out["budget_exhausted"] = True
+            break
         if work:
             _name_kept(out, "git work", entry, work)
             continue
@@ -723,6 +841,20 @@ def _pass_root(
             if entry.name in held:
                 out["busy"].append(str(entry))
                 continue
+            if scan.object_dirs:
+                # A new borrower can leave the source tree completely unchanged.
+                try:
+                    shared = _shared_object_dirs(
+                        row.temp_roots,
+                        lambda: deadline is not None and clock() >= deadline,
+                    )
+                except ScanBudgetSpentError:
+                    out["deferred"] += len(entries) - index
+                    out["budget_exhausted"] = True
+                    break
+                if shared is None or shared & scan.object_dirs:
+                    _name_kept(out, "changed before removal")
+                    continue
             rescan = _scan(
                 entry, device, cutoff, locks, lock_patterns, keep_paths=keep.paths
             )
@@ -732,6 +864,7 @@ def _pass_root(
                 or rescan.locked
                 or rescan.kept_path
                 or rescan.worktree_registry is not None
+                or rescan.object_dirs != scan.object_dirs
             ):
                 _name_kept(out, "changed before removal")
                 continue
@@ -845,6 +978,13 @@ def run_pass(
     keep = keep or ModelKeepList()
     # Every declaration is checked before the first removal, so a refusal never follows a removal.
     protected = validate_declarations(row, bounds)
+
+    @cache
+    def shared_objects() -> set[Path] | None:
+        return _shared_object_dirs(
+            row.temp_roots, lambda: deadline is not None and clock() >= deadline
+        )
+
     # The references are read again before each directory and store: a process that starts during a
     # long scan of an earlier one is seen by the next.
     roots = list(zip(row.temp_roots, protected, strict=True))
@@ -887,6 +1027,7 @@ def run_pass(
                 out=out,
                 refresh=references,
                 keep=keep,
+                shared_objects=shared_objects,
             )
         else:
             _pass_store(
@@ -1030,11 +1171,23 @@ class HandlerTempRetention:
         self.references = references
 
     @staticmethod
-    def git_keep_reason(entry: Path, scan: _Scan, timeout: float) -> str:
+    def git_keep_reason(
+        entry: Path,
+        scan: _Scan,
+        timeout: float,
+        shared_objects: Callable[[], set[Path] | None],
+    ) -> str:
         """Keep a shared Git store or the first repository with local work."""
         if scan.worktree_registry is not None:
             where = scan.worktree_registry.relative_to(entry.parent)
             return f"git work: linked worktree metadata (in {where})"
+        if scan.object_dirs:
+            shared = shared_objects()
+            if shared is None:
+                return "git work unreadable: shared object stores"
+            if matches := shared & scan.object_dirs:
+                where = min(matches).relative_to(entry.parent)
+                return f"git work: shared object store (in {where})"
         for repository in sorted(scan.repositories):
             reason = git_work_reason(*read_git_work(repository, entry, timeout))
             if reason:

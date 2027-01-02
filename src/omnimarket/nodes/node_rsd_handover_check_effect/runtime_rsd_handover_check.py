@@ -19,16 +19,14 @@ from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
-from omnimarket.handlers.overlay_store.customer_path_settings import (
-    load_store_setting,
-)
 from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
     origin_url_of,
     repository_of,
+    resolve_policy,
+    settings_with_lab_store,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
-    ModelRsdHandoverCheckOverlay,
     ModelRsdHandoverCheckPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
@@ -58,26 +56,6 @@ def load_policy() -> ModelRsdHandoverCheckPolicy:
     )
 
 
-def resolve_policy(
-    policy: ModelRsdHandoverCheckPolicy, store: ProtocolOverlayStore | None = None
-) -> ModelRsdHandoverCheckPolicy:
-    """The contract's defaults with the settings store's document over them.
-
-    A declared store that cannot be read raises, so the command answers CANNOT-CHECK.
-    """
-    overlay = load_store_setting(
-        policy.overlay_id,
-        ModelRsdHandoverCheckOverlay,
-        store=store,
-        default=ModelRsdHandoverCheckOverlay(),
-    )
-    update = overlay.model_dump(
-        exclude={"schema_version", "repositories"}, exclude_none=True
-    )
-    repositories = {**policy.repositories, **overlay.repositories}
-    return policy.model_copy(update={**update, "repositories": repositories})
-
-
 def build_request(
     ticket: str,
     worktree: str,
@@ -87,7 +65,9 @@ def build_request(
     arm: str = "",
 ) -> ModelRsdHandoverCheckRequest:
     """The command's request, with the settings resolved from the store and the contract."""
-    settings = resolve_policy(policy or load_policy(), store)
+    settings, unread = settings_with_lab_store(
+        resolve_policy, policy or load_policy(), store
+    )
     names = settings.job_record
     root = Path(worktree).resolve()
     return ModelRsdHandoverCheckRequest(
@@ -102,6 +82,7 @@ def build_request(
             host=declared_setting(names.host_env),
         ),
         origin_url=origin_url_of(root),
+        store_unread=unread,
     )
 
 

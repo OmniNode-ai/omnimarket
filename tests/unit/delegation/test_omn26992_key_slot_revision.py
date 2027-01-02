@@ -64,6 +64,8 @@ def _row(
     slot: str | None = BETA_KEY_SLOT,
     tenant: str = _SLUG,
     revoked: bool = False,
+    expired: bool = False,
+    bound: bool = False,
 ) -> dict[str, Any]:
     return {
         "api_key_ref": ref,
@@ -72,8 +74,8 @@ def _row(
         "name": name,
         "created_at": _NOW - timedelta(hours=hours_ago),
         "revoked_at": _NOW if revoked else None,
-        "expires_at": None,
-        "bound_host": None,
+        "expires_at": _NOW - timedelta(minutes=5) if expired else None,
+        "bound_host": "h200" if bound else None,
         "workspace_id": None,
         "member_id": None,
         "key_slot": slot if revision is not None else None,
@@ -164,3 +166,84 @@ def test_a_save_that_failed_after_publishing_leaves_the_previous_key_answering()
     old = _row("ref-old", name="first", hours_ago=5, revision=1)
     undone = _row("ref-new", name="renamed", hours_ago=1, revision=2, revoked=True)
     assert _chosen([old, undone]) == {"ref-old"}
+
+
+def test_a_newer_key_that_has_expired_does_not_bring_back_the_old_one() -> None:
+    # The old key could not be switched off when it was replaced, and the key
+    # that replaced it has expired since. The customer replaced the old key, so
+    # the call ends without a key instead of running on it.
+    old = _row("ref-old", name="first", hours_ago=5, revision=1)
+    legacy = _row("ref-legacy", name="before", hours_ago=9, revision=None)
+    new = _row("ref-new", name="renamed", hours_ago=1, revision=2, expired=True)
+    assert _chosen([old, new]) == {None}
+    assert _chosen([legacy, new]) == {None}
+    assert _chosen([new, legacy, old]) == {None}
+    # A date that nobody can read counts as expired.
+    unreadable = {**new, "expires_at": "soon"}
+    assert _chosen([old, unreadable]) == {None}
+
+
+def test_an_expired_key_holds_back_only_the_older_keys_of_its_own_slot() -> None:
+    # Another slot goes on, a third save of the same slot takes over, and an
+    # expired key that was undone holds nothing back.
+    old = _row("ref-old", name="first", hours_ago=5, revision=1)
+    new = _row("ref-new", name="renamed", hours_ago=2, revision=2, expired=True)
+    other = _row("ref-b", name="team-b", hours_ago=3, revision=1, slot="team-b")
+    third = _row("ref-third", name="third", hours_ago=1, revision=3)
+    assert _chosen([old, new, other]) == {"ref-b"}
+    assert _chosen([old, new, third]) == {"ref-third"}
+    undone = _row(
+        "ref-new", name="renamed", hours_ago=2, revision=2, expired=True, revoked=True
+    )
+    assert _chosen([old, undone]) == {"ref-old"}
+
+
+def test_a_newer_key_bound_to_one_computer_does_not_bring_back_the_old_one() -> None:
+    # The old key could not be switched off when it was replaced. The key that
+    # replaced it is bound to one computer, so a routed request cannot use it.
+    # The customer replaced the old key all the same: the call ends without one.
+    old = _row("ref-old", name="first", hours_ago=5, revision=1)
+    legacy = _row("ref-legacy", name="before", hours_ago=9, revision=None)
+    bound = _row("ref-bound", name="renamed", hours_ago=1, revision=2, bound=True)
+    assert _chosen([old, bound]) == {None}
+    assert _chosen([legacy, bound]) == {None}
+    assert _chosen([bound, legacy, old]) == {None}
+    same_name = {**bound, "name": "first"}
+    assert _chosen([old, same_name]) == {None}
+    both = {**bound, "expires_at": _NOW - timedelta(minutes=5)}
+    assert _chosen([old, both]) == {None}
+
+
+def test_a_bound_key_holds_back_only_the_older_keys_of_its_own_slot() -> None:
+    # Another slot, another provider and another company go on, a third save of
+    # the same slot takes over, and a bound key that was undone holds nothing back.
+    old = _row("ref-old", name="first", hours_ago=5, revision=1)
+    bound = _row("ref-bound", name="renamed", hours_ago=2, revision=2, bound=True)
+    other = _row("ref-b", name="team-b", hours_ago=3, revision=1, slot="team-b")
+    third = _row("ref-third", name="third", hours_ago=1, revision=3)
+    assert _chosen([old, bound, other]) == {"ref-b"}
+    assert _chosen([old, bound, third]) == {"ref-third"}
+    undone = _row(
+        "ref-bound", name="renamed", hours_ago=2, revision=2, bound=True, revoked=True
+    )
+    assert _chosen([old, undone]) == {"ref-old"}
+    elsewhere = {**bound, "provider": "anthropic"}
+    assert _chosen([old, elsewhere]) == {"ref-old"}
+    stranger = {**bound, "tenant_id": "globex"}
+    assert _chosen([old, stranger]) == {"ref-old"}
+
+
+def test_a_bound_key_without_a_revision_holds_nothing_back() -> None:
+    # An operator registers a key of one computer past the writer, so it has no
+    # revision. It is never chosen and changes nothing for the other keys, also
+    # when it is newer or has the same name.
+    bound = _row("ref-bound", name="first", hours_ago=1, revision=None, bound=True)
+    saved = _row("ref-saved", name="first", hours_ago=5, revision=1)
+    legacy = _row("ref-legacy", name="first", hours_ago=5, revision=None)
+    assert _chosen([bound]) == {None}
+    assert _chosen([saved, bound]) == {"ref-saved"}
+    assert _chosen([legacy, bound]) == {"ref-legacy"}
+    revised = _row("ref-bound", name="first", hours_ago=1, revision=1, bound=True)
+    assert _chosen([revised]) == {None}
+    newer = _row("ref-newer", name="second", hours_ago=0.5, revision=2)
+    assert _chosen([revised, newer]) == {"ref-newer"}

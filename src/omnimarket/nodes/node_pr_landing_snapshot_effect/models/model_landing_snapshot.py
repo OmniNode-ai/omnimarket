@@ -24,6 +24,7 @@ from omnimarket.models.landing_tick_record import ModelLandingTickRecord
 
 class EnumSnapshotStatus(StrEnum):
     RECORDED = "recorded"
+    ALREADY_RECORDED = "already_recorded"
     FAILED = "failed"
 
 

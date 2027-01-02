@@ -588,14 +588,8 @@ class LocalShellLabWorkExecutor:
             ]
             started = time.monotonic()
             with log.open("wb") as out:
-                process = subprocess.Popen(
-                    [exe, *argv[1:]],
-                    cwd=tree,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    env=env,
-                    start_new_session=True,
+                process = HandlerLabWorkUnitEffect.start_unit(
+                    [exe, *argv[1:]], tree, tmp_dir, host_name, env, out
                 )
                 deadline = started + request.timeout_seconds
 

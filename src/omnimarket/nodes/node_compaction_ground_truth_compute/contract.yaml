@@ -49,6 +49,9 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: Direct invocation with the pinned ledger prefix rows and the boundary instant.
+  on_demand:
+    command: uv run onex node node_compaction_ground_truth_compute --input <request.json>
+    owner: OmniNode Platform Team
 
 metadata:
   ticket: OMN-21975
