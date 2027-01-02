@@ -36,6 +36,7 @@ import os
 import pty
 import re
 import select
+import shlex
 import shutil
 import signal
 import ssl
@@ -180,16 +181,19 @@ class Terminal:
         self.before = termios.tcgetattr(self._inside)
         if early:
             os.write(self._master, early.encode())
+        environment = {
+            **machine.env,
+            "TERM": "xterm-256color",
+            "SHELL": "/bin/bash",
+            "ONEX_INSTALL_INDEX_URL": f"{machine.index.url}/pypi",
+            **env,
+        }
+        self._log = Path(environment["HOME"]) / ".onex" / "install.log"
+        self._log_printed = False
         with place.open("rb") as piped:
             self.run = subprocess.Popen(
                 [sys.executable, "-c", _AT_A_TERMINAL, "/bin/bash", "-s", "--", *args],
-                env={
-                    **machine.env,
-                    "TERM": "xterm-256color",
-                    "SHELL": "/bin/bash",
-                    "ONEX_INSTALL_INDEX_URL": f"{machine.index.url}/pypi",
-                    **env,
-                },
+                env=environment,
                 stdin=piped,
                 stdout=self._inside,
                 stderr=self._inside,
@@ -220,7 +224,13 @@ class Terminal:
         return self._drawn.decode("utf-8", "replace")
 
     def shown(self) -> str:
-        return screen_of(self.raw(), self.width)
+        """The screen. After a failed install it also prints install.log, for the report."""
+        screen = screen_of(self.raw(), self.width)
+        failed = self.run.poll() not in (None, 0)
+        if failed and not self._log_printed and self._log.is_file():
+            self._log_printed = True
+            print(f"install.log:\n{self._log.read_text(errors='replace')}")
+        return screen
 
     def said(self) -> str:
         """Everything that was ever drawn, without the sequences."""
@@ -721,6 +731,32 @@ def _stub(machine: Machine, name: str, does: str) -> None:
     stub = machine.path / name
     stub.write_text(f"#!/bin/sh\n{does}\n")
     stub.chmod(0o755)
+
+
+def test_planted_installer_abort_prints_log(
+    machine: Machine,
+    terminal: Callable[..., Terminal],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A uv that aborts in "tool list" leaves its error in the log that is printed."""
+    have(machine)
+    publish(machine.index, NEW)
+    stub = machine.path / "uv"
+    real = shlex.quote(str(stub.resolve()))
+    stub.unlink()
+    _stub(
+        machine,
+        "uv",
+        'if [ "$1 $2" = "tool list" ]; then\n'
+        "    echo 'planted abort of uv tool list' >&2\n"
+        "    exit 134\n"
+        "fi\n"
+        f'exec {real} "$@"',
+    )
+    line = terminal("-y")
+    assert line.end() == 134, line.shown()
+    line.shown()
+    assert "planted abort of uv tool list" in capsys.readouterr().out
 
 
 def _as_root(machine: Machine) -> None:
