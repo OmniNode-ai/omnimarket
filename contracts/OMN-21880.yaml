@@ -5,6 +5,10 @@ summary: A TLA+ model of the stall rule with a mutant per invariant and a design
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+  - AC1
+  - AC2
+  - AC3
 requirements:
   - id: req-omn21880-model
     statement: The TLA+ model of the stall rule passes and each mutant fails.
@@ -12,7 +16,7 @@ requirements:
       - id: AC1
         statement: 'AC1: the TLA+ model of the stall rule passes and each mutant fails, and a design verdict is recorded on this ticket -- falsifier: uv run pytest tests/formal/test_landing_stall_model.py -k landing_stall -q and a ticket with no verdict comment'
   - id: req-omn21880-replay
-    statement: Replaying the recorded 31 October rows opens the stall by 10:45Z and replaying ordinary days opens none.
+    statement: Replaying the recorded 31 October rows opens the stall by 10:45Z and replaying 14 ordinary days opens none.
     acceptance:
       - id: AC2
         statement: 'AC2: replaying the recorded 31 October rows opens the stall by 10:45Z and replaying 14 ordinary days opens none -- falsifier: uv run pytest tests/unit/nodes/node_landing_stall_expectation_compute/test_landing_stall_open.py -k stall_replay -q'
@@ -40,7 +44,7 @@ dod_evidence:
         check_value: uv run pytest tests/formal/test_landing_stall_model.py -k landing_stall -q --no-cov --tb=line
         cwd: .
   - id: dod-omn21880-ac2
-    description: AC2 replays the recorded rows of 2026-10-31 and of 12 ordinary days through the pure fold.
+    description: AC2 replays the recorded rows of 2026-10-31 and of 14 ordinary days through the pure fold.
     source: manual
     binds_ac:
       - AC2

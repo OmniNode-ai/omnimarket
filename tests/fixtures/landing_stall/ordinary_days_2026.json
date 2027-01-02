@@ -146,6 +146,29 @@
         "Integration Test Coverage": 2
       },
       "source": "STATUS repo-status-omnibase_infra 2026-10-30T15:40:05Z"
+    },
+    {
+      "observed_at": "2026-11-02T04:20:09Z",
+      "repo": "OmniNode-ai/omnibase_infra",
+      "open_prs": 34,
+      "red_by_context": {
+        "Hostile Review Thread Gate": 27,
+        "CI Summary": 25
+      },
+      "source": "STATUS repo-status-omnibase_infra 2026-11-02T04:20:09Z: 34 open, Hostile Review Thread Gate 27, CI Summary 25, the highest share that day's rows state"
+    },
+    {
+      "observed_at": "2026-11-05T11:20:10Z",
+      "repo": "OmniNode-ai/omnibase_infra",
+      "open_prs": 37,
+      "red_by_context": {
+        "CI Summary": 34,
+        "runner-label-exists / runner-label-exists": 25,
+        "Hostile Review Gate": 24,
+        "Hostile Reviewer (adversarial gate)": 24,
+        "Hostile Review Thread Gate": 16
+      },
+      "source": "STATUS repo-status-omnibase_infra 2026-11-05T11:20:10Z"
     }
   ]
 }
