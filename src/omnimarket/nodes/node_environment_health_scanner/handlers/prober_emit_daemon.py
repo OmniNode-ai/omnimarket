@@ -34,11 +34,26 @@ def probe_emit_daemon(
     log_dir: str | None = None,
     ssh_target: str | None = None,
 ) -> ModelSubsystemResult:
+    if ssh_target:
+        return ModelSubsystemResult(
+            subsystem=EnumSubsystem.EMIT_DAEMON,
+            status=EnumReadinessStatus.WARN,
+            check_count=0,
+            findings=[
+                ModelHealthFinding(
+                    subsystem=EnumSubsystem.EMIT_DAEMON,
+                    severity=EnumHealthFindingSeverity.WARN,
+                    subject="not_checked",
+                    message=f"Emit daemon not checked on remote host {ssh_target}",
+                    evidence=ssh_target,
+                )
+            ],
+            evidence_source=ssh_target,
+        )
     findings: list[ModelHealthFinding] = []
 
     # Check 1: socket exists as a socket (not a directory or regular file)
-    socket_p = Path(socket_path)
-    if not socket_p.exists() or not socket_p.is_socket():
+    if not Path(socket_path).is_socket():
         findings.append(
             ModelHealthFinding(
                 subsystem=EnumSubsystem.EMIT_DAEMON,
@@ -51,17 +66,10 @@ def probe_emit_daemon(
 
     # Check 2: log directory has recent activity
     if log_dir:
-        log_path = Path(log_dir)
-        emit_logs = (
-            sorted(
-                log_path.glob("emit*.log"),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            )
-            if log_path.exists()
-            else []
+        latest = max(
+            Path(log_dir).glob("emit*.log"), key=os.path.getmtime, default=None
         )
-        if not emit_logs:
+        if not latest:
             findings.append(
                 ModelHealthFinding(
                     subsystem=EnumSubsystem.EMIT_DAEMON,
@@ -72,8 +80,7 @@ def probe_emit_daemon(
                 )
             )
         else:
-            latest_mtime = emit_logs[0].stat().st_mtime
-            age = datetime.now(UTC).timestamp() - latest_mtime
+            age = datetime.now(UTC).timestamp() - os.path.getmtime(latest)
             if age > _STALE_THRESHOLD_SECONDS:
                 findings.append(
                     ModelHealthFinding(
@@ -81,14 +88,13 @@ def probe_emit_daemon(
                         severity=EnumHealthFindingSeverity.WARN,
                         subject="logs",
                         message=f"Emit log last modified {age / 3600:.1f}h ago (threshold: {_STALE_THRESHOLD_SECONDS / 3600:.0f}h)",
-                        evidence=str(emit_logs[0]),
+                        evidence=str(latest),
                     )
                 )
 
-    status = aggregate_status(findings) if findings else EnumReadinessStatus.PASS
     return ModelSubsystemResult(
         subsystem=EnumSubsystem.EMIT_DAEMON,
-        status=status,
+        status=aggregate_status(findings),
         check_count=2 if log_dir else 1,
         findings=findings,
         evidence_source=socket_path,

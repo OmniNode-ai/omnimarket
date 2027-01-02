@@ -1272,13 +1272,13 @@ async def run_build_loop(
         event_bus=_build_event_bus(),
     )
 
-    # Create start command
     command = ModelLoopStartCommand(
         correlation_id=correlation_id,
         mode="build",
         dry_run=dry_run,
         skip_closeout=True,  # Skip closeout for build-focused runs
         max_cycles=max_cycles,
+        max_tickets=max_tickets,
         requested_at=started_at,
     )
 
@@ -1286,7 +1286,6 @@ async def run_build_loop(
     result = await orchestrator.handle(command)
 
     # Report
-    elapsed = (datetime.now(tz=UTC) - started_at).total_seconds()
     logger.info(
         "=== BUILD LOOP LIVE END === "
         "cycles_completed=%d, cycles_failed=%d, total_dispatched=%d, "
@@ -1294,7 +1293,7 @@ async def run_build_loop(
         result.cycles_completed,
         result.cycles_failed,
         result.total_tickets_dispatched,
-        elapsed,
+        (datetime.now(tz=UTC) - started_at).total_seconds(),
     )
 
     # Write result to disk

@@ -1,7 +1,7 @@
 ---
 name: integration_test_runner
 contract_version: {major: 1, minor: 0, patch: 0}
-node_type: compute
+node_type: effect
 runtime_profiles: [main]
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -24,10 +24,14 @@ handler_routing:
       handler:
         name: HandlerIntegrationTestRunner
         module: omnimarket.nodes.node_integration_test_runner.handlers.handler_integration_test_runner
+    - operation: run_node_tests
+      handler:
+        name: HandlerRunNodeTests
+        module: omnimarket.nodes.node_integration_test_runner.handlers.handler_run_node_tests
 
 descriptor:
-  node_archetype: compute
-  purity: pure
+  node_archetype: effect
+  purity: impure
   idempotent: true
   timeout_ms: 600000
 
@@ -88,6 +92,9 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.integration-test-runner-start.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_integration_test_runner.cli --feature <node name>
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

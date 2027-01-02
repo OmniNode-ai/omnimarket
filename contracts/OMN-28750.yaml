@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28750
+title: "Emit daemon probe, build loop and node test runner do what their callers ask"
+summary: >-
+  A scan with an SSH target no longer answers for the emit daemon from the scanning machine, the live build loop hands its
+  ticket limit on, and the tests of one node run in a child process group that ends at its time limit. AC4 and AC5 stay open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28750-options
+    statement: Options a caller can set do what they say.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a scan with an SSH target does not report the local emit daemon''s state as the target''s state: it reads the target host or reports that subsystem as not checked -- falsifier: `uv run pytest tests -k emit_daemon_ssh_target`'
+      - id: AC2
+        statement: 'AC2: `--max-tickets N` on the live build loop limits each cycle to N tickets -- falsifier: `uv run pytest tests -k run_build_loop_max_tickets`'
+      - id: AC3
+        statement: 'AC3: a node test that runs longer than `timeout_per_node_s` is stopped and reported as errored -- falsifier: `uv run pytest tests -k node_test_timeout`'
+evidence_requirements:
+  - kind: tests
+    description: Run the tests of the three options.
+    command: uv run --frozen pytest tests/unit/nodes/test_options_that_did_nothing_omn28750.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28750-remote-emit-daemon
+    description: A scan of another machine reports the emit daemon as not checked there.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/test_options_that_did_nothing_omn28750.py -q --no-cov -n 0 -p no:randomly -k emit_daemon_ssh_target
+        cwd: .
+  - id: dod-omn28750-ticket-limit
+    description: The ticket limit a caller sets reaches the start command of the build loop.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/test_options_that_did_nothing_omn28750.py -q --no-cov -n 0 -p no:randomly -k run_build_loop_max_tickets
+        cwd: .
+  - id: dod-omn28750-node-time-limit
+    description: The tests of one node end at their time limit with everything they started.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/test_options_that_did_nothing_omn28750.py -q --no-cov -n 0 -p no:randomly -k node_test_timeout
+        cwd: .
+  - id: dod-omn28750-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      bounded node test handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_integration_test_runner/handlers/handler_run_node_tests.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _run_bounded(' > /dev/null"
+        cwd: .
+  - id: dod-omn28750-integration-proof
+    description: Run the tests of the three options at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28750 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/test_options_that_did_nothing_omn28750.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
