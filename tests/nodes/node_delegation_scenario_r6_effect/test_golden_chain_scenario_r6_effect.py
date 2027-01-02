@@ -10,8 +10,9 @@ exactly one thing wrong and shows the scenario red for that reason, with the sam
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +22,7 @@ import yaml
 from omnimarket.handlers.delegation_readiness_probe import (
     ProtocolLegTransport,
     ScriptedLegTransport,
+    run_leg,
 )
 from omnimarket.handlers.delegation_scenario_runtime import (
     InMemoryScenarioEventSink,
@@ -28,6 +30,11 @@ from omnimarket.handlers.delegation_scenario_runtime import (
     render_systemd,
 )
 from omnimarket.handlers.node_overlay_reader import OVERLAY_ROOTS_ENV
+from omnimarket.handlers.overlay_store import store_wiring
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
+from omnimarket.handlers.routing.delegation_limits import (
+    stored_delegate_skill_time_budget,
+)
 from omnimarket.models.model_delegation_scenario import (
     EnumScenarioConclusion,
     EnumScenarioTrigger,
@@ -38,6 +45,7 @@ from omnimarket.nodes.node_delegation_scenario_r6_effect.handlers.handler_scenar
     NODE_DIR,
     HandlerScenarioR6,
     ModelScenarioR6RunCommand,
+    load_inputs,
     load_runtime,
     load_schedule,
 )
@@ -213,6 +221,118 @@ def test_golden_chain_event_is_journalled(tmp_path: Path) -> None:
     lines = journal.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
     assert json.loads(lines[0])["topic"] == TERMINAL
+
+
+# -- a host whose settings store holds records of its own ------------------------------------------------------------
+
+
+HOST_TIME_BUDGET = {"delegate_skill_time_budget": {"time_budget_seconds": 600}}
+HOST_CLASS_CEILING = {
+    "delegation_budgets": {
+        "execution_budgets": {
+            "summarization": {"task_class_timeout_ceiling_seconds": 900}
+        }
+    }
+}
+
+
+@pytest.fixture
+def host_store(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """A declared settings store holding a 600 s delegate time budget, plus any records the test adds.
+
+    The store is declared and built the way a host declares it; only the backend behind the kind is in memory.
+    """
+    store = InMemoryOverlayStore()
+    documents = {**HOST_TIME_BUDGET, **getattr(request, "param", {})}
+    for overlay_id, document in documents.items():
+        asyncio.run(
+            store.write_version(
+                {
+                    "overlay_id": overlay_id,
+                    "loaded_at": NOW.isoformat(),
+                    "document": document,
+                }
+            )
+        )
+
+    class Backend:
+        spec = store_wiring.load_registered_backends()["store_in_memory"].spec
+
+        def build(
+            self, inputs: Mapping[str, str], secrets: Mapping[str, str]
+        ) -> InMemoryOverlayStore:
+            return store
+
+    monkeypatch.setattr(
+        store_wiring,
+        "load_registered_backends",
+        lambda: {"store_in_memory": Backend()},
+    )
+    monkeypatch.setenv(store_wiring.KIND_INPUT, "store_in_memory")
+    stored_delegate_skill_time_budget.cache_clear()
+    yield
+    stored_delegate_skill_time_budget.cache_clear()
+
+
+def _host_time_budget_seconds() -> int | None:
+    stored = stored_delegate_skill_time_budget()
+    return None if stored is None else stored.time_budget_seconds
+
+
+@pytest.mark.parametrize(
+    "host_store",
+    [{}, HOST_CLASS_CEILING],
+    ids=["time_budget_only", "with_class_ceiling"],
+    indirect=True,
+)
+@pytest.mark.usefixtures("host_store")
+def test_golden_chain_the_hosts_stored_settings_change_neither_leg_and_are_kept(
+    tmp_path: Path,
+) -> None:
+    handler, _, _ = build(tmp_path)
+
+    result = handler.run()
+
+    assert failed_assertions(result.assertions) == [], result.detail
+    assert _host_time_budget_seconds() == 600
+
+
+@pytest.mark.usefixtures("host_store")
+def test_golden_chain_a_reading_the_process_already_holds_does_not_reach_a_leg(
+    tmp_path: Path,
+) -> None:
+    """One reading of the time budget is held per process; a leg drops it and reads its own store."""
+    assert _host_time_budget_seconds() == 600
+    spec = load_inputs(INPUTS).leg_spec("no_overlay_first", with_overlay=False)
+
+    outcome = run_leg(
+        spec,
+        ScriptedLegTransport(),
+        work_dir=tmp_path,
+        tenant_slug=RUNTIME.probe_tenant_slug,
+    )
+
+    assert outcome.budget_ceiling_seconds == 240
+    assert outcome.budget_refusal_reason == "timeout_exceeds_task_class_ceiling"
+
+
+@pytest.mark.usefixtures("host_store")
+def test_golden_chain_a_leg_that_is_not_isolated_reads_the_hosts_store(
+    tmp_path: Path,
+) -> None:
+    """Scenarios that do not isolate a leg keep running under the host's own stored settings."""
+    spec = load_inputs(INPUTS).leg_spec("host_leg", with_overlay=False)
+
+    outcome = run_leg(
+        spec.model_copy(update={"isolate_overlay_root": False}),
+        ScriptedLegTransport(),
+        work_dir=tmp_path,
+        tenant_slug=RUNTIME.probe_tenant_slug,
+    )
+
+    assert outcome.budget_ceiling_seconds == 540
 
 
 # -- error chains: one named injected break each -------------------------------------------------------------------

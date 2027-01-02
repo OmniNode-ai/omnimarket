@@ -16,7 +16,9 @@ overlay names under a root the process declares (OMN-23631). A customer's instal
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -69,6 +71,30 @@ def _declared_bootstrap_inputs(environ: Mapping[str, str]) -> dict[str, str]:
     return parse_bootstrap_file(Path(declared).expanduser().read_text(encoding="utf-8"))
 
 
+#: A store a run has declared for itself; while it is set it stands in place of the process's declared source.
+_SCOPED_STORE: ContextVar[ProtocolOverlayStore | None] = ContextVar(
+    "scoped_overlay_store", default=None
+)
+
+
+@contextmanager
+def overlay_store_scope(store: ProtocolOverlayStore) -> Iterator[None]:
+    """Make ``store`` the declared store of this context, and put the previous one back after.
+
+    The process's inputs are not changed and its own store is neither read nor written inside the scope.
+    """
+    previous = _SCOPED_STORE.set(store)
+    try:
+        yield
+    finally:
+        _SCOPED_STORE.reset(previous)
+
+
+def scoped_overlay_store() -> ProtocolOverlayStore | None:
+    """The store the current context declared for itself, or ``None``."""
+    return _SCOPED_STORE.get()
+
+
 def resolve_declared_overlay_store(
     environ: Mapping[str, str],
     *,
@@ -77,9 +103,14 @@ def resolve_declared_overlay_store(
 ) -> ProtocolOverlayStore | None:
     """The store the declared source names, or None when the process declares none.
 
+    A store declared by :func:`overlay_store_scope` wins over the process's inputs.
+
     ``bootstrap_overlay=False`` (the customer-path read, OMN-27465) names the store from the process's own inputs alone and
     never opens an overlay root to find the bootstrap file.
     """
+    scoped = scoped_overlay_store()
+    if scoped is not None:
+        return scoped
     inputs = dict(environ)
     if bootstrap_overlay and not inputs.get(KIND_INPUT, "").strip():
         inputs = {**_declared_bootstrap_inputs(environ), **environ}
@@ -218,4 +249,10 @@ def _store_at(
     )
 
 
-__all__ = ["LaneStore", "resolve_declared_overlay_store", "resolve_lane_overlay_store"]
+__all__ = [
+    "LaneStore",
+    "overlay_store_scope",
+    "resolve_declared_overlay_store",
+    "resolve_lane_overlay_store",
+    "scoped_overlay_store",
+]

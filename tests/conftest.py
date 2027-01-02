@@ -1532,7 +1532,7 @@ class _RootsBackedStore:
 def _customer_path_store_from_test_roots(monkeypatch: pytest.MonkeyPatch) -> None:
     """OMN-27465: a customer-path read in a process that declares no store gets the roots-backed store.
 
-    A test that declares its own store kind keeps the real declared source.
+    A test that declares its own store kind, and a run that scopes its own store, keep the real declared source.
     """
     from omnimarket.handlers.overlay_store import declared_source
     from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
@@ -1541,7 +1541,10 @@ def _customer_path_store_from_test_roots(monkeypatch: pytest.MonkeyPatch) -> Non
 
     @functools.wraps(real)
     def _resolve(environ: Any, **kwargs: Any) -> Any:
-        if str(environ.get(KIND_INPUT, "")).strip():
+        if (
+            str(environ.get(KIND_INPUT, "")).strip()
+            or declared_source.scoped_overlay_store() is not None
+        ):
             return real(environ, **kwargs)
         # Only the customer-path read (no bootstrap overlay) is given the store; the file readers keep their roots.
         return _RootsBackedStore() if kwargs.get("bootstrap_overlay") is False else None
