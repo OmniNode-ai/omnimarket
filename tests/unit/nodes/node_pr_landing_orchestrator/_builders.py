@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -325,7 +326,9 @@ def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
 # a test that runs the effect on the real clock.
 JUDGED_AT = datetime.now(UTC)
 # A full suite builds commands more than the judgment age limit after this import,
-# so ``bound`` judges when it is called and ``pending_command`` looks that time up.
+# so ``bound`` judges when a test first builds a command, keeps that time for the
+# rest of the same test, and ``pending_command`` looks it up.
+_FIRST_BOUND_AT: dict[tuple[str, str], datetime] = {}
 _BOUND_AT: dict[UUID, datetime] = {}
 
 
@@ -360,7 +363,11 @@ def bound(
         judgment_identity,
     )
 
-    at = datetime.now(UTC) if judged_at is None else judged_at
+    at = judged_at
+    if at is None:
+        test = os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" ", 1)[0]
+        key = (test, command.model_dump_json())
+        at = _FIRST_BOUND_AT.setdefault(key, datetime.now(UTC))
     judgment_id = judgment_identity(_judged(command, at))
     _BOUND_AT[judgment_id] = at
     binding = ModelPrLandingGoalBinding(
