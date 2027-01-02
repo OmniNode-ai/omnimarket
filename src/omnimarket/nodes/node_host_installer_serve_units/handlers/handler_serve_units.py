@@ -7,6 +7,10 @@ contract and its private names in this node's overlay; the host's values (bus la
 clones) are its row of the lab_hosts overlay, and ``ONEX_SKILL_OVERLAY_ROOTS`` for the serve comes from this node's
 overlay, so a serve started from a registry root reads the overlays (the host_capacity overlay among them) a lane reads.
 
+The write fence of a host's lab units is switched on by the store: a host whose row of ``lane_write_fence`` says
+``install_in_serve`` gets ``ONEX_LANE_WRITE_FENCE`` in its serve environment, and a later install without that cell
+takes the line out again (OMN-28167).
+
 The declared ``system-volume`` step (OMN-28167) grows the host's system volume online to the size its row states.
 """
 
@@ -28,8 +32,16 @@ from xml.parsers.expat import ExpatError
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_snapshot_overlay,
+)
 from omnimarket.handlers.work_root_volume_bar import (
     VolumeReader,
     WorkRootVolumeError,
@@ -41,6 +53,9 @@ from omnimarket.handlers.worktree_root_link import (
     WorktreeRootRefusalError,
     apply_worktree_root,
     plan_worktree_root,
+)
+from omnimarket.models.overlay_documents.model_lane_write_fence_overlay import (
+    ModelLaneWriteFenceOverlay,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units import (
@@ -60,6 +75,7 @@ GIB = 1024**3
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 HostsLoader = Callable[[], ModelLabHostsTable]
 OverlayLoader = Callable[[], ModelServeUnitsOverlay]
+FenceLoader = Callable[[], ModelLaneWriteFenceOverlay | None]
 
 
 def run_command(
@@ -85,6 +101,14 @@ def load_node_overlay() -> ModelServeUnitsOverlay:
     return load_structured_overlay(
         "node_host_installer_serve_units", ModelServeUnitsOverlay
     )
+
+
+def load_fence_record() -> ModelLaneWriteFenceOverlay | None:
+    """The ``lane_write_fence`` record, store first; ``None`` when there is none. A store that does not answer raises."""
+    try:
+        return load_structured_overlay("lane_write_fence", ModelLaneWriteFenceOverlay)
+    except NodeOverlayNotFoundError:
+        return None
 
 
 class RefusalError(Exception):
@@ -192,6 +216,7 @@ class HandlerServeUnits:
         run: Runner = run_command,
         hosts: HostsLoader = resolve_lab_hosts_table,
         overlay: OverlayLoader = load_node_overlay,
+        fence: FenceLoader = load_fence_record,
         user: Callable[[], str] = getpass.getuser,
         contract_path: Path | None = None,
         volume: VolumeReader = read_live_volume,
@@ -208,6 +233,7 @@ class HandlerServeUnits:
         self._run = run
         self._hosts = hosts
         self._overlay = overlay
+        self._fence = fence
         self._user = user
         self._contract = load_contract(contract_path)
 
@@ -549,6 +575,7 @@ class HandlerServeUnits:
         lane_values = self._lane_values(row, request.registry_root, declared)
         work_root = self._work_root(request, row)
         lane_roots = self._lane_roots(row)
+        fence_lines = self._write_fence_lines(request, row.name)
         try:
             worktrees = plan_worktree_root(
                 request.registry_root, row.lab_worktree_root, volume=self._volume
@@ -565,6 +592,7 @@ class HandlerServeUnits:
             lane_values,
             work_root,
             lane_roots,
+            fence_lines,
         )
         if request.mode == "dry-run":
             if request.platform == "launchd":
@@ -620,6 +648,50 @@ class HandlerServeUnits:
                 lines.append(f"UV_CACHE_DIR={declared}/uv")
         return lines
 
+    def _write_fence_lines(
+        self, request: ModelServeUnitsRequest, host_name: str
+    ) -> list[str]:
+        """The serve environment line that fences the host's lab units, when its store row says on (OMN-28167)."""
+        try:
+            record = self._fence()
+        except (NodeOverlayError, OSError) as exc:
+            # Rendering without the line would switch a fence off on a reading that never happened.
+            raise RefusalError(
+                66, "write-fence-record-unread", f"write fence record unread: {exc}"
+            ) from exc
+        row = record.hosts.get(host_name) if record else None
+        if row is None or not row.install_in_serve:
+            return []
+        if request.platform == "launchd":
+            raise RefusalError(
+                64,
+                "write-fence-linux-only",
+                f"host {host_name} asks for the write fence, which is a Linux kernel fence",
+            )
+        section = dict(self._contract["write_fence"])
+        folder = f"{request.home}/{section['host_copy_folder']}"
+        try:
+            held = read_snapshot_overlay(
+                str(section["record"]), ModelLaneWriteFenceOverlay, folder
+            )
+        except StoreSnapshotUnusableError as exc:
+            raise RefusalError(66, "write-fence-not-on-host", str(exc)) from exc
+        if held is None or host_name not in held.hosts:
+            raise RefusalError(
+                66,
+                "write-fence-not-on-host",
+                f"{folder} holds no {section['record']} row for {host_name}; the fence reads that copy, so a unit "
+                "would run unfenced. Check that the store keep list names the record and wait for the refresh",
+            )
+        words = [
+            f"{request.serve_root}/{self._unit['serve_python']}",
+            "-I",
+            "-m",
+            str(section["program"]),
+            "--",
+        ]
+        return [f"{section['words_env']}={_quoted_env_value(json.dumps(words))}"]
+
     def _render(
         self,
         request: ModelServeUnitsRequest,
@@ -631,6 +703,7 @@ class HandlerServeUnits:
         lane_values: dict[str, str],
         work_root: Path,
         lane_roots: list[str],
+        fence_lines: list[str],
     ) -> dict[str, str]:
         unit = self._unit
         path = str(
@@ -659,7 +732,8 @@ class HandlerServeUnits:
             lines.append(f"PATH={path}")
             return lines
 
-        lab = lab_lines(bus_lane, str(work_root))
+        # The main serve only: a lane serve keeps its work root under the home folder, where a fenced unit is refused.
+        lab = [*lab_lines(bus_lane, str(work_root)), *fence_lines]
 
         sync = _quoted_env_value(
             shlex.join(["python3", f"{root}/{unit['sync_engine']}", "sync", "--repo"])

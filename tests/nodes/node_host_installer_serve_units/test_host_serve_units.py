@@ -147,6 +147,7 @@ class Host:
             "hosts": kw.pop("hosts", self.table),
             "overlay": kw.pop("overlay", lambda: _overlay(self.roots)),
             "user": lambda: "lab",
+            "fence": kw.pop("fence", lambda: None),
             "volume": kw.pop("volume", _quiet_volume),
             **kw,
         }

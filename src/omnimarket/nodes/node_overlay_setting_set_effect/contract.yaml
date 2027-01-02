@@ -91,6 +91,12 @@ settable_settings:
     key: hosts.{host}
     path: hosts/{host}
     document_model: "omnimarket.models.overlay_documents.model_lane_write_fence_overlay:ModelLaneWriteFenceOverlay"
+  # OMN-28167: whether node_host_installer_serve_units writes the fence into that host's serve environment, true or false.
+  - overlay_id: lane_write_fence
+    loader_asserted: false
+    key: hosts.{host}.install_in_serve
+    path: hosts/{host}/install_in_serve
+    document_model: "omnimarket.models.overlay_documents.model_lane_write_fence_overlay:ModelLaneWriteFenceOverlay"
   # OMN-28581: the hosts the registry unit sweep may install on. With no record it installs nothing anywhere.
   - overlay_id: host_units_reach
     loader_asserted: false
