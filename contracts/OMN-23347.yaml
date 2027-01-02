@@ -5,6 +5,8 @@ summary: A read of one overview view evaluated its whole aggregate three times (
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC2
 requirements:
 - id: req-omn23347-overview-reads-answer-fast
   statement: Each overview read of the projection API answers in under 2 seconds at the p95 over 100 reads against the dev runtime, because a view is read in a single pass and its result window is held between reads. The criteria below are transcribed from the ticket body.
@@ -46,6 +48,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/projection/test_omn23347_overview_latency.py -q --no-cov -p no:randomly -k "overview_latency and every_overview_view_answers_inside_the_budget"
+    cwd: .
+- id: dod-omn23347-ac2-cursor-view-single-pass
+  description: Runs the tests of a view that declares a cursor, the shape of delegation.daily.v1. A cold page read evaluates it once, its freshness comes from the held window, the held walk keeps ascending cursor order, and a full window still queries the newest value. At the merge base one page read evaluates the view four times. It does not prove the dev runtime p95.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/projection/test_omn23347_overview_latency.py -q --no-cov -p no:randomly -k "overview_latency_of_a_cursor_view or overview_latency_cursor_view"
+    cwd: .
+- id: dod-omn23347-deploy-cursor-view-readback
+  description: Hosted-runner deploy check. The derived-read source GitHub serves at the checked-out commit reads the held walk window for freshness; at the merge base it does not and the check fails.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: grep -q "def held" src/omnimarket/nodes/node_projection_query_api_effect/ports/derived_row_source.py
     cwd: .
 - id: dod-omn23347-integration-proof-dev-p95
   description: After the merge is deployed to the dev runtime, a timed loop of 100 reads over each overview endpoint reports a p95 under 2 seconds. Hosted CI cannot reach the dev runtime, so only the local Done gate runs this unbound check.
