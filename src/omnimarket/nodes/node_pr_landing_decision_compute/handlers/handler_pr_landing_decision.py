@@ -845,8 +845,7 @@ def _try_dispatch(
     if _bus_owned(t, subject):
         return False
     target = t.prs.get(subject)
-    moved = None if target is None else _moved_upstream(t, target)
-    if target is not None and _has_open_pr_blocker(target, moved):
+    if target is not None and _has_open_pr_blocker(target, _moved_upstream(t, target)):
         return False
     if t.facts.load1 > policy.load_pause_threshold:
         return False
@@ -880,9 +879,7 @@ def _try_dispatch(
         last_seen_head=head,
         dispatch_red_checks=tuple(sorted(red_checks)),
     )
-    t.put_record(subject, awaiting_head=None)
-    if moved is not None:  # the worker the ended hold waited for goes now
-        t.put_record(subject, upstream_hold=None)
+    t.put_record(subject, awaiting_head=None, upstream_hold=None)
     t.emit(
         ModelLandingAction(
             kind=EnumLandingActionKind.DISPATCH_WORKER,
@@ -2355,8 +2352,8 @@ def _has_open_pr_blocker(p: ModelLandingPrFacts, moved: str | None) -> bool:
     """Hold an individual worker even before a worker has judged the blocker.
 
     A PR blocker carries its head. Issue and ledger refs without a head still
-    follow the external judgement rules, including their expiry. ``moved`` is the
-    upstream a worker waited on that has since moved (OMN-26208): it holds nothing.
+    follow the external judgement rules, including their expiry. ``moved`` is
+    the upstream a worker waited on that has since moved: it holds no longer.
     """
     own = _short_ref(p.pr).lower()
     return any(
@@ -2452,21 +2449,16 @@ def _upstream_hold_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
 
     It moves when it gets a new head or is no longer read open, which is where a merged one goes.
     Neither a new head of the held pull request nor the controller dropping its own memory of the
-    ref ends the hold.
+    ref ends the hold. The record keeps an ended hold until the next worker is sent.
     """
-    return t.record_of(p.pr).upstream_hold is not None and (
-        _moved_upstream(t, p) is None
-    )
+    hold = t.record_of(p.pr).upstream_hold
+    return hold is not None and _open_upstream(t, p, hold.ref) == hold
 
 
 def _moved_upstream(t: _Tick, p: ModelLandingPrFacts) -> str | None:
-    """The ref of an upstream hold that has ended, else None.
-
-    The record keeps an ended hold until a worker goes, so a tick that sends none (load, worker
-    caps) does not leave the moved upstream held again by the open-blocker gate.
-    """
+    """The upstream the last worker waited on, once it has moved (OMN-26208), else None."""
     hold = t.record_of(p.pr).upstream_hold
-    if hold is None or _open_upstream(t, p, hold.ref) == hold:
+    if hold is None or _upstream_hold_stands(t, p):
         return None
     return hold.ref
 

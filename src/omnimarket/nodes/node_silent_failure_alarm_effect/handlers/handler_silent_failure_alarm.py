@@ -177,12 +177,6 @@ _JOB_EXIT = re.compile(r"^\s*last exit code\s*=\s*(-?\d+)\s*$", re.MULTILINE)
 _JOB_INTERVAL = re.compile(r"^\s*run interval\s*=\s*(\d+) seconds\s*$", re.MULTILINE)
 _JOB_STDOUT = re.compile(r"^\s*stdout path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _JOB_STDERR = re.compile(r"^\s*stderr path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
-_HOST_CELL = re.compile(r"^h\d+$")
-# A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
-# sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
-# reading node (``node:``) writes the same kind of row: its ``host=`` cell names the host it probed,
-# and it ran on the host that runs the readings (OMN-23019).
-_NON_LANE_ACTOR_PREFIXES = ("timer:", "node:")
 _RUN_KEY = re.compile(r"^\d{4}-(\d\d)-(\d\d)T(\d\d)(\d\d)Z$")
 _LANE_RUN_KEY = re.compile(r"^lab-fill-.+-(\d{8})$")
 _STATUS = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -1584,45 +1578,9 @@ class HandlerSilentFailureAlarm:
         now: datetime,
         kinds: tuple[str, ...] = ("CLAIM", "STATUS", "TERMINAL"),
     ) -> dict[str, tuple[datetime, ...]]:
-        """The stamps of the rows of ``kinds`` naming a pool host, by host id.
-
-        A row written by a host timer (``actor=timer:``) or a reading node (``actor=node:``) names
-        its host without a lane having run there, so it is not read as one (OMN-22778, OMN-23019).
-        Neither is a lane's own row naming a host its
-        CLAIM never put the lane on: the ``host=`` cell of a STATUS that reports an install on h051,
-        written by a lane running on h053, describes h051 and sends no hook event for it (OMN-23023).
-        A lane with no CLAIM host in the window is counted as before.
-        """
+        """The stamps of the rows of ``kinds`` naming a pool host, by host id."""
         floor, ceiling = _stamp(now - LOOKBACK), _stamp(now + timedelta(minutes=5))
-        rows = []
-        ran_on: dict[str, set[str]] = {}
-        for line in text.splitlines():
-            head = line[:20]
-            if head < floor or head > ceiling or " | host=h" not in line:
-                continue
-            row = parse_row(line)
-            stamp = _parse_stamp(head)
-            host = row.token("host") if row is not None else None
-            if (
-                row is None
-                or stamp is None
-                or host is None
-                or not _HOST_CELL.match(host)
-                or (row.token("actor") or "").startswith(_NON_LANE_ACTOR_PREFIXES)
-            ):
-                continue
-            lane = row.token("lane")
-            if row.row_type == "CLAIM" and lane is not None:
-                ran_on.setdefault(lane, set()).add(host)
-            if row.row_type in kinds:
-                rows.append((stamp, host, lane))
-        found: dict[str, list[datetime]] = {}
-        for stamp, host, lane in rows:
-            claimed = ran_on.get(lane or "")
-            if claimed and host not in claimed:
-                continue
-            found.setdefault(host, []).append(stamp)
-        return {host: tuple(sorted(stamps)) for host, stamps in found.items()}
+        return HandlerQuietHostAlarm.lane_stamps(text, floor, ceiling, kinds)
 
     def _read_hook_events(self) -> tuple[dict[str, datetime], str]:
         """The newest hook event of each pool host, and why they could not be read ('' when read).
