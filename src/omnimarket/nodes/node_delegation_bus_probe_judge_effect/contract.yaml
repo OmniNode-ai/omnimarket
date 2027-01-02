@@ -17,8 +17,8 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  EFFECT: judge one delegation terminal of a bus probe (PASS, FAIL with reasons) from its typed fields and publish it as a
-  board probe result. A terminal that is not a bus probe's returns nothing. No model judges, no host or port is named.
+  EFFECT: judge one delegation terminal of a bus probe (PASS, FAIL with reasons) from its typed fields, cost included, and publish it
+  as a board probe result. A terminal that is not a bus probe's returns nothing. No model judges, no host or port is named.
 
 handler:
   module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge

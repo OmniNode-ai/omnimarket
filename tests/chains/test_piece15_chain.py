@@ -10,6 +10,9 @@ never the dev lane's) and asserts the chain that comes back out of it:
 
     PIECE15_CHAIN_BOOTSTRAP=<host:port> uv run pytest tests/chains/test_piece15_chain.py -m kafka -q
 
+``PIECE15_START_BROKER=1`` instead starts a throwaway broker for the run, which is what CI's chain
+gate does.
+
 A proof run also sets ``PIECE15_REQUIRE_BROKER=1``: without a named broker the broker cases then fail
 instead of skipping, so a green run means the broker cases ran.
 
@@ -23,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -51,6 +54,7 @@ from tests.chains.generated.test_generated_chains import (
     committed,
     obligations,
 )
+from tests.chains.throwaway_broker import throwaway_broker
 
 __all__ = ["pinned_bifrost_contract"]
 
@@ -63,9 +67,12 @@ OWNER = "node_delegation_orchestrator"
 BOOTSTRAP_ENV = "PIECE15_CHAIN_BOOTSTRAP"
 #: When set, a missing broker is a failure, so a proof run cannot succeed on skipped broker cases.
 REQUIRE_BROKER_ENV = "PIECE15_REQUIRE_BROKER"
+#: When set and no broker is named, the run starts a throwaway one.
+START_BROKER_ENV = "PIECE15_START_BROKER"
 TIMEOUT_S = 30.0
 CONTRACT_FILE = Path(__file__).parents[2] / "contracts" / "OMN-22977.yaml"
 PROOF_ID = "dod-omn22977-integration-proof"
+CI_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
 
 # The named mutations: which event classes the broken emit never publishes.
 MUTATIONS: dict[str, frozenset[str]] = {
@@ -201,6 +208,16 @@ def broker_bootstrap() -> str:
     pytest.skip(f"Kafka not reachable: {message}")
 
 
+@pytest.fixture(scope="module")
+def started_broker() -> Iterator[str | None]:
+    """A throwaway broker's address when the run asks for one and names none, else None."""
+    if os.environ.get(BOOTSTRAP_ENV) or not os.environ.get(START_BROKER_ENV):
+        yield None
+        return
+    with throwaway_broker() as bootstrap:
+        yield bootstrap
+
+
 def from_carried(run: Any, read: list[tuple[str, str, str]]) -> Any:
     """The run as the carrier returned it: type, key and payload of each event decoded from `read`."""
     if len(read) != len(run.events):
@@ -282,8 +299,10 @@ class RedpandaCarry:
 @pytest.mark.kafka
 @pytest.mark.integration
 @pytest.mark.parametrize("kind", ["golden", "error"])
-async def test_chain_holds_on_the_real_broker(kind: str) -> None:
-    bootstrap = broker_bootstrap()
+async def test_chain_holds_on_the_real_broker(
+    kind: str, started_broker: str | None
+) -> None:
+    bootstrap = started_broker or broker_bootstrap()
     for chain in by_kind(kind):
         cid, run = await run_chain(chain)
         events = run.events
@@ -357,3 +376,36 @@ def test_the_integration_proof_command_requires_the_broker_cases() -> None:
     command = proof["checks"][0]["check_value"]
     assert f"{REQUIRE_BROKER_ENV}=1" in command
     assert "test_piece15_chain.py" in command
+
+
+def test_the_event_chain_gate_runs_the_broker_cases() -> None:
+    """CI's chain gate asks for a broker and requires it, so the broker leg cannot skip there."""
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["event-chain-gate"]["steps"]
+    gate = next(s for s in steps if s.get("name") == "Run event chain gate")
+    env = gate.get("env", {})
+    assert env.get(START_BROKER_ENV) == "1"
+    assert env.get(REQUIRE_BROKER_ENV) == "1"
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_the_throwaway_broker_is_always_removed(ready: bool) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str]) -> int:
+        calls.append(argv)
+        return 0 if ready or argv[1] != "exec" else 1
+
+    def use() -> None:
+        with throwaway_broker(run=fake_run, sleep=lambda _: None) as bootstrap:
+            port = bootstrap.rsplit(":", 1)[1]
+            assert f"127.0.0.1:{port}:9092" in calls[0]
+            assert calls[0][-1] == bootstrap
+
+    if ready:
+        use()
+    else:
+        with pytest.raises(RuntimeError, match="not ready"):
+            use()
+    name = calls[0][calls[0].index("--name") + 1]
+    assert calls[-1] == ["docker", "stop", name]

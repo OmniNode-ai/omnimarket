@@ -31,6 +31,7 @@ def test_known_good_passes_and_known_bad_fails() -> None:
                 "content": content,
                 "quality_passed": True,
                 "latency_ms": 1000,
+                "cumulative_attempt_cost": 0.0,
             }
         )
 
