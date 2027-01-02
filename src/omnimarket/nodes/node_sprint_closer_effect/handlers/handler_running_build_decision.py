@@ -79,7 +79,11 @@ def decide_running_build(
     if observation.first_read != observation.second_read:
         add("the set of serving pods changed between two reads")
     for w in observation.workloads:
-        d = w.deployment
+        d = (
+            w.deployment
+            if w.kind == "Deployment"
+            else f"{w.kind.lower()} {w.deployment}"
+        )
         if not w.found:
             add(f"{d}: not found")
             continue
@@ -125,6 +129,8 @@ def decide_running_build(
                     )
                 elif answer is False:
                     add(f"{d}: {entry.commit[:12]} lacks the merge")
+    for line in observation.unrecorded_serving:
+        add(line)
     return ModelRunningBuildVerdict(running=not reasons, reasons=tuple(reasons))
 
 
