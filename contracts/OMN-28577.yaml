@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28577
+title: "A ticket with contracts in two repositories can have its recorded lab run accepted"
+summary: >-
+  Each check of a verification result names the repository and the full commit its words were read at, and the ticket
+  closer asks of each lab check whether that contract is merged. The integrated run on a lab host (AC5) stays open.
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28577-runner-names-contract
+    statement: The check runner names, for each check, where its words were read.
+    acceptance:
+      - id: AC1
+        statement: "AC1: for a ticket with contracts in two repositories the check runner's result names, for each check, the repository and the full commit its words were read at, and two contracts that use the same check id keep their own pair"
+  - id: req-omn28577-closer-reads-each-check
+    statement: The closer judges each lab check by the contract that states it.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the closer asks for each lab check whether its own contract commit is merged: a check of a merged contract with a green recorded run counts, while a check of an unmerged contract of the same ticket holds the ticket with its own check named"
+      - id: AC3
+        statement: "AC3: a check whose repository or commit is missing, empty, or in conflict with the name before its id stays unread and holds the ticket, and no pair is taken from another check or from the ticket"
+      - id: AC4
+        statement: "AC4: a ticket with one contract gets the same answer as before for every reason the recorded-run reader knows, also from a stored result written before the change"
+evidence_requirements:
+  - kind: tests
+    description: Run the test file of the change.
+    command: uv run --frozen pytest tests/nodes/node_dod_verify/test_contract_of_each_check.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28577-runner-names-contract
+    description: Two contracts with one check id keep their own repository and commit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_contract_of_each_check.py -q --no-cov -n 0 -k each_check_names_its_contract
+        cwd: .
+  - id: dod-omn28577-closer-own-contract
+    description: AC2 of the closer, over its own test ids.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_contract_of_each_check.py -q --no-cov -n 0 -k own_contract_decides
+        cwd: .
+  - id: dod-omn28577-closer-no-guess
+    description: AC3 of the closer, over its own test ids.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_contract_of_each_check.py -q --no-cov -n 0 -k missing_pair_is_never_guessed
+        cwd: .
+  - id: dod-omn28577-closer-one-contract
+    description: AC4 of the closer, over its own test ids.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_contract_of_each_check.py -q --no-cov -n 0 -k one_contract_unchanged
+        cwd: .
+  - id: dod-omn28577-integration-proof
+    description: Run both test files of the change at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28577 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dod_verify/test_contract_of_each_check.py tests/nodes/node_sprint_closer_effect/test_contract_of_each_check.py -q --no-cov -n 0'
+        cwd: .

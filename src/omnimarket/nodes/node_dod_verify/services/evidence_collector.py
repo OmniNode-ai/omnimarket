@@ -356,6 +356,20 @@ def _repo_contract_subject(
         )
 
 
+def _stamp_contract_origin(
+    results: list[ModelEvidenceCheckResult],
+    subject: ModelDodContractSubject | None,
+) -> list[ModelEvidenceCheckResult]:
+    """Name on each result where its contract was read (OMN-28577); no subject, no stamp."""
+    if subject is None or subject.repository is None or subject.commit_sha is None:
+        return results
+    origin = {
+        "contract_repository": subject.repository,
+        "contract_commit_sha": subject.commit_sha,
+    }
+    return [result.model_copy(update=origin) for result in results]
+
+
 def _merge_acceptance_summaries(
     summaries: list[ModelDodAcceptanceSummary],
 ) -> ModelDodAcceptanceSummary | None:
@@ -2716,12 +2730,13 @@ class EvidenceCollector:
         apply_execution_audience_defaults(execution_audience)
         self._durable_gate_inputs = None
         if contract_path is not None:
-            return self._collect_impl(
+            results = self._collect_impl(
                 ticket_id,
                 contract_path,
                 execution_audience,
                 full_contract_path=full_contract_path,
             )
+            return _stamp_contract_origin(results, self.contract_subject)
 
         repo_results = self._collect_repo_governed(ticket_id, execution_audience)
         if repo_results is not None:
@@ -2907,6 +2922,8 @@ class EvidenceCollector:
                     _repo_contract_subject(repo, commit_sha, ticket_id),
                 ),
             )
+            # Before the name is put in front and the results are joined.
+            item_results = _stamp_contract_origin(item_results, self.contract_subject)
             name = repo.split("/", 1)[-1]
             if self.contract_subject is not None:
                 groups.append((self.contract_subject, list(item_results)))
@@ -3654,7 +3671,7 @@ class EvidenceCollector:
         execution_audience: EnumDodVerifyExecutionAudience,
     ) -> list[ModelEvidenceCheckResult]:
         """Run a typed goal contract without resolving a ticket contract file."""
-        return self._collect_impl(
+        results = self._collect_impl(
             ticket_id,
             contract_path=None,
             execution_audience=execution_audience,
@@ -3662,6 +3679,7 @@ class EvidenceCollector:
             goal_id=goal_id,
             contract_schema_version=contract_schema_version,
         )
+        return _stamp_contract_origin(results, self.contract_subject)
 
     @staticmethod
     def _validate_evidence_audiences(
