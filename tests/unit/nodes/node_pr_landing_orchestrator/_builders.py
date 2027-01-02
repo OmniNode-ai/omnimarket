@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel
 
@@ -324,6 +324,9 @@ def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
 # When the judgment of a hand-built command was made: within its age limit for
 # a test that runs the effect on the real clock.
 JUDGED_AT = datetime.now(UTC)
+# A full suite builds commands more than the judgment age limit after this import,
+# so ``bound`` judges when it is called and ``pending_command`` looks that time up.
+_BOUND_AT: dict[UUID, datetime] = {}
 
 
 def _judged(
@@ -340,7 +343,7 @@ def _judged(
 
 
 def bound(
-    command: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+    command: ModelPrLandingGithubRequest, judged_at: datetime | None = None
 ) -> ModelPrLandingGithubRequest:
     """A hand-built command as a dispatch makes it: bound to an admitting judgment."""
     writes = (
@@ -357,9 +360,12 @@ def bound(
         judgment_identity,
     )
 
+    at = datetime.now(UTC) if judged_at is None else judged_at
+    judgment_id = judgment_identity(_judged(command, at))
+    _BOUND_AT[judgment_id] = at
     binding = ModelPrLandingGoalBinding(
         generation=1,
-        judgment_id=judgment_identity(_judged(command, judged_at)),
+        judgment_id=judgment_id,
         repository=command.repository,
         pr_number=command.pr_number,
         head_sha=command.head_sha,
@@ -368,7 +374,7 @@ def bound(
 
 
 def pending_command(
-    expected: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+    expected: ModelPrLandingGithubRequest, judged_at: datetime | None = None
 ) -> Callable[
     [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[PendingAnswer]
 ]:
@@ -381,6 +387,11 @@ def pending_command(
         PendingAnswer,
         PendingRead,
         not_authorized,
+    )
+
+    binding = expected.goal_binding
+    at = judged_at or (
+        JUDGED_AT if binding is None else _BOUND_AT.get(binding.judgment_id, JUDGED_AT)
     )
 
     async def matches(
@@ -405,7 +416,7 @@ def pending_command(
                 pr_number=command.pr_number,
                 head_sha=command.head_sha,
             ),
-            sent_at=JUDGED_AT,
+            sent_at=at,
             goal_binding=command.goal_binding,
         )
         read = PendingRead(
@@ -414,9 +425,9 @@ def pending_command(
             row=ModelPrLandingWorkflowRow(
                 repository=command.repository,
                 pr_number=command.pr_number,
-                goal=_judged(command, judged_at),
+                goal=_judged(command, at),
                 effect_in_flight=flight,
-                updated_at=JUDGED_AT,
+                updated_at=at,
             ),
         )
 
