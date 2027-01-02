@@ -21,12 +21,22 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
+from omnibase_core.models.contracts.subcontracts.model_db_table_declaration import (
+    ModelDbTableDeclaration,
+)
+from omnibase_infra.runtime.auto_wiring.standalone_projection_bindings import (
+    resolve_standalone_projection_bindings,
+)
+from omnibase_infra.topology import load_topology_profile
 
 from omnimarket.handlers.overlay_store.store_postgres import PostgresOverlayStore
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
     ModelOverlayStoreRecord,
     ModelOverlayStoreWrite,
+)
+from omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection import (
+    HandlerOverlayStoreProjectionRunner,
 )
 from tests.test_overlay_store_real_postgres import (
     MIGRATION_FILES,
@@ -38,8 +48,10 @@ from tests.unit.nodes.node_projection_overlay_store.support import (
     OVERLAY_ID,
     PATH_LANE,
     PATH_OWNER,
+    PROJECTION_NODE,
     REPLY_TOPIC,
     SNAPSHOT_TOPIC,
+    contract,
     default_load,
     set_write,
 )
@@ -300,3 +312,32 @@ async def test_a_record_held_ahead_is_adopted_and_a_set_builds_on_its_revision()
         assert await _count(pool, "overlay_store_audit") == 1
         # The table is ahead now, so the older record is not taken back.
         assert not await store.adopt_version(held)
+
+
+@pytest.mark.asyncio
+async def test_every_held_overlay_is_listed_once_whatever_its_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The resolver refuses a binding with no address; this one is never dialled.
+    monkeypatch.setenv(
+        "OMNINODE_INTERNAL_DB_URL", "postgresql://omninode_runtime@db.invalid/app"
+    )
+    async with _store() as (store, pool):
+        # The bindings are the topology resolver's own, from the contract's table declarations; only the pool they
+        # lead to is this test's database.
+        writer = HandlerOverlayStoreProjectionRunner()
+        bindings = resolve_standalone_projection_bindings(
+            tuple(
+                ModelDbTableDeclaration.model_validate(raw)
+                for raw in contract(PROJECTION_NODE)["db_io"]["db_tables"]
+            ),
+            load_topology_profile("local"),
+        )
+        writer._standalone_bindings = bindings
+        writer._db_by_binding = {
+            ref: types.SimpleNamespace(pool=pool) for ref in bindings.bindings
+        }
+        assert await writer._held_ids(store) == ()
+        await store.apply_write(ModelOverlayStoreWrite.model_validate(default_load()))
+        await store.apply_write(_write(based_on_revision=1))
+        assert await writer._held_ids(store) == (OVERLAY_ID,)

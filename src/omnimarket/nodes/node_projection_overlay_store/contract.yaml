@@ -66,8 +66,23 @@ event_bus:
     - onex.snapshot.projection.overlay-store.v1
     - onex.evt.omnimarket.overlay-setting-set.v1
     - onex.evt.omnimarket.overlay-store-write-reply.v1
+    - onex.evt.omnimarket.overlay-store-topic-counted.v1
   dlq_topics:
     - onex.dlq.omnimarket.projection-overlay-store-malformed.v1
+
+# OMN-28954: a reader with no kept copy reads every setting from the snapshot topic, so the broker keeps the newest record
+# of each overlay (the key) and drops none by age.
+published_events:
+  - event_type: ModelOverlayStoreRecord
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    topic: onex.snapshot.projection.overlay-store.v1
+    topic_config:
+      kafka_config:
+        "cleanup.policy": "compact"
+    description: "The current record of one overlay, keyed by its id."
+  - event_type: ModelLabAlarmDeliveryRequest
+    topic: onex.evt.omnimarket.overlay-store-topic-counted.v1
+    description: "ALARM when the snapshot topic holds fewer settings than the table, OK when it holds them all."
 
 externally_consumed_topics:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
@@ -86,6 +101,11 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-topic-counted.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-topic-counted.v1, operation: DESCRIBE}
+      # OMN-28954: the writer counts the settings the topic holds against its table.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.overlay-store.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.overlay-store.v1, operation: DESCRIBE}
 
 # How the writer treats what stands in its topic (OMN-24028).
 writer:
@@ -95,15 +115,21 @@ writer:
   # While a load is delivered the sets behind it are applied first; the writer looks for them at most this often. One record took
   # 51 ms on a member of its own (measured 2026-12-22), and a look opens one broker connection.
   look_ahead_every_s: 1.0
-  # A writer that runs as a process of its own (python -m omnimarket.nodes.node_projection_overlay_store) publishes every record it
-  # holds at its start and then this often. A set reads its base from the snapshot topic, and a broker that keeps a day of
-  # records loses the ones nothing renews; four times a day keeps each within reach.
+  # The writer publishes every record it holds at its start and then this often: inside a runtime at its first delivery and
+  # at the first delivery after the interval, as a process of its own on a timer. A set reads its base from the snapshot topic,
+  # and a broker that keeps records by time loses the ones nothing renews; four times a day keeps each within reach.
   assert_held_every_s: 21600
+  # The longest the count of the settings the topic holds may take before that renewal goes on without it.
+  topic_read_budget_s: 20
+  # Records one poll of that count asks for, and how many missing ids the alarm names.
+  topic_poll_records: 1000
+  alarm_names_listed: 20
 
 # The two topics a set's write is answered on, by the name the runner reads them under.
 write_topics:
   audit: onex.evt.omnimarket.overlay-setting-set.v1
   write_reply: onex.evt.omnimarket.overlay-store-write-reply.v1
+  alarm: onex.evt.omnimarket.overlay-store-topic-counted.v1
 
 db_io:
   db_tables:
@@ -111,7 +137,8 @@ db_io:
       database_ref: application
       schema: omninode_internal
       migration: "0000_create_overlay_store.sql"
-      access: write
+      # OMN-28954: the publish round asks the table which records it holds, so the topology must give a read binding too.
+      access: read_write
       role: overlay_store
     # OMN-26635: written in the same transaction as overlay_store (migration 0003); the runtime role's write grants are migration 0004.
     - name: overlay_store_revision

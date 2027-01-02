@@ -5,7 +5,8 @@
 A node whose contract declares no subscribe topic is never attached by a runtime, so no demand reaches it and an
 integration pass cannot read it running. This test loads the real contract of node_lab_alarm_deliver_effect from
 disk, boots it through ``wire_from_manifest`` (the call the kernel makes) on an in-memory bus with the node's
-overlay on the in-memory backend, publishes one probe and one alarm on the contract's command topic, and reads the
+overlay on the in-memory backend, publishes one probe and one alarm on each topic the contract subscribes (the command topic and the settings
+store's count event, OMN-28954), and reads the
 typed result of each off the contract's terminal event topic. Only the bus and the delivery backend are in memory.
 """
 
@@ -54,8 +55,9 @@ def test_contract_declares_one_command_topic_and_one_terminal_event() -> None:
     assert "main" in contract["runtime_profiles"], "the dev runtime must own the node"
 
 
-async def test_probe_and_alarm_on_the_declared_topic_are_handled_and_answered(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("topic", _declared()["event_bus"]["subscribe_topics"])
+async def test_probe_and_alarm_on_each_declared_topic_are_handled_and_answered(
+    topic: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     roots = tmp_path / "roots"
     (roots / "node_lab_alarm_deliver_effect").mkdir(parents=True)
@@ -66,7 +68,6 @@ async def test_probe_and_alarm_on_the_declared_topic_are_handled_and_answered(
     )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(roots))
     contract = _declared()
-    command_topic = contract["event_bus"]["subscribe_topics"][0]
     terminal_topic = contract["terminal_event"]
     assert isinstance(terminal_topic, str)
 
@@ -113,9 +114,7 @@ async def test_probe_and_alarm_on_the_declared_topic_are_handled_and_answered(
         envelope: ModelEventEnvelope[object] = ModelEventEnvelope(
             payload=payload, correlation_id=uuid4()
         )
-        await bus.publish(
-            command_topic, None, envelope.model_dump_json().encode(), None
-        )
+        await bus.publish(topic, None, envelope.model_dump_json().encode(), None)
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(both.wait(), timeout=20)
     await bus.close()

@@ -46,8 +46,19 @@ handler:
 # command on command_topic is handled by it. The runtime login's broker grants below are this node's own.
 handler_routing:
   routing_strategy: payload_type_match
+  # One entry per subscribed topic: a route takes its category (command or event) from its own topic's name.
   handlers:
-    - handler:
+    - operation: deliver_requested_alarm
+      topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+      handler:
+        name: HandlerLabAlarmDeliverRoute
+        module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route
+      event_model:
+        name: ModelLabAlarmDeliveryRequest
+        module: omnimarket.models.lab_alarm_delivery
+    - operation: deliver_counted_alarm
+      topic: onex.evt.omnimarket.overlay-store-topic-counted.v1
+      handler:
         name: HandlerLabAlarmDeliverRoute
         module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route
       event_model:
@@ -91,6 +102,9 @@ topics:
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+    # OMN-28954: the settings store's writer is a reducer and sends no command, so its count of the snapshot topic is an
+    # event that carries the same delivery request.
+    - onex.evt.omnimarket.overlay-store-topic-counted.v1
   publish_topics:
     - onex.evt.omnimarket.lab-alarm-delivery-completed.v1
 
@@ -108,6 +122,8 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-topic-counted.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-topic-counted.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: DESCRIBE}
 
