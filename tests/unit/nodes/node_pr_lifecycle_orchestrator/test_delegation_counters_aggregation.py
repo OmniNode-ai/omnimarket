@@ -32,6 +32,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     EnumPrCategory,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 
 class _StubFix:
@@ -93,7 +94,8 @@ class TestDelegationCountersAggregation:
         }
         stub_fix = _StubFix(results)
         orch = HandlerPrLifecycleOrchestrator(
-            event_bus=MagicMock(spec=ProtocolEventBusPublisher)
+            event_bus=MagicMock(spec=ProtocolEventBusPublisher),
+            container=sweep_container(),
         )
         orch._fix = stub_fix
 
@@ -127,7 +129,8 @@ class TestDelegationCountersAggregation:
                 return result
 
         orch = HandlerPrLifecycleOrchestrator(
-            event_bus=MagicMock(spec=ProtocolEventBusPublisher)
+            event_bus=MagicMock(spec=ProtocolEventBusPublisher),
+            container=sweep_container(),
         )
         orch._fix = _MagicMockFix()
 

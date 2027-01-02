@@ -31,27 +31,25 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecyc
     ModelPrLifecycleStartCommand,
 )
 
-from .container.container_inmemory import bind_event_bus
+from .plugin import bind_run_ports
 
 EVENT_TYPE_PR_LIFECYCLE_START = "omnimarket.pr-lifecycle-orchestrator-start"
 
 
 def _parse_command(input_json: str) -> ModelPrLifecycleStartCommand:
     envelope = ModelEventEnvelope[object].model_validate_json(input_json)
-    if envelope.event_type != EVENT_TYPE_PR_LIFECYCLE_START:
-        msg = (
-            f"--input event_type must be {EVENT_TYPE_PR_LIFECYCLE_START!r}; "
-            f"got {envelope.event_type!r}"
-        )
-        raise argparse.ArgumentTypeError(msg)
-    return ModelPrLifecycleStartCommand.model_validate(envelope.payload)
+    command = ModelPrLifecycleStartCommand.model_validate(envelope.payload)
+    if envelope.event_type != EVENT_TYPE_PR_LIFECYCLE_START or (
+        envelope.correlation_id not in (None, command.correlation_id)
+    ):
+        raise argparse.ArgumentTypeError("--input: wrong event_type or tracing id")
+    return command
 
 
 async def _run(command: ModelPrLifecycleStartCommand) -> ModelPrLifecycleResult:
-    bus = bind_event_bus()
-    await bus.start()
+    bus, container = await bind_run_ports()
     handler = HandlerPrLifecycleOrchestrator(
-        event_bus=cast(ProtocolEventBusPublisher, bus)
+        event_bus=cast(ProtocolEventBusPublisher, bus), container=container
     )
     return await handler.handle(command)
 
@@ -68,10 +66,7 @@ def main() -> None:
     parser.add_argument(
         "--input",
         required=True,
-        help=(
-            "Raw JSON ModelEventEnvelope payload with event_type "
-            f"{EVENT_TYPE_PR_LIFECYCLE_START!r}."
-        ),
+        help="ModelEventEnvelope JSON of the sweep's start command.",
     )
     add_output_args(parser)
 

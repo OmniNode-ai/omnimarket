@@ -21,7 +21,7 @@ import asyncio
 import concurrent.futures
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from omnimarket.models.merge_sweep.enum_failure_category import EnumFailureCategory
 from omnimarket.models.merge_sweep.enum_pr_track import EnumPRTrack
@@ -271,10 +271,13 @@ class NodeMergeSweep:
                 repo = getattr(command, "repo", "")
                 pr_number = getattr(command, "pr_number", 0)
                 self.merge_prs.append((repo, pr_number))
-                return MergeResult(prs_merged=0, prs_failed=0)
+                return MergeResult()
 
         from typing import cast
 
+        from omnibase_core.models.container.model_onex_container import (
+            ModelONEXContainer,
+        )
         from omnibase_core.protocols.event_bus.protocol_event_bus_publisher import (
             ProtocolEventBusPublisher,
         )
@@ -282,9 +285,20 @@ class NodeMergeSweep:
         from omnimarket.nodes.node_merge_sweep_compute.container.container_inmemory import (
             bind_event_bus,
         )
+        from omnimarket.nodes.node_pr_lifecycle_orchestrator.plugin import (
+            register_pr_sweep_providers,
+        )
+
+        class _UnaskedReader:
+            """A planning run reads no merged state."""
+
+            def read_states(self, node_ids: object) -> NoReturn:
+                raise RuntimeError("a planning run reads no merged state")
 
         noop_merge = _NoopMerge()
         try:
+            container = ModelONEXContainer()
+            await register_pr_sweep_providers(container, merged_reader=_UnaskedReader())
             _bus = bind_event_bus()
             await _bus.start()
             orch = HandlerPrLifecycleOrchestrator(
@@ -292,6 +306,7 @@ class NodeMergeSweep:
                 triage=_PrebuiltTriage(),
                 merge=noop_merge,
                 event_bus=cast(ProtocolEventBusPublisher, _bus),
+                container=container,
             )
             # merge_only=True, dry_run=False: reducer emits MERGE intents in priority order;
             # _NoopMerge absorbs the calls without touching GitHub.

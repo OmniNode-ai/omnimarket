@@ -44,6 +44,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
 from omnimarket.nodes.node_repo_health_repair_effect.handlers.handler_repo_health_repair import (
     HandlerRepoHealthRepairEffect,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lane_intake_gate")]
 
@@ -222,7 +223,9 @@ async def _classify_then_repair(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run the commands the orchestrator publishes for a red PR through both nodes."""
     bus = _RecordingBus()
-    orchestrator = HandlerPrLifecycleOrchestrator(event_bus=bus)
+    orchestrator = HandlerPrLifecycleOrchestrator(
+        event_bus=bus, container=sweep_container()
+    )
     await orchestrator._publish_repo_health_fanout((pr or _red_pr(),), correlation_id)
     assert [topic for topic, _ in bus.published] == [_CLASSIFY_CMD, _REPAIR_CMD]
     for topic, payload in bus.published:

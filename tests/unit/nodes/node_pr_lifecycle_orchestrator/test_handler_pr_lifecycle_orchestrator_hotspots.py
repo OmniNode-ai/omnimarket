@@ -41,6 +41,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecyc
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_handlers import (
     ProtocolInventoryHandler,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 # ---------------------------------------------------------------------------
 # EnumOrchestratorState: terminal vs non-terminal
@@ -199,14 +200,18 @@ class TestHandlerPrLifecycleOrchestratorConstruction:
     def test_construction_with_mock_event_bus(self) -> None:
         """Minimal construction with required event_bus succeeds."""
         mock_bus = MagicMock(spec=ProtocolEventBusPublisher)
-        handler = HandlerPrLifecycleOrchestrator(event_bus=mock_bus)
+        handler = HandlerPrLifecycleOrchestrator(
+            event_bus=mock_bus, container=sweep_container()
+        )
         assert handler is not None
         assert handler._event_bus is mock_bus
 
     def test_sub_handlers_default_to_none(self) -> None:
         """All optional sub-handlers default to None until _ensure_sub_handlers()."""
         mock_bus = MagicMock(spec=ProtocolEventBusPublisher)
-        handler = HandlerPrLifecycleOrchestrator(event_bus=mock_bus)
+        handler = HandlerPrLifecycleOrchestrator(
+            event_bus=mock_bus, container=sweep_container()
+        )
         assert handler._inventory is None
         assert handler._triage is None
         assert handler._reducer is None
@@ -219,8 +224,7 @@ class TestHandlerPrLifecycleOrchestratorConstruction:
         mock_inventory = MagicMock()
         mock_inventory.handle = MagicMock()
         handler = HandlerPrLifecycleOrchestrator(
-            inventory=mock_inventory,
-            event_bus=mock_bus,
+            inventory=mock_inventory, event_bus=mock_bus, container=sweep_container()
         )
         assert handler._inventory is mock_inventory
 
@@ -284,7 +288,7 @@ class TestStubSubHandlers:
     async def test_stub_merge_returns_merge_result(self) -> None:
         stub = _StubMergeHandler()
         result = await stub.handle(MagicMock())
-        assert hasattr(result, "prs_merged")
+        assert result.outcomes == ()
 
     @pytest.mark.asyncio
     async def test_stub_fix_returns_fix_result(self) -> None:

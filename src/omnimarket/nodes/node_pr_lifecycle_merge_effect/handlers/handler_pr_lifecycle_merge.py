@@ -29,8 +29,12 @@ from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from omnimarket.merge_control.hold_marker import evaluate_merge_hold
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_command import (
     ModelPrMergeCommand,
+)
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_receipt import (
+    ModelPrMergeReceipt,
 )
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_result import (
     ModelPrMergeResult,
@@ -42,6 +46,7 @@ HandlerType = Literal["NODE_HANDLER", "INFRA_HANDLER", "PROJECTION_HANDLER"]
 HandlerCategory = Literal["EFFECT", "COMPUTE", "NONDETERMINISTIC_COMPUTE"]
 
 _EXPECTED_VERDICT = "green"
+_QUEUE_ACTIONS = (EnumPrMergeAction.ENQUEUED, EnumPrMergeAction.ALREADY_QUEUED)
 
 
 # ---------------------------------------------------------------------------
@@ -64,7 +69,7 @@ class ProtocolGitHubMergeAdapter(Protocol):
         repo: str,
         pr_number: int,
         use_merge_queue: bool,
-    ) -> str:
+    ) -> ModelPrMergeReceipt:
         """Execute auto-merge for a PR.
 
         Args:
@@ -73,7 +78,7 @@ class ProtocolGitHubMergeAdapter(Protocol):
             use_merge_queue: When True, use merge queue path; else squash.
 
         Returns:
-            Human-readable action string describing what was done.
+            The node id, what was done and a human-readable text.
         """
         ...
 
@@ -139,7 +144,7 @@ class HandlerPrLifecycleMerge:
             command: Merge command including PR coordinates and policy flags.
 
         Returns:
-            ModelPrMergeResult with merged status and action description.
+            ModelPrMergeResult with the typed action and its description.
         """
         logger.info(
             "PR lifecycle merge: pr=%s repo=%s verdict=%s use_merge_queue=%s "
@@ -163,7 +168,7 @@ class HandlerPrLifecycleMerge:
                 correlation_id=command.correlation_id,
                 pr_number=command.pr_number,
                 repo=command.repo,
-                merged=False,
+                action=EnumPrMergeAction.FAILED,
                 merge_action=f"skipped: verdict={command.triage_verdict!r} is not green",
                 error=msg,
                 completed_at=datetime.now(tz=UTC),
@@ -194,13 +199,12 @@ class HandlerPrLifecycleMerge:
                 correlation_id=command.correlation_id,
                 pr_number=command.pr_number,
                 repo=command.repo,
-                merged=False,
+                action=EnumPrMergeAction.HELD,
                 # Names the matched token so a sweep receipt shows WHY this PR
                 # was skipped, not merely that it was (criterion 5).
                 merge_action=f"skipped: merge hold ({hold.status.value}) — {hold.reason}",
                 # Deliberately NOT an error: a hold is a correct, expected
-                # no-op, and the orchestrator counts `error` as prs_failed. A
-                # held PR must not inflate the failure count.
+                # no-op, not a failure.
                 error=None,
                 hold_status=hold.status.value,
                 hold_matched_token=hold.matched_token,
@@ -211,17 +215,17 @@ class HandlerPrLifecycleMerge:
 
         merge_action: str
         error: str | None = None
-        merged = False
+        action = EnumPrMergeAction.FAILED
+        node_id: str | None = None
 
         if command.dry_run:
             strategy = "queue" if command.use_merge_queue else "squash"
             merge_action = f"[noop] would auto-merge {command.repo}#{command.pr_number} via {strategy}"
-            merged = True
             return ModelPrMergeResult(
                 correlation_id=command.correlation_id,
                 pr_number=command.pr_number,
                 repo=command.repo,
-                merged=merged,
+                action=EnumPrMergeAction.PREVIEW,
                 merge_action=merge_action,
                 error=error,
                 hold_status=hold.status.value,
@@ -244,7 +248,7 @@ class HandlerPrLifecycleMerge:
                 correlation_id=command.correlation_id,
                 pr_number=command.pr_number,
                 repo=command.repo,
-                merged=False,
+                action=EnumPrMergeAction.FAILED,
                 merge_action="failed: missing GitHub merge adapter",
                 error=error,
                 hold_status=hold.status.value,
@@ -253,15 +257,22 @@ class HandlerPrLifecycleMerge:
             )
 
         try:
-            merge_action = await self._github.merge_pr(
+            receipt = await self._github.merge_pr(
                 repo=command.repo,
                 pr_number=command.pr_number,
                 use_merge_queue=command.use_merge_queue,
             )
-            merged = "already queued" not in merge_action.lower()
+            action, node_id = receipt.action, receipt.node_id
+            merge_action = receipt.detail
+            # Said before anything is confirmed: only what is known now.
+            said = (
+                "placed in the merge queue"
+                if action in _QUEUE_ACTIONS
+                else "merge requested"
+            )
             comment_body = (
                 f"<!-- onex-correlation-id: {command.correlation_id} -->\n"
-                f"Auto-merged by merge-sweep | correlation_id: `{command.correlation_id}`"
+                f"Merge-sweep: {said} | correlation_id: `{command.correlation_id}`"
             )
             try:
                 await self._github.post_pr_comment(
@@ -289,17 +300,18 @@ class HandlerPrLifecycleMerge:
             )
 
         logger.info(
-            "PR lifecycle merge complete: pr=%s repo=%s merged=%s",
+            "PR lifecycle merge complete: pr=%s repo=%s action=%s",
             command.pr_number,
             command.repo,
-            merged,
+            action.value,
         )
 
         return ModelPrMergeResult(
             correlation_id=command.correlation_id,
             pr_number=command.pr_number,
             repo=command.repo,
-            merged=merged,
+            action=action,
+            node_id=node_id,
             merge_action=merge_action,
             error=error,
             hold_status=hold.status.value,

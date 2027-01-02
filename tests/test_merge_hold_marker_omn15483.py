@@ -51,11 +51,15 @@ from omnimarket.merge_control.hold_marker import (
     EnumMergeHoldStatus,
     evaluate_merge_hold,
 )
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.handlers.handler_pr_lifecycle_merge import (
     HandlerPrLifecycleMerge,
 )
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_command import (
     ModelPrMergeCommand,
+)
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_receipt import (
+    ModelPrMergeReceipt,
 )
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     HandlerPrLifecycleOrchestrator,
@@ -66,6 +70,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     PrRecord,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import answered_merge, sweep_container
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _SRC_ROOT = _REPO_ROOT / "src" / "omnimarket"
@@ -92,9 +97,15 @@ class _RecordingAdapter:
         self.calls: list[dict[str, Any]] = []
         self.comments: list[dict[str, Any]] = []
 
-    async def merge_pr(self, repo: str, pr_number: int, use_merge_queue: bool) -> str:
+    async def merge_pr(
+        self, repo: str, pr_number: int, use_merge_queue: bool
+    ) -> ModelPrMergeReceipt:
         self.calls.append({"repo": repo, "pr_number": pr_number})
-        return f"auto-merge enabled (squash) for {repo}#{pr_number}"
+        return ModelPrMergeReceipt(
+            node_id=f"PR_{pr_number}",
+            action=EnumPrMergeAction.AUTO_MERGE_ARMED,
+            detail=f"auto-merge enabled (squash) for {repo}#{pr_number}",
+        )
 
     async def post_pr_comment(self, repo: str, pr_number: int, body: str) -> None:
         self.comments.append({"repo": repo, "pr_number": pr_number})
@@ -267,7 +278,7 @@ class TestMergeHandlerHonorsHold:
 
         result = await handler.handle(_command(pr_title=_HELD_TITLE, pr_labels=()))
 
-        assert result.merged is False
+        assert result.action is not EnumPrMergeAction.AUTO_MERGE_ARMED
         assert adapter.calls == [], "a held PR reached the GitHub merge call"
         assert result.hold_status == EnumMergeHoldStatus.HELD.value
         assert result.hold_matched_source == "title"
@@ -281,7 +292,7 @@ class TestMergeHandlerHonorsHold:
             _command(pr_title=_UNHELD_TITLE, pr_labels=("area:ci", "do-not-merge"))
         )
 
-        assert result.merged is False
+        assert result.action is not EnumPrMergeAction.AUTO_MERGE_ARMED
         assert adapter.calls == []
         assert result.hold_status == EnumMergeHoldStatus.HELD.value
         assert result.hold_matched_source == "label"
@@ -297,7 +308,7 @@ class TestMergeHandlerHonorsHold:
 
         result = await handler.handle(_command(pr_title=None, pr_labels=None))
 
-        assert result.merged is False
+        assert result.action is not EnumPrMergeAction.AUTO_MERGE_ARMED
         assert adapter.calls == []
         assert result.hold_status == EnumMergeHoldStatus.INDETERMINATE.value
         assert set(result.hold_unobserved_sources) == {"title", "labels"}
@@ -310,7 +321,7 @@ class TestMergeHandlerHonorsHold:
             _command(pr_title=_HELD_TITLE, pr_labels=(), dry_run=True)
         )
 
-        assert result.merged is False
+        assert result.action is not EnumPrMergeAction.AUTO_MERGE_ARMED
         assert "[noop]" not in result.merge_action
         assert result.hold_status == EnumMergeHoldStatus.HELD.value
 
@@ -341,7 +352,7 @@ class TestMergeHandlerHonorsHold:
             _command(pr_title=_UNHELD_TITLE, pr_labels=("area:ci",))
         )
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.AUTO_MERGE_ARMED
         assert result.error is None
         assert len(adapter.calls) == 1
         assert result.hold_status == EnumMergeHoldStatus.CLEAR.value
@@ -357,7 +368,7 @@ class TestMergeHandlerHonorsHold:
 
         result = await handler.handle(_command(pr_title=_UNHELD_TITLE, pr_labels=()))
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.AUTO_MERGE_ARMED
         assert result.error is None
         assert "squash" in result.merge_action
         assert adapter.calls[0]["pr_number"] == 5584
@@ -371,7 +382,7 @@ class TestMergeHandlerHonorsHold:
             _command(pr_title=_UNHELD_TITLE, pr_labels=(), triage_verdict="red")
         )
 
-        assert result.merged is False
+        assert result.action is not EnumPrMergeAction.AUTO_MERGE_ARMED
         assert result.error is not None
         assert result.hold_status is None
         assert adapter.calls == []
@@ -416,6 +427,7 @@ def _orchestrator(adapter: _RecordingAdapter) -> HandlerPrLifecycleOrchestrator:
         merge=HandlerPrLifecycleMerge(github_adapter=adapter),
         arm_gate=_ArmEverythingGate(),
         event_bus=_StubEventBus(),
+        container=sweep_container(),
     )
 
 
@@ -441,8 +453,9 @@ class TestOrchestratorFanoutHonorsHold:
         )
 
         assert adapter.calls == [], "the sweep landed a held PR"
-        assert result.prs_merged == 0
-        assert result.prs_failed == 0, "a hold is a skip, not a failure"
+        assert [o.action for o in result.outcomes] == [EnumPrMergeAction.HELD], (
+            "a hold is a skip, not a failure"
+        )
 
     async def test_fanout_lands_the_same_pr_once_the_hold_is_cleared(self) -> None:
         """Identical fixture minus the marker merges — the gate discriminates."""
@@ -457,7 +470,9 @@ class TestOrchestratorFanoutHonorsHold:
         )
 
         assert len(adapter.calls) == 1
-        assert result.prs_merged == 1
+        assert [o.action for o in result.outcomes] == [
+            EnumPrMergeAction.AUTO_MERGE_ARMED
+        ]
 
     async def test_producer_fills_the_title_seam(self) -> None:
         """The fan-out must actually populate ``pr_title``.
@@ -473,16 +488,13 @@ class TestOrchestratorFanoutHonorsHold:
             async def handle(self, command: ModelPrMergeCommand) -> Any:
                 received.append(command)
 
-                class _R:
-                    merged = False
-                    error = None
-
-                return _R()
+                return answered_merge(command, EnumPrMergeAction.ALREADY_QUEUED)
 
         orch = HandlerPrLifecycleOrchestrator(
             merge=_CapturingMerge(),
             arm_gate=_ArmEverythingGate(),
             event_bus=_StubEventBus(),
+            container=sweep_container(),
         )
 
         await orch._call_merge_fanout(

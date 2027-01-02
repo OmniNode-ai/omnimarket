@@ -39,6 +39,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     ReducerResult,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 TOPIC_FIXER_DISPATCH_START = "onex.cmd.omnimarket.fixer-dispatch-start.v1"
 EVENT_TYPE_FIXER_DISPATCH_START = "omnimarket.fixer-dispatch-start"
@@ -146,6 +147,7 @@ class TestFixerDispatchStartPublished:
             ),
             fix=_MockFix(),
             event_bus=event_bus,
+            container=sweep_container(),
         )
 
         correlation_id = uuid4()
@@ -209,6 +211,7 @@ class TestFixerDispatchStartPublished:
             ),
             fix=_MockFix(),
             event_bus=event_bus,
+            container=sweep_container(),
         )
 
         await orch.handle(

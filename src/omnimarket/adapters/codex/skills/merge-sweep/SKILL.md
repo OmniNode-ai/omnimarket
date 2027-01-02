@@ -56,7 +56,7 @@ topics above are contract metadata selected by the runtime adapter.
 
 | Argument | Description | Default |
 | --- | --- | --- |
-| `repos` | Comma-separated repo slugs to filter | `""` |
+| `repos` | Comma-separated repo slugs to filter; leave the key out for all, an empty value is refused | absent |
 | `dry_run` | Run without side effects | `false` |
 | `inventory_only` | Stop after PR inventory | `false` |
 | `fix_only` | Only run the fix phase | `false` |

@@ -54,12 +54,16 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
 from omnimarket.nodes.node_pr_arm_gate_compute.models.model_arm_gate_policy import (
     EnumArmActionMode,
 )
 from omnimarket.nodes.node_pr_lifecycle_inventory_compute.models.model_pr_lifecycle_inventory import (
     ModelOrgWideOpenPrInventory,
     ModelOrgWideOpenPrRemainder,
+)
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_result import (
+    ModelPrMergeResult,
 )
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     TOPIC_COMPLETED,
@@ -88,6 +92,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.verify_target_mapping impor
     EnumVerificationOutcome,
 )
 from omnimarket.nodes.pr_ledger_native import EnumOrchestratorAction
+from tests.helpers.pr_merge_round import LandedReads, answered_merge, sweep_container
 from tests.runtime_local_compat import LocalRuntimeBusAdapter
 
 _REPO = "OmniNode-ai/omnimarket"
@@ -182,19 +187,19 @@ class _MockReducer:
         return self._result
 
 
-@dataclass
-class _MergeReply:
-    merged: bool
-
-
 class _MockMerge:
     def __init__(self, calls: _Calls, merged: bool) -> None:
         self._calls = calls
         self._merged = merged
 
-    async def handle(self, command: Any) -> _MergeReply:
+    async def handle(self, command: Any) -> ModelPrMergeResult:
         self._calls.merge += 1
-        return _MergeReply(merged=self._merged)
+        return answered_merge(
+            command,
+            EnumPrMergeAction.ENQUEUED
+            if self._merged
+            else EnumPrMergeAction.ALREADY_QUEUED,
+        )
 
 
 class _MockFix:
@@ -307,6 +312,7 @@ def _inventory(pr_numbers: tuple[int, ...]) -> InventoryResult:
                 # merge continue to pass under the merge-queue governor's
                 # fail-closed arm gate. Harmless for non-merge paths.
                 checks_status="success",
+                base_ref="main",
                 is_draft=False,
                 merge_state_status="CLEAN",
             )
@@ -375,6 +381,7 @@ async def _drive(
         triage=triage,
         reducer=reducer,
         merge=merge,
+        container=sweep_container(LandedReads()),
         fix=fix,
         event_bus=bus,
         census=census,

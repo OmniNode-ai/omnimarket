@@ -41,6 +41,9 @@ import pytest
 from omnimarket.nodes.node_pr_arm_gate_compute.models.model_arm_gate_policy import (
     EnumArmActionMode,
 )
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_result import (
+    ModelPrMergeResult,
+)
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     TOPIC_COMPLETED,
     TOPIC_PHASE_TRANSITION,
@@ -65,6 +68,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.verify_target_mapping impor
     EnumVerificationOutcome,
     EnumVerificationTarget,
 )
+from tests.helpers.pr_merge_round import LandedReads, answered_merge, sweep_container
 from tests.runtime_local_compat import LocalRuntimeBusAdapter
 
 _START_TOPIC = "onex.cmd.omnimarket.pr-lifecycle-orchestrator-start.v1"
@@ -156,19 +160,9 @@ class _MockReducer:
         )
 
 
-class _MergeOutcome:
-    """Per-PR merge result — the orchestrator reads ``.merged``."""
-
-    def __init__(self, merged: bool) -> None:
-        self.merged = merged
-
-
 class _MockMerge:
-    def __init__(self, merged: bool = True) -> None:
-        self._merged = merged
-
-    async def handle(self, command: Any) -> _MergeOutcome:
-        return _MergeOutcome(self._merged)
+    async def handle(self, command: Any) -> ModelPrMergeResult:
+        return answered_merge(command)
 
 
 class _MockFix:
@@ -213,6 +207,7 @@ class _FsmCoverageOrchestrator(HandlerPrLifecycleOrchestrator):
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("pr_evidence_readback", _VerifiedPrEvidenceReadback())
+        kwargs.setdefault("container", sweep_container(LandedReads()))
         super().__init__(**kwargs)
         self._mock_prs = mock_prs
         self._verification_outcome = verification_outcome
@@ -297,6 +292,7 @@ def _green(pr_number: int) -> PrRecord:
         pr_number=pr_number,
         repo=_REPO,
         checks_status="success",
+        base_ref="main",
         # OMN-14151: arm-gate-ready facts so scenarios asserting a real merge
         # continue to pass under the merge-queue governor's fail-closed arm
         # gate. Harmless for scenarios that never reach MERGING.
@@ -521,7 +517,11 @@ _SCENARIOS: tuple[_Scenario, ...] = (
         prs=(_green(115),),
         triage=(_triage(115, EnumPrCategory.GREEN),),
         intents=(_intent(115, EnumReducerIntent.MERGE),),
-        command_kwargs={"merge_only": True},
+        command_kwargs={
+            "merge_only": True,
+            "action_mode": EnumArmActionMode.ENFORCE,
+            "merge_queue_mutation_kill_switch": False,
+        },
         fault="post_merge_tail",
         expected_edges=frozenset(
             {
@@ -563,7 +563,7 @@ async def _drive_scenario(
         inventory=_MockInventory(scenario.prs),
         triage=_MockTriage(scenario.triage),
         reducer=_MockReducer(scenario.intents),
-        merge=_MockMerge(True),
+        merge=_MockMerge(),
         fix=_MockFix(),
         event_bus=bus,
         verification_outcome=scenario.verify_outcome,

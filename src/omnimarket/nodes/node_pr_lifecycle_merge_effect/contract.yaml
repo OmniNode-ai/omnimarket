@@ -88,9 +88,14 @@ outputs:
   repo:
     type: str
     description: "GitHub repo slug (owner/repo)"
-  merged:
-    type: bool
-    description: "Whether the merge was executed (or would be in dry_run)"
+  action:
+    type: str
+    description: >
+      What the merge step did: merged_now, enqueued, already_queued, auto_merge_armed, preview, held or failed.
+  node_id:
+    type: str
+    nullable: true
+    description: "GitHub node id of the change, when it was read"
   merge_action:
     type: str
     description: "Human-readable description of the merge action taken"
@@ -114,5 +119,7 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_pr_lifecycle_orchestrator.py
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.pr-lifecycle-merge-start.v1

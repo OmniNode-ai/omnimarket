@@ -38,6 +38,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     ReducerResult,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 # Topic names that must appear in contract.yaml publish_topics:
 TOPIC_REPO_HEALTH_CLASSIFY = "onex.cmd.omnimarket.repo-health-classify.v1"
@@ -114,7 +115,7 @@ class _MockReducer:
 
 class _MockMerge:
     async def handle(self, command: Any) -> MergeResult:
-        return MergeResult(prs_merged=0, prs_failed=0)
+        return MergeResult()
 
 
 class _MockFix:
@@ -198,6 +199,7 @@ async def test_repo_baseline_emits_classify_and_repair_start() -> None:
         merge=_MockMerge(),
         fix=_MockFix(),
         event_bus=bus,
+        container=sweep_container(),
     )
     result = await orch.handle(
         ModelPrLifecycleStartCommand(
@@ -271,6 +273,7 @@ async def test_pr_scoped_stays_in_fix_lane_no_repair_start() -> None:
         merge=_MockMerge(),
         fix=_CapturingFix(),
         event_bus=bus,
+        container=sweep_container(),
     )
     result = await orch.handle(
         ModelPrLifecycleStartCommand(
@@ -323,6 +326,7 @@ async def test_unknown_origin_emits_classify_no_repair() -> None:
         merge=_MockMerge(),
         fix=_MockFix(),
         event_bus=bus,
+        container=sweep_container(),
     )
     result = await orch.handle(
         ModelPrLifecycleStartCommand(
@@ -382,6 +386,7 @@ async def test_clean_pr_no_classify_no_repair() -> None:
         merge=_MockMerge(),
         fix=_MockFix(),
         event_bus=bus,
+        container=sweep_container(),
     )
     result = await orch.handle(
         ModelPrLifecycleStartCommand(

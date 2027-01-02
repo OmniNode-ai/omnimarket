@@ -24,6 +24,7 @@ import pytest
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     HandlerPrLifecycleOrchestrator,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 # (sub-handler name, first module imported inside that handler's try-block).
 # Setting the module to ``None`` in sys.modules makes its ``from ... import``
@@ -68,7 +69,9 @@ def test_core_subhandler_import_failure_raises_not_silent_stub(
     # Force the real handler's import to fail (simulated packaging drift).
     monkeypatch.setitem(sys.modules, broken_module, None)
 
-    handler = HandlerPrLifecycleOrchestrator(event_bus=Mock())
+    handler = HandlerPrLifecycleOrchestrator(
+        event_bus=Mock(), container=sweep_container()
+    )
 
     with pytest.raises(RuntimeError, match=r"refusing to run|failed to import"):
         handler._ensure_sub_handlers()
@@ -82,7 +85,9 @@ def test_healthy_install_wires_real_handlers_no_stub() -> None:
     every core sub-handler resolves to its real implementation, never a
     ``_Stub*Handler``.
     """
-    handler = HandlerPrLifecycleOrchestrator(event_bus=Mock())
+    handler = HandlerPrLifecycleOrchestrator(
+        event_bus=Mock(), container=sweep_container()
+    )
     handler._ensure_sub_handlers()
 
     for attr in ("_inventory", "_triage", "_reducer", "_merge", "_fix"):

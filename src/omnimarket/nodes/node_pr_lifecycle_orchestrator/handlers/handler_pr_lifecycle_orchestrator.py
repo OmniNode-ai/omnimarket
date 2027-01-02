@@ -32,18 +32,23 @@ import hashlib
 import inspect
 import json
 import logging
+import operator
 import os
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from uuid import UUID, uuid4
 
+from omnibase_core.errors.error_service_resolution import ServiceResolutionError
+from omnibase_core.errors.model_onex_error import ModelOnexError
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.events.pr_arm_gate import (
     EnumArmActionMode,
@@ -69,6 +74,15 @@ from omnimarket.merge_control.reason_code_classifier import (
     dominant_reason_code,
 )
 from omnimarket.models.ci_red_triage import DEFAULT_GITHUB_OWNER
+from omnimarket.models.model_pr_sweep_conclusion import (
+    EnumPrMergeAction,
+    ModelPrChangeConclusion,
+    ModelPrChangeRef,
+    ModelPrMergeOutcome,
+    ModelPrNodeStatesBatchedRequest,
+    ModelPrSweepConclusionRequest,
+    ModelPrSweepTotals,
+)
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.pr_evidence_readback import (
     ProtocolPrEvidenceReadback,
     _UnverifiedPrEvidenceReadback,
@@ -116,6 +130,15 @@ from omnimarket.projection.pr_ledger_projection import (
     PR_LEDGER_PROJECTION_TABLE,
 )
 from omnimarket.projection.protocol_database import ProtocolProjectionDatabaseSync
+from omnimarket.protocols.protocol_pr_sweep_batched_read import (
+    ProtocolPrSweepBatchedRead,
+)
+from omnimarket.protocols.protocol_pr_sweep_conclusion import (
+    ProtocolPrSweepConclusion,
+)
+from omnimarket.protocols.protocol_pr_sweep_merged_reader import (
+    ProtocolPrSweepMergedReader,
+)
 
 if TYPE_CHECKING:
     from omnibase_core.protocols.event_bus.protocol_event_bus_publisher import (
@@ -202,11 +225,14 @@ class ModelPrLifecycleStartCommand(BaseModel):
     inventory_only: bool = Field(default=False)
     fix_only: bool = Field(default=False)
     merge_only: bool = Field(default=False)
+    # An absent selection means all. A written one must name something, so the
+    # unset value is never serialized: a reader would refuse it.
     repos: str = Field(
-        default="",
-        description="Comma-separated repo slugs to filter (empty = all).",
+        default="", min_length=1, exclude_if=operator.not_, description="Absent = all."
     )
-    pr_numbers: tuple[int, ...] = ()
+    pr_numbers: tuple[Annotated[int, Field(strict=True, gt=0)], ...] = Field(
+        default=(), min_length=1, exclude_if=operator.not_
+    )
 
     max_parallel_polish: int = Field(
         default=20,
@@ -347,30 +373,30 @@ class ModelPrLifecycleStartCommand(BaseModel):
 
     @field_validator("pr_numbers", mode="before")
     @classmethod
-    def _coerce_pr_numbers(cls, value: object) -> object:
-        if isinstance(value, str):
-            return tuple(int(item.strip()) for item in value.split(",") if item.strip())
-        return value
+    def _split_pr_numbers(cls, value: object) -> object:
+        text = value.split(",") if isinstance(value, str) else None
+        return value if text is None else tuple(int(i) for i in text if i.strip())
 
     @field_validator("pr_numbers")
     @classmethod
-    def _positive_pr_numbers(cls, value: tuple[int, ...]) -> tuple[int, ...]:
-        if any(number <= 0 for number in value):
-            raise ValueError("pr_numbers must be positive")
-        return value
+    def _each_number_once(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        return tuple(dict.fromkeys(value))
 
     @field_validator("repos", mode="before")
     @classmethod
     def _coerce_repos(cls, value: object) -> str:
-        if isinstance(value, list | tuple):
-            return ",".join(
-                repo for item in value if (repo := _normalize_repo_slug(str(item)))
-            )
-        return ",".join(
-            repo
-            for item in str(value or "").split(",")
-            if (repo := _normalize_repo_slug(item))
-        )
+        items = value.split(",") if isinstance(value, str) else value
+        if not isinstance(items, list | tuple) or not all(
+            isinstance(item, str) and "," not in item for item in items
+        ):
+            raise ValueError("repos must be repo names, one per item")
+        return ",".join(slug for i in items if (slug := _normalize_repo_slug(i)))
+
+    @model_validator(mode="after")
+    def _numbers_name_one_repo(self) -> ModelPrLifecycleStartCommand:
+        if self.pr_numbers and (not self.repos or "," in self.repos):
+            raise ValueError("pr_numbers requires exactly one repo")
+        return self
 
 
 class OrgWideOpenPrRemainderRef(BaseModel):
@@ -391,7 +417,11 @@ class ModelPrLifecycleResult(BaseModel):
 
     correlation_id: UUID
     prs_inventoried: int = Field(default=0, ge=0)
+    # Changes confirmed by their own result and the read after the round, over
+    # all passes of the invocation; the others of a merge round are named below.
     prs_merged: int = Field(default=0, ge=0)
+    prs_not_confirmed: tuple[ModelPrChangeRef, ...] = ()
+    conclusions: tuple[ModelPrChangeConclusion, ...] = ()
     prs_fixed: int = Field(default=0, ge=0)
     prs_skipped: int = Field(default=0, ge=0)
     prs_verified: int = Field(default=0, ge=0)
@@ -533,7 +563,6 @@ class _SweepState:
     # only through explicit recorded transitions (never inferred from logs).
     phase: EnumPrLifecyclePhase = EnumPrLifecyclePhase.INVENTORY
     prs_inventoried: int = 0
-    prs_merged: int = 0
     prs_fixed: int = 0
     prs_skipped: int = 0
     prs_verified: int = 0
@@ -573,6 +602,29 @@ class _SweepState:
     # from the merge and fix sets whether or not the breaker opened.
     outage_unknown_prs: frozenset[tuple[str, int]] = frozenset()
     outage_prs_observed: int = 0
+
+
+@dataclass
+class _SweepTally:
+    """What all passes of one invocation confirmed, and whether this pass moved."""
+
+    totals: ModelPrSweepTotals = field(default_factory=ModelPrSweepTotals)
+    moved: bool = False
+    batched: ProtocolPrSweepBatchedRead | None = None
+    rule: ProtocolPrSweepConclusion | None = None
+
+
+# One per invocation: the handler instance may serve two commands at once.
+_TALLY: ContextVar[_SweepTally] = ContextVar("pr_sweep_tally")
+
+# Own results after which the change may have landed, so it is read; the loop
+# goes on for the same set without ALREADY_QUEUED, which moved nothing.
+_MOVED = (
+    EnumPrMergeAction.MERGED_NOW,
+    EnumPrMergeAction.ENQUEUED,
+    EnumPrMergeAction.AUTO_MERGE_ARMED,
+)
+_MAY_HAVE_LANDED = (*_MOVED, EnumPrMergeAction.ALREADY_QUEUED)
 
 
 # ---------------------------------------------------------------------------
@@ -622,7 +674,7 @@ class _StubMergeHandler:
 
     async def handle(self, command: Any) -> Any:
         logger.warning("[PR-LIFECYCLE-ORCH] merge stub called (sub-node not wired)")
-        return MergeResult(prs_merged=0, prs_failed=0)
+        return MergeResult()
 
 
 class _StubFixHandler:
@@ -1051,6 +1103,7 @@ class HandlerPrLifecycleOrchestrator:
         projection_db: ProtocolProjectionDatabaseSync | None = None,
         pr_evidence_readback: ProtocolPrEvidenceReadback | None = None,
         outage_recovery_probe: Callable[[], bool] | None = None,
+        container: ModelONEXContainer,
     ) -> None:
         self._topic_phase_transition = TOPIC_PHASE_TRANSITION
         self._topic_completed = TOPIC_COMPLETED
@@ -1061,6 +1114,7 @@ class HandlerPrLifecycleOrchestrator:
         self._triage = triage
         self._reducer = reducer
         self._merge = merge
+        self._container = container
         self._fix = fix
         # OMN-13859: worktree-prune effect invoked in POST_MERGE_TAIL, one
         # command per merged (ticket, repo). Optional like the other sub-handlers.
@@ -1550,6 +1604,18 @@ class HandlerPrLifecycleOrchestrator:
         file to determine orchestrator completion.
         """
         result: ModelPrLifecycleResult | None = None
+        tally = _SweepTally()
+        _TALLY.set(tally)
+        try:
+            await self._resolve_confirmation(tally)
+        except (ModelOnexError, ServiceResolutionError) as exc:
+            result = ModelPrLifecycleResult(
+                correlation_id=command.correlation_id,
+                final_state=EnumOrchestratorState.FAILED.value,
+                error_message=f"merged_state_unreadable: {exc}",
+            )
+            self._write_result_file(command.run_id, result)
+            return result
         for pass_index in range(1, command.max_sweep_passes + 1):
             try:
                 logger.info(
@@ -1558,6 +1624,7 @@ class HandlerPrLifecycleOrchestrator:
                     command.max_sweep_passes,
                     command.run_id,
                 )
+                tally.moved = False
                 result = await self._run_sweep(command)
             except BaseException as exc:
                 # Final safety net — even unexpected errors must produce a result.json
@@ -1569,6 +1636,7 @@ class HandlerPrLifecycleOrchestrator:
                     correlation_id=command.correlation_id,
                     final_state=EnumOrchestratorState.FAILED.value,
                     error_message=str(exc),
+                    **dict(tally.totals),
                 )
                 self._write_result_file(command.run_id, result)
                 raise
@@ -1580,7 +1648,7 @@ class HandlerPrLifecycleOrchestrator:
                 not command.loop_until_done
                 or command.dry_run
                 or command.inventory_only
-                or not self._should_continue_sweep_loop(result)
+                or not self._should_continue_sweep_loop(result, moved=tally.moved)
                 or pass_index >= command.max_sweep_passes
             ):
                 return result
@@ -1598,14 +1666,31 @@ class HandlerPrLifecycleOrchestrator:
         assert result is not None
         return result
 
+    async def _resolve_confirmation(self, tally: _SweepTally) -> None:
+        """Resolve once, before anything is merged, what confirms a merge."""
+        reader_key: type[object] = ProtocolPrSweepMergedReader
+        batched_key: type[object] = ProtocolPrSweepBatchedRead
+        rule_key: type[object] = ProtocolPrSweepConclusion
+        await self._container.get_service_async(reader_key)
+        tally.batched = cast(
+            "ProtocolPrSweepBatchedRead",
+            await self._container.get_service_async(batched_key),
+        )
+        tally.rule = cast(
+            "ProtocolPrSweepConclusion",
+            await self._container.get_service_async(rule_key),
+        )
+
     @staticmethod
-    def _should_continue_sweep_loop(result: ModelPrLifecycleResult) -> bool:
+    def _should_continue_sweep_loop(
+        result: ModelPrLifecycleResult, *, moved: bool
+    ) -> bool:
         """Return whether another pass can still act on the NOT_DONE result."""
         if result.final_state != _FINAL_STATE_NOT_DONE:
             return False
         if result.prs_inventoried > 0:
             return True
-        if result.prs_merged > 0 or result.prs_fixed > 0 or result.prs_verified > 0:
+        if moved or result.prs_fixed > 0 or result.prs_verified > 0:
             return True
         return False
 
@@ -1906,12 +1991,14 @@ class HandlerPrLifecycleOrchestrator:
                         enable_stall_remediation=command.enable_stall_remediation,
                     ),
                 )
-                state.prs_merged = merge_result.prs_merged
-                logger.info(
-                    "[PR-LIFECYCLE-ORCH] merge completed: %d merged, %d failed",
-                    merge_result.prs_merged,
-                    merge_result.prs_failed,
+                confirmed = await self._confirm_round(
+                    merge_result.outcomes, is_preview=command.dry_run
                 )
+                landed = {
+                    (tr.repo, tr.pr_number): tr
+                    for tr in merge_prs
+                    if (tr.repo, tr.pr_number) in confirmed
+                }
 
                 # Phase: POST_MERGE_TAIL (OMN-12570). A merged PR's terminal
                 # conclusion is reached after GitHub runs CI on the merge target
@@ -1925,10 +2012,9 @@ class HandlerPrLifecycleOrchestrator:
                     correlation_id=command.correlation_id,
                 )
                 # Ledger (OMN-12569): record a terminal MERGED conclusion for
-                # each PR routed through merge. The synthetic merge-group SHA is
-                # derived per-PR so the projection captures it as provenance;
-                # the conclusion is stamped with the POST_MERGE_TAIL phase.
-                for tr in merge_prs:
+                # each CONFIRMED change only (OMN-28672). The synthetic
+                # merge-group SHA is derived per-PR as provenance.
+                for tr in landed.values():
                     self._record_ledger_event(
                         kind=EnumPrLedgerEventKind.FINAL_CONCLUSION,
                         run_id=command.run_id,
@@ -1943,14 +2029,12 @@ class HandlerPrLifecycleOrchestrator:
                         phase=state.phase,
                     )
 
-                # OMN-13859: event-driven worktree prune-on-close. The merges
-                # just performed ARE the trigger; prune each merged PR's
-                # worktree scoped to its (ticket, repo). Runs only when at least
-                # one PR actually merged, and is fully best-effort — the prune
-                # effect's rails keep dirty/canonical/out-of-root worktrees.
-                if merge_result.prs_merged > 0:
+                # OMN-13859: event-driven worktree prune-on-close, for the
+                # confirmed changes only. Best-effort: the prune effect's rails
+                # keep dirty/canonical/out-of-root worktrees.
+                if landed:
                     await self._prune_merged_worktrees(
-                        merged=merge_prs,
+                        merged=tuple(landed.values()),
                         inventory=state.inventory_result,
                         correlation_id=command.correlation_id,
                     )
@@ -2067,12 +2151,16 @@ class HandlerPrLifecycleOrchestrator:
 
         logger.info(
             "[PR-LIFECYCLE-ORCH] === EXIT === state=%s prs_inventoried=%d "
-            "prs_merged=%d prs_fixed=%d prs_skipped=%d",
+            "prs_merged=%d prs_fixed=%d prs_skipped=%d changes=%s",
             state.fsm.value,
             state.prs_inventoried,
-            state.prs_merged,
+            _TALLY.get(_SweepTally()).totals.prs_merged,
             state.prs_fixed,
             state.prs_skipped,
+            " ".join(
+                f"{c.repo}#{c.pr_number}={c.reason or 'merged'}"
+                for c in _TALLY.get(_SweepTally()).totals.conclusions
+            ),
         )
         return self._build_result(state, command.correlation_id)
 
@@ -2219,8 +2307,6 @@ class HandlerPrLifecycleOrchestrator:
             ModelPrInventoryInput,
         )
 
-        if selected_pr_numbers and len(repos) != 1:
-            raise ValueError("pr_numbers requires exactly one repo")
         if not repos:
             repos = self._enumerate_repos()
 
@@ -2688,8 +2774,11 @@ class HandlerPrLifecycleOrchestrator:
         if inv_result is not None:
             pr_lookup = {(p.repo, p.pr_number): p for p in inv_result.prs}
 
+        # One line per change, however often the selection names it.
+        candidates = {(pr.repo, pr.pr_number): pr for pr in prs_to_merge}
+        ended: dict[tuple[str, int], tuple[EnumPrMergeAction, str | None]] = {}
         armed: list[TriageRecord] = []
-        for pr in prs_to_merge:
+        for pr in candidates.values():
             decision = await self._evaluate_arm_gate(
                 pr=pr,
                 pr_record=pr_lookup.get((pr.repo, pr.pr_number)),
@@ -2698,6 +2787,7 @@ class HandlerPrLifecycleOrchestrator:
             if decision is EnumArmDecision.ARM:
                 armed.append(pr)
             else:
+                ended[(pr.repo, pr.pr_number)] = (EnumPrMergeAction.DISARMED, None)
                 logger.info(
                     "[PR-LIFECYCLE-ORCH] arm-gate WITHHOLD %s#%s (report-only "
                     "this pass)",
@@ -2719,8 +2809,9 @@ class HandlerPrLifecycleOrchestrator:
                 len(capped),
             )
 
-        prs_merged = 0
-        prs_failed = 0
+        for pr in armed[effective_policy.wave_cap :]:
+            ended[(pr.repo, pr.pr_number)] = (EnumPrMergeAction.CAPPED, None)
+
         for pr in capped:
             # OMN-15483 seam: the merge handler matches the hold marker against
             # these two surfaces. They are carried from the inventory read here
@@ -2748,11 +2839,12 @@ class HandlerPrLifecycleOrchestrator:
                 dry_run=dry_run,
                 requested_at=datetime.now(tz=UTC),
             )
+            key = (pr.repo, pr.pr_number)
             try:
                 raw = await self._merge.handle(merge_command)
             except Exception as exc:
                 # Per-PR isolation: one transient GitHub/network failure must
-                # not abort the whole sweep. Count this PR as failed and move on.
+                # not abort the whole sweep.
                 logger.exception(
                     "[PR-LIFECYCLE-ORCH] merge handler raised for "
                     "correlation_id=%s repo=%s pr=%d: %s",
@@ -2761,14 +2853,61 @@ class HandlerPrLifecycleOrchestrator:
                     pr.pr_number,
                     exc,
                 )
-                prs_failed += 1
+                ended[key] = (EnumPrMergeAction.RAISED, None)
                 continue
-            if getattr(raw, "merged", False):
-                prs_merged += 1
-            elif getattr(raw, "error", None):
-                prs_failed += 1
+            # An answer that names another change is failed, never relabelled.
+            answered = (getattr(raw, "repo", None), getattr(raw, "pr_number", None))
+            ended[key] = (
+                (raw.action, raw.node_id)
+                if answered == key
+                else (EnumPrMergeAction.FAILED, None)
+            )
 
-        return MergeResult(prs_merged=prs_merged, prs_failed=prs_failed)
+        return MergeResult(
+            outcomes=tuple(
+                ModelPrMergeOutcome(
+                    repo=key[0],
+                    pr_number=key[1],
+                    target_branch=pr_lookup[key].base_ref if key in pr_lookup else None,
+                    action=ended[key][0],
+                    node_id=ended[key][1],
+                )
+                for key in candidates
+            )
+        )
+
+    async def _confirm_round(
+        self, outcomes: tuple[ModelPrMergeOutcome, ...], *, is_preview: bool
+    ) -> set[tuple[str, int]]:
+        """Read once after the round and keep only the confirmed changes."""
+        tally = _TALLY.get()
+        tally.moved = any(o.action in _MOVED for o in outcomes)
+        assert tally.batched is not None
+        assert tally.rule is not None
+        read = await asyncio.to_thread(
+            tally.batched.handle,
+            ModelPrNodeStatesBatchedRequest(
+                node_ids=tuple(
+                    o.node_id
+                    for o in outcomes
+                    if o.node_id and o.action in _MAY_HAVE_LANDED
+                )
+            ),
+        )
+        answer = tally.rule.handle(
+            ModelPrSweepConclusionRequest(
+                candidates=tuple(
+                    ModelPrChangeRef(repo=o.repo, pr_number=o.pr_number)
+                    for o in outcomes
+                ),
+                outcomes=outcomes,
+                reads=read.reads,
+                is_preview=is_preview,
+                earlier=tally.totals.conclusions,
+            )
+        )
+        tally.totals = answer.totals
+        return {(c.repo, c.pr_number) for c in answer.conclusions if c.confirmed}
 
     async def _prune_merged_worktrees(
         self,
@@ -3374,7 +3513,7 @@ class HandlerPrLifecycleOrchestrator:
         return ModelPrLifecycleResult(
             correlation_id=correlation_id,
             prs_inventoried=state.prs_inventoried,
-            prs_merged=state.prs_merged,
+            **dict(_TALLY.get(_SweepTally()).totals),
             prs_fixed=state.prs_fixed,
             prs_skipped=state.prs_skipped,
             prs_verified=state.prs_verified,
@@ -3537,30 +3676,7 @@ class HandlerPrLifecycleOrchestrator:
             "skill_name": "merge-sweep",
             "status": status,
             "run_id": run_id,
-            "correlation_id": str(result.correlation_id),
-            "final_state": result.final_state,
-            "prs_inventoried": result.prs_inventoried,
-            "prs_merged": result.prs_merged,
-            "prs_fixed": result.prs_fixed,
-            "prs_skipped": result.prs_skipped,
-            "prs_verified": result.prs_verified,
-            "prs_verification_blocked": result.prs_verification_blocked,
-            "verification_breakdown": result.verification_breakdown,
-            "prs_delegated_fix_attempted": result.prs_delegated_fix_attempted,
-            "prs_delegated_fix_accepted": result.prs_delegated_fix_accepted,
-            "prs_delegated_fix_gate_failed": result.prs_delegated_fix_gate_failed,
-            "prs_delegated_fix_escalated": result.prs_delegated_fix_escalated,
-            "delegation_cost_savings_usd": result.delegation_cost_savings_usd,
-            "org_wide_open_count": result.org_wide_open_count,
-            "org_wide_open_remainders": [
-                remainder.model_dump(mode="json")
-                for remainder in result.org_wide_open_remainders
-            ],
-            "outage_active": result.outage_active,
-            "outage_mutations_withheld": result.outage_mutations_withheld,
-            "outage_prs_unknown": result.outage_prs_unknown,
-            "outage_prs_observed": result.outage_prs_observed,
-            "error_message": result.error_message,
+            **result.model_dump(mode="json"),
         }
 
         try:
