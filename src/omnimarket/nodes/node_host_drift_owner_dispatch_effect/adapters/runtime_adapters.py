@@ -615,6 +615,7 @@ class SubprocessLanePlacer:
                 self._logs / f"{Path(argv[argv.index('--lane') + 1]).name}-dispatch.log"
             )
             with log.open("ab") as output:
+                before = output.tell()
                 runner = subprocess.Popen(
                     list(argv),
                     start_new_session=True,
@@ -631,8 +632,12 @@ class SubprocessLanePlacer:
                 )
             if code == 0:
                 return ModelPlaceOutcome(started=True, detail="runner exited 0")
+            said = log.read_bytes()
             return ModelPlaceOutcome(
-                started=False, detail=f"runner exited {code}: {_last_log_line(log)}"
+                started=False,
+                detail=f"runner exited {code}: {_last_line(said.decode(errors='replace'))}",
+                exit_code=code,
+                queued=b"REMOTE-LANE-QUEUED lane=" in said[before:],
             )
         except (OSError, ValueError) as exc:
             return ModelPlaceOutcome(
@@ -644,18 +649,6 @@ class SubprocessLanePlacer:
 def _last_line(text: str) -> str:
     """The last non-empty line of a command's output, the command's own reason for a refusal."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return lines[-1][:200] if lines else "no output"
-
-
-def _last_log_line(log: Path) -> str:
-    try:
-        lines = [
-            line
-            for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
-            if line.strip()
-        ]
-    except OSError:
-        return "no log"
     return lines[-1][:200] if lines else "no output"
 
 

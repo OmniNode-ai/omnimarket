@@ -62,6 +62,10 @@ class ModelPlaceOutcome(_Frozen):
 
     started: bool
     detail: str
+    #: The runner's exit code when it refused; None when it started or did not run.
+    exit_code: int | None = None
+    #: True when the runner stored the lane on its own queue.
+    queued: bool = False
 
 
 class ModelBriefPrepared(_Frozen):
