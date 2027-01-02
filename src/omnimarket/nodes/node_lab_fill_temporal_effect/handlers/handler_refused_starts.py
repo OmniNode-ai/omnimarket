@@ -55,9 +55,11 @@ class HandlerRefusedStarts:
         host_state = {lane: (_at(row[0]), row[2]) for lane, row in no_host.items()}
         unclaimed = set[str]()
         for lane, (stamp, _, _, exit_code, code_said) in newest.items():
-            if not request.refusal_code or (exit_code, code_said) != (
-                request.refusal_exit,
-                request.refusal_code,
+            # The configured code also covers its ``_unread`` form: a cap that could not be read refuses the same way.
+            if (
+                not request.refusal_code
+                or exit_code != request.refusal_exit
+                or code_said.removesuffix("_unread") != request.refusal_code
             ):
                 continue
             at = _at(stamp)

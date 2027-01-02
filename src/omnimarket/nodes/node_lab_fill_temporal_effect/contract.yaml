@@ -204,8 +204,9 @@ lane_queue:
   lane_rows:
     command_env: ONEX_LEDGER_BUS_READ_COMMAND
     remote_lane_cell: "actor=script:onex-remote-lane"
-    # A start the host lane cap refused: the runner's STATUS row carries this exit and quotes this typed code. The lane's
-    # line is given back without spending a send while that row is the lane's newest and no later CLAIM exists.
+    # A start the host lane cap refused: the runner's STATUS row carries this exit and quotes this typed code, or its
+    # _unread form (the cap could not be read). The lane's line is given back without spending a send while that row
+    # is the lane's newest and no later CLAIM exists.
     refused_start_exit: "76"
     refused_start_code: host_lane_cap
     # A remote lane holds room only while it can still be running: the runner ends a lane at its 90-minute default limit plus
