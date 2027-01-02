@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class ModelSecondReaderLimits(BaseModel):
@@ -42,6 +42,39 @@ class ModelSecondReaderDraft(BaseModel):
     draft: bool = False
     head_sha: str = ""
     title: str = ""
+
+
+class ModelSecondReaderReadyEndings(BaseModel):
+    """Which writer endings ask for a reader without words; the names are the contract's ``ready_endings`` block."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The result cells of a TERMINAL row.
+    cells: tuple[str, ...] = Field(min_length=1)
+    #: False where the history could not be read whole: an ending then withdraws and never asks.
+    cells_ask: bool = True
+    ready: str = Field(min_length=1)
+    not_ready: str = Field(min_length=1)
+    #: The work kinds of a CLAIM whose ending asks.
+    claim_work_kinds: tuple[str, ...]
+    #: The cell a CLAIM with no work kind must carry for its ending to ask.
+    claim_cell_without_work_kind: str = Field(min_length=1)
+    #: A lane whose name matches one of these, or whose CLAIM carries one of the reader work kinds, is a reader. Its
+    #: ending never asks, and its verdict answers the head it names.
+    reader_lane_patterns: tuple[str, ...]
+    #: Name shapes that mark a reader only when the lane's CLAIM names a pull request in a pr= cell.
+    claim_named_reader_lane_patterns: tuple[str, ...]
+    reader_work_kinds: tuple[str, ...]
+    #: A reader's ending with no ready and no not-ready value is a verdict only with one of these outcomes.
+    verdict_outcomes: tuple[str, ...]
+    #: The cell only a reader's ending carries. With it the lane is a reader of any name, and the cell alone says what was
+    #: answered: one of the verdict words answers the head it names, any other word answers nothing.
+    verdict_cell: str = Field(min_length=1)
+    verdict_words: tuple[str, ...] = Field(min_length=1)
+    #: The result value of a reader that reached no verdict.
+    cannot_check: str = Field(min_length=1)
+    #: The words of the TERMINAL read: every ending that can ask, withdraw or answer a head carries them.
+    endings_term: str = Field(min_length=1)
 
 
 class ModelSecondReaderRequest(BaseModel):
@@ -81,6 +114,9 @@ class ModelSecondReaderOutcomeRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", arbitrary_types_allowed=True)
 
     read: ModelSecondReaderRequest
+    #: These requests precede the ordinary rows in read, sharing the same limit and load.
+    priority_rows: tuple[ModelSecondReaderRow, ...] = ()
+    dry_run: bool = False
     #: The delivered labels of a change's contract, as the queue door reads them.
     read_delivers: Callable[[str, str], Any]
     accepted: Callable[[str, str, str], bool | None]
@@ -99,6 +135,8 @@ class ModelSecondReaderOutcome(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    eligible: int = 0
+    would_load: int = 0
     #: The lanes of the lines the pass stored.
     loaded: tuple[str, ...] = ()
     #: The lines the queue's load refused, each with its reason.
@@ -111,12 +149,70 @@ class ModelSecondReaderOutcome(BaseModel):
     unread: tuple[str, ...] = ()
 
 
+class ModelSecondReaderAskedRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    rows: tuple[ModelSecondReaderRow, ...]
+    phrase: str = Field(min_length=1)
+    ready_endings: ModelSecondReaderReadyEndings
+    #: The start of the rows read; a CLAIM before it is not observed.
+    covers_from: AwareDatetime
+
+
+class ModelSecondReaderAskedResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The standing request of each change as the row that asks, by ``repo#number``. A READY ending carries the words.
+    asking: dict[str, ModelSecondReaderRow] = Field(default_factory=dict)
+    #: READY endings bound to no CLAIM, by ``repo#number``.
+    unbound: dict[str, str] = Field(default_factory=dict)
+
+
+class ModelSecondReaderPassRequest(BaseModel):
+    """One pass: the runtime's own reads and load are handed over, so the pass holds no second copy of either."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", arbitrary_types_allowed=True)
+
+    config: Any
+    queue: Any
+    env: Any
+    now: Callable[[], datetime]
+    #: The lane rows of the claim window, as the plan read them.
+    lanes: Any
+    lanes_window: tuple[datetime, datetime]
+    limits_store: Any = None
+    #: Count every eligible head; load and settle nothing.
+    dry_run: bool = False
+    #: The free places of the running lanes, which bound the lines of one pass beside the stored limit.
+    free_places: int | None = Field(default=None, ge=0)
+    #: A change whose title carries one of these gets its line first; the rest follow. Oldest request first in each.
+    first_terms: tuple[str, ...] = ()
+    read_rows: Callable[..., list[dict[str, Any]]]
+    read_limits: Callable[..., ModelSecondReaderLimits]
+    load: Callable[..., tuple[dict[str, Any], Sequence[Any]]]
+    row_time: Callable[[dict[str, Any]], datetime]
+    #: What ``read_rows`` raises when a read fails.
+    read_error: type[Exception]
+    #: The queue states of a line that holds nothing any more.
+    ended_states: tuple[str, ...]
+    #: The environment name that points at another PR watcher state.
+    watcher_env: str
+    #: The queue document a settled head is kept under.
+    settled_prefix: str
+    decide: Callable[[ModelSecondReaderAskedRequest], ModelSecondReaderAskedResult]
+    outcome: Callable[[ModelSecondReaderOutcomeRequest], ModelSecondReaderOutcome]
+
+
 __all__ = [
+    "ModelSecondReaderAskedRequest",
+    "ModelSecondReaderAskedResult",
     "ModelSecondReaderDraft",
     "ModelSecondReaderLimits",
     "ModelSecondReaderLine",
     "ModelSecondReaderOutcome",
     "ModelSecondReaderOutcomeRequest",
+    "ModelSecondReaderPassRequest",
+    "ModelSecondReaderReadyEndings",
     "ModelSecondReaderRequest",
     "ModelSecondReaderResult",
     "ModelSecondReaderRow",
