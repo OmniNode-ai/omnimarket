@@ -80,6 +80,10 @@ class SettingValueInvalidError(OverlaySettingSetRefusedError):
     """The overlay's model refuses the document with the value set."""
 
 
+class SettingEntryRevisionError(OverlaySettingSetRefusedError):
+    """The entry was not built on the one the store holds: its revision or its history says so, or it was removed."""
+
+
 class OverlayNotInStoreError(OverlaySettingSetRefusedError):
     """The store holds no record of the overlay, so there is no live document to set a key of."""
 
@@ -198,6 +202,42 @@ def record_from_source_file(
     record: dict[str, JsonValue] = {k: document[k] for k in spec.source_file_keys}
     record[spec.source_digest_key] = hashlib.sha256(content).hexdigest()
     return record
+
+
+def _refuse_stale_entry(
+    spec: ModelSettableSetting,
+    request: ModelOverlaySettingSetRequest,
+    held: object,
+) -> None:
+    """The rules of an entry with its own revision; ``held`` is the entry the store holds, or missing."""
+    revision_key = spec.entry_revision_key
+    if revision_key is None:
+        return
+    refused = f"{request.overlay_id}: {request.key}"
+    if request.remove:
+        raise SettingEntryRevisionError(
+            f"{refused} is never removed; set it off; nothing was written"
+        )
+    value = request.value
+    if not isinstance(value, dict):
+        raise SettingEntryRevisionError(
+            f"{refused} takes the whole entry as a mapping; nothing was written"
+        )
+    before = held if isinstance(held, dict) else {}
+    due = int(before.get(revision_key, 0)) + 1
+    if value.get(revision_key) != due:
+        raise SettingEntryRevisionError(
+            f"{refused}: {revision_key} must be {due}, one over the entry held; read it again; nothing was written"
+        )
+    history_key = spec.entry_history_key
+    if history_key is None:
+        return
+    past = before.get(history_key, [])
+    given = value.get(history_key)
+    if not isinstance(given, list) or given[: len(past)] != past:
+        raise SettingEntryRevisionError(
+            f"{refused}: {history_key} keeps every entry it holds and only appends; nothing was written"
+        )
 
 
 def _utc_now() -> datetime:
@@ -367,6 +407,7 @@ class HandlerOverlaySettingSet:
             )
             source_ref = str(live["source_ref"])
         document: dict[str, JsonValue] = copy.deepcopy(dict(live_document))
+        _refuse_stale_entry(spec, request, get_at(document, path))
         removed_paths: tuple[str, ...] = ()
         previous_value: JsonValue
         set_paths: tuple[str, ...]
@@ -490,6 +531,7 @@ __all__ = [
     "ProtocolWriteReplies",
     "SettingBaseDigestMismatchError",
     "SettingBaseRevisionStaleError",
+    "SettingEntryRevisionError",
     "SettingNotDeclaredError",
     "SettingParentMissingError",
     "SettingRecordPresentError",

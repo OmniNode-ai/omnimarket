@@ -1,0 +1,152 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Experiment Assignment (OMN-28968)
+# The records are the settings store overlay `experiment_records`, one entry per experiment; `onex settings set` writes them
+# through node_overlay_setting_set_effect. This node reads one entry and assigns one subject. The baseline is not in the
+# record: each request states the consumer's own baseline reference and the references it offers.
+name: node_experiment_assignment_effect
+contract_name: node_experiment_assignment_effect
+node_name: node_experiment_assignment_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+description: >-
+  Gives a ticket, session or request its variant of a stored experiment, the same for the same id, or the consumer's
+  baseline when the experiment is off, paused, ended, out of scope, or its record is missing, invalid, unanswered or
+  stale. Every request is answered by one result holding the one trace of the assignment. It also publishes a lab
+  alarm delivery request: an alarm for a defect, else the OK that ends the episode. A job that keeps its start record
+  publishes none.
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [store-read]
+  timeout_ms: 30000
+input_model:
+  name: ModelExperimentAssignmentRequest
+  module: omnimarket.models.experiment.model_experiment_assignment
+output_model:
+  name: ModelExperimentAssignmentResult
+  module: omnimarket.models.experiment.model_experiment_assignment
+handler:
+  module: omnimarket.nodes.node_experiment_assignment_effect.handlers.handler_experiment_assignment
+  class: HandlerExperimentAssignment
+  input_model: omnimarket.models.experiment.model_experiment_assignment.ModelExperimentAssignmentRequest
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - operation: experiment.assign
+      message_category: command
+      handler:
+        name: HandlerExperimentAssignment
+        module: omnimarket.nodes.node_experiment_assignment_effect.handlers.handler_experiment_assignment
+      event_model:
+        name: ModelExperimentAssignmentRequest
+        module: omnimarket.models.experiment.model_experiment_assignment
+      topic: onex.cmd.omnimarket.experiment-assignment-requested.v1
+terminal_event: onex.evt.omnimarket.experiment-assigned.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.experiment-assignment-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.experiment-assigned.v1
+    - onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+published_events:
+  - event_type: ModelExperimentAssignmentResult
+    topic: onex.evt.omnimarket.experiment-assigned.v1
+    description: "One subject's assignment and its one trace."
+  - event_type: ModelLabAlarmDeliveryRequest
+    topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+    description: "An experiment record that is missing, unreadable, stale or ended, or the OK that ends that episode."
+externally_consumed_topics:
+  - onex.evt.omnimarket.experiment-assigned.v1
+  - onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.experiment-assignment-requested.v1
+    producer: "a consumer of an experiment; none is wired in this first step"
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.experiment-assignment-requested.v1
+  # No consumer starts it yet: the first step proves it with test records only.
+  on_demand:
+    command: onex run-node node_experiment_assignment_effect
+    owner: OmniNode Platform Team
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.experiment-assignment-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.experiment-assignment-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.experiment-assigned.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.experiment-assigned.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
+# Both cases need no store: a job with a start record keeps it, and a request with no subject id gets the baseline.
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.experiment-assigned.v1
+  failures:
+    - name: defect_alarmed
+      topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+  cases:
+    - case_name: golden_started_job_keeps_its_variant
+      kind: GOLDEN
+      input:
+        topic: onex.cmd.omnimarket.experiment-assignment-requested.v1
+        correlation_field: correlation_id
+        payload:
+          experiment: trial
+          subject_kind: ticket
+          subject_id: T-1
+          baseline_reference: op.base
+          approved_references: [op.a]
+          max_copy_age_s: 60
+          started:
+            exposure_id: x-1
+            experiment: trial
+            subject_kind: ticket
+            subject_id: T-1
+            variant: a
+            reference: op.a
+            revision: 1
+            reason: assigned
+            assigned_at: "2026-11-23T04:00:00Z"
+      expected_events:
+        - topic: onex.evt.omnimarket.experiment-assigned.v1
+          fields:
+            alarm: null
+      oracle:
+        basis: CONTRACT_RULE
+        statement: A job with its own start record keeps that variant, so no store is read and the result is published.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_no_subject_id_alarms
+      kind: ERROR
+      failure: defect_alarmed
+      input:
+        topic: onex.cmd.omnimarket.experiment-assignment-requested.v1
+        correlation_field: correlation_id
+        payload:
+          experiment: trial
+          subject_kind: ticket
+          subject_id: ""
+          baseline_reference: op.base
+          approved_references: [op.a]
+          max_copy_age_s: 60
+      fault:
+        kind: BAD_PAYLOAD
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: experiment_assignment
+      reading: NOT_WORKING
+      expected_events:
+        - topic: onex.evt.omnimarket.experiment-assigned.v1
+          fields: {}
+        - topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+          fields:
+            condition: experiment_record_trial
+            outcome: ALARM
+      oracle:
+        basis: CONTRACT_RULE
+        statement: A request with no subject id gets the baseline and asks the lab alarm delivery for an alarm.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
