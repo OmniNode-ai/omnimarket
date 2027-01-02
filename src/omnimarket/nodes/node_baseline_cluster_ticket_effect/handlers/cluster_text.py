@@ -28,6 +28,17 @@ AC2_TEMPLATE = (
 )
 
 
+def fix_site_line(repo: str, cluster: str) -> str:
+    """Where the failing tests live on dev; the ticket-creation gate asks a diagnosed create for it.
+
+    The reporter's cluster is a dotted test module, or the directory above one.
+    """
+    path = cluster.replace(".", "/")
+    if cluster.rsplit(".", 1)[-1].startswith("test_"):
+        path += ".py"
+    return f"Fix-site: {repo}@dev:{path}"
+
+
 def ticket_description(
     request: ModelBaselineClusterReportRequest, previous: str | None
 ) -> str:
@@ -38,6 +49,7 @@ def ticket_description(
         "",
         f"Gate: {request.gate}",
         f"Diagnosis: {request.diagnosis}",
+        fix_site_line(request.repo, request.cluster),
         signature_line(request.repo, request.cluster),
         legacy_repo,
         legacy_cluster,

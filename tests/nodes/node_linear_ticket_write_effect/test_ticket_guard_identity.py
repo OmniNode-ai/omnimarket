@@ -125,7 +125,7 @@ def test_guard_is_called_with_the_explicit_lane(
     core = handler(Client(), Guard())
     observed = []
 
-    def get_guard(lane=""):
+    def get_guard(lane="", draft=False):
         observed.append(lane)
         return Guard()
 

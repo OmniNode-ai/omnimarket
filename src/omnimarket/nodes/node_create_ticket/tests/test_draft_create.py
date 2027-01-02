@@ -560,6 +560,30 @@ async def test_draft_create_keeps_the_stamp_on_retry() -> None:
     assert issue["description"].splitlines()[1] == stamp
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_draft_create_with_a_diagnosis_is_not_asked_for_a_fix_site(
+    dry_run: bool,
+) -> None:
+    # A draft description carries only the lane stamp, so no Fix-site: line can be
+    # added to it (OMN-27922). The handler builds its own guard here.
+    draft = _request()["draft"].model_copy(
+        update={"diagnosis": "src/omnimarket/example.py:1"}
+    )
+    linear = AssumedLinear()
+    handler = HandlerCreateTicket(
+        linear_client=linear,
+        lane_id="example-lane",
+        require_description_stamp=True,
+    )
+
+    result = handler.handle(
+        ModelCreateTicketRequest.model_validate(_request(draft=draft, dry_run=dry_run))
+    )
+
+    assert result.status == ("dry_run" if dry_run else "created")
+    assert "Diagnosis: src/omnimarket/example.py:1" in result.description_body
+
+
 @pytest.mark.parametrize("stamp", [_STAMP, _STAMP + "\r\n"])
 def test_draft_create_writes_both_stamps_and_guards_final_body(stamp: str) -> None:
     request = ModelCreateTicketRequest.model_validate(_request(description=stamp))

@@ -1518,7 +1518,7 @@ class HandlerCreateTicket:
             self._get_lane_intake_policy().label if repair else "",
         )
 
-    def _get_guard(self, lane: str = "") -> TicketGuardProtocol:
+    def _get_guard(self, lane: str = "", draft: bool = False) -> TicketGuardProtocol:
         if self._injectable_guard is not None:
             return self._injectable_guard
         # The gate is the omnibase_core validator, run in process (OMN-22850); it needs no
@@ -1527,7 +1527,7 @@ class HandlerCreateTicket:
             CoreTicketGuard,
         )
 
-        return CoreTicketGuard(lane)
+        return CoreTicketGuard(lane, draft=draft)
 
     def _requirement_report(self, description: str) -> ModelRequirementReport:
         """The closer's reading of *description*; a report that cannot be made never stops a create."""
@@ -3045,7 +3045,7 @@ class HandlerCreateTicket:
         if request.project.strip():
             # Judged by the guard, which refuses it with its own project_set finding.
             tool_input["project"] = request.project
-        guard = self._get_guard(lane)
+        guard = self._get_guard(lane, draft=draft_create is not None)
 
         def guard_description(body: str) -> str:
             decision = guard.check({**tool_input, "description": body})
