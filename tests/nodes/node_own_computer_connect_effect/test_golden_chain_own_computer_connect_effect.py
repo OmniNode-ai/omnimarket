@@ -173,7 +173,7 @@ def test_onex_connect_this_computer_answers_from_a_real_onex_process(
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         task = cloud.send_task(computer.name)
         assert until(lambda: cloud.answer_to(task), 40), window.said
         answer = cloud.answer_to(task)

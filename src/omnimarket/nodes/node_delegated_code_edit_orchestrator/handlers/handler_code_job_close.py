@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Literal
 
 from omnimarket.models.model_code_job_event import (
@@ -36,12 +37,25 @@ class HandlerCodeJobClose:
     def handler_category(self) -> Literal["COMPUTE"]:
         return "COMPUTE"
 
+    @staticmethod
+    def ended_status(
+        status: EnumCodeEditStatus, replies: Sequence[ModelTurnReply]
+    ) -> EnumCodeEditStatus:
+        """``cut_off`` when the last model call the job needed was cut off by time.
+
+        A passed job stays passed, and a fault of the environment stays one.
+        """
+        kept = (EnumCodeEditStatus.ACCEPTED, EnumCodeEditStatus.INFRA_ERROR)
+        if status in kept or not replies or not replies[-1].cut_off:
+            return status
+        return EnumCodeEditStatus.CUT_OFF
+
     def handle(self, request: ModelCodeJobClose) -> ModelCodeJobClosed:
         planned = request.planned
         served = next((r for r in reversed(request.replies) if r.model), None)
         # Every call in the order it was asked, with the turn whose question it asked.
         calls: list[tuple[int, ModelTurnReply]] = []
-        for turn, reply in enumerate(request.replies, start=1):
+        for turn, reply in enumerate(request.replies, start=request.first_turn):
             asked = [reply]
             while (earlier := asked[-1].retried) is not None:
                 asked.append(earlier)
@@ -77,6 +91,7 @@ class HandlerCodeJobClose:
             {
                 **base,
                 "emitted_at": planned.observed_at,
+                "segment": request.segment,
                 "caller_lane": request.caller_lane,
                 "ticket": request.ticket,
                 "attempts": tuple(
@@ -104,6 +119,15 @@ class HandlerCodeJobClose:
                         duration_ms=check.duration_ms,
                     )
                     for check in request.checks
+                ),
+                "other_checks": tuple(
+                    ModelCodeJobCheckEnd(
+                        name=check.name,
+                        status=check.status,
+                        duration_ms=check.duration_ms,
+                        turn=turn,
+                    )
+                    for turn, check in request.other_checks
                 ),
             }
         )

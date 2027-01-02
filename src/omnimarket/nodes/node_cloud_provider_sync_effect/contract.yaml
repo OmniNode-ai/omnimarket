@@ -3,7 +3,7 @@
 ---
 # ONEX Node Contract - the providers of one cloud environment (OMN-28737)
 #
-# The onex CLI uses this node, and the onex TUI will, so they cannot differ: it reads which
+# The onex CLI and the onex TUI both use this node, so they cannot differ: it reads which
 # providers the environment in use has, saves one key after the person's yes, and changes the
 # models of a key that is there. Dev, staging and prod are never copied to each other.
 name: node_cloud_provider_sync_effect
@@ -25,8 +25,8 @@ description: >
 handler:
   module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
   class: HandlerCloudProviderList
-  input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListRequest
-  output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
+  input_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderListRequest
+  output_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderListResult
 
 handler_routing:
   routing_strategy: operation_match
@@ -35,52 +35,58 @@ handler_routing:
       handler:
         name: HandlerCloudProviderList
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
-      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListRequest
-      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
+      input_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderListRequest
+      output_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderListResult
     - operation: save_cloud_provider_key
       handler:
         name: HandlerCloudProviderKeySave
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
-      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderKeySaveRequest
-      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudSyncResult
+      input_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderKeySaveRequest
+      output_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudSyncResult
     - operation: change_cloud_provider_models
       handler:
         name: HandlerCloudProviderModelsChange
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
-      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderModelsChangeRequest
-      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudSyncResult
+      input_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderModelsChangeRequest
+      output_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudSyncResult
     - operation: describe_cloud_providers
       handler:
         name: HandlerCloudProviderWords
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
-      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
-      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudProviderPlaces
+      input_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderListResult
+      output_model: omnimarket.models.cloud_provider_sync.model_cloud_key_offer.ModelCloudProviderPlaces
     - operation: answer_cloud_key_question
       handler:
         name: HandlerCloudKeyAnswers
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
-      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyAnswer
-      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyAnswered
+      input_model: omnimarket.models.cloud_provider_sync.model_cloud_key_offer.ModelCloudKeyAnswer
+      output_model: omnimarket.models.cloud_provider_sync.model_cloud_key_offer.ModelCloudKeyAnswered
     - operation: offer_cloud_key
       handler:
         name: HandlerCloudKeyOffer
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
-      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyOfferRequest
-      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyOffer
+      input_model: omnimarket.models.cloud_provider_sync.model_cloud_key_offer.ModelCloudKeyOfferRequest
+      output_model: omnimarket.models.cloud_provider_sync.model_cloud_key_offer.ModelCloudKeyOffer
+    - operation: compare_cloud_model_order
+      handler:
+        name: HandlerCloudModelOrder
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_model_order.ModelCloudModelOrderRequest
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_model_order.ModelCloudModelOrder
     - operation: print_cloud_providers
       handler:
         name: HandlerModelsCloudCommand
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
-      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListRequest
-      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
+      input_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderListRequest
+      output_model: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync.ModelCloudProviderListResult
 
 input_model:
   name: ModelCloudProviderListRequest
-  module: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync
+  module: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync
   description: The environment in use and the providers set up on this computer.
 output_model:
   name: ModelCloudProviderListResult
-  module: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync
+  module: omnimarket.models.cloud_provider_sync.model_cloud_provider_sync
   description: Each provider, where it is, and its cloud models in order. Never a key.
 
 # The requests the handlers make, with the saved cloud key of the environment in use. Its address is the gateway that
@@ -112,12 +118,12 @@ endpoints:
     method: PATCH
     description: "Replaces a stored key's ordered models, checked against the version they were read at."
 
-# No bus topic: its caller will build it in the same process.
+# No bus topic: its callers build it in the same process.
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "onex models cloud builds the handlers in process; the onex TUI will too (OMN-28737, step 2)."
+  external_trigger: "The commands of onex models and the onex TUI build the handlers in process."
   # `onex node` cannot run it: the handlers need the container that the caller builds with its sign-in check.
   on_demand:
     command: "onex models cloud"
@@ -130,9 +136,15 @@ config:
   # false: nothing is read from the cloud, no key is saved there and no model order is changed.
   enabled: true
   timeout_seconds: 60
+  # onex models list and /config show without the cloud after this time. The two reads before the question about a key,
+  # and the comparison of a model order, get no longer either.
+  show_timeout_seconds: 5
   # A write without an answer is looked up this many times; the cloud's list lags a few seconds behind a write.
   read_back_tries: 5
   read_back_wait_seconds: 2
+  # Two onex windows write the small files of answers and model orders one after the other. One that waits longer
+  # keeps nothing, and onex asks the person again.
+  keep_wait_seconds: 2
   # An address the person gives. The cloud takes no address yet, so such a key is not sent.
   address_providers: [local, openai_compatible]
 
