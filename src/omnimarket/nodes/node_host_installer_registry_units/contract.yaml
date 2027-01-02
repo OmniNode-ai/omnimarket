@@ -4000,6 +4000,9 @@ units:
     # environment of the present lock itself, and on a read-only environment that sync would stop the unit (OMN-28506).
     retired_drop_ins: [one-sync-before-start.conf]
     kill_mode: process
+    # The worker exits 75 when the code it serves moved (its own planned reload): systemd does not count that exit as a
+    # failure, so no unit-failure handler runs, and still starts the unit again. Exit 1 stays a failure (OMN-27594).
+    planned_restart_exit_status: 75
     interpreter_candidates:
       - /usr/bin/python3.12
       - /usr/bin/python3.13
