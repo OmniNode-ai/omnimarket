@@ -15,17 +15,22 @@ lifecycle: experimental
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 3
   patch: 0
 node_version:
   major: 0
-  minor: 1
+  minor: 3
   patch: 0
 description: >
   Pure decision of host disk hygiene: for each host's newest reading and the policy, one typed eviction command per
   host and class (naming its reason: age past keep days, class over its cap, host under its floor, each target
   carrying its own) and one alarm per host under its floor, with a stale reading, or with none. Never evicts the
-  newest revision of a package or a revision a live lane holds. Deterministic in any input order.
+  newest revision of a package or a revision a live lane holds, and never commands a removal of stopped containers or
+  of volumes. With the policy's fill rule set, the folder classes it
+  names are decided by how full each volume of the host is, a run folder and its context folder as one: an ended job's folders at any fill, then the oldest others while over the
+  start mark, never one in use, with own work or unchecked, kept, or of a job not reported ended. A work or job folder
+  with no owner is never a target; one that reaches the policy's large size raises an alarm and fails the pass. Deterministic
+  in any input order.
 input_model:
   name: "ModelHostDiskDecisionRequest"
   module: "omnimarket.models.model_host_disk_decision"
@@ -52,6 +57,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler by node_host_disk_orchestrator with the decision request."
+  callers:
+    - path: src/omnimarket/nodes/node_host_disk_orchestrator/handlers/run_core.py
 descriptor:
   runtime_profiles: []
   node_archetype: compute

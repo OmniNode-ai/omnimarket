@@ -11,10 +11,12 @@ process puts its own token into every advertisement it publishes.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +36,10 @@ from omnimarket.models.model_lab_place_arrival import (
     ModelLabPlaceArrivalResult,
 )
 from omnimarket.models.model_lab_work_unit import LabUnitRefusal
+from omnimarket.protocols.protocol_lab_work_handlers import (
+    ProtocolUnitHolder,
+    ProtocolWorkHandler,
+)
 
 from ..models import (
     EnumLabWorkUnitStatus,
@@ -49,6 +55,7 @@ logger = logging.getLogger(__name__)
 
 #: The pseudo tool word of an advertisement that carries the host process's token.
 START_NOW_PREFIX = "start-now:"
+BUS_LANE_PREFIX = "bus-lane:"
 
 _KEPT_AFTER = {
     EnumLabPlaceVerdict.PASS: EnumLabPlaceKept.PASSED,
@@ -69,6 +76,10 @@ class _AdmittingBus:
     ) -> None:
         self._bus = bus
         self._gate = gate
+
+    @property
+    def lane(self) -> str | None:
+        return getattr(self._bus, "lane", None)
 
     async def subscribe(
         self,
@@ -100,7 +111,13 @@ class _AdmittingBus:
             return await self._bus.publish(topic, key, value, headers)
         envelope = json.loads(value)
         payload = envelope["payload"]
-        words = [w for w in payload["tools"] if not w.startswith(START_NOW_PREFIX)]
+        words = [
+            w
+            for w in payload["tools"]
+            if not w.startswith((START_NOW_PREFIX, BUS_LANE_PREFIX))
+        ]
+        if self.lane is not None:
+            words.append(BUS_LANE_PREFIX + self.lane)
         payload["tools"] = sorted([*words, START_NOW_PREFIX + self._gate.token])
         sent = await self._bus.publish(
             topic, key, json.dumps(envelope).encode("utf-8"), headers
@@ -139,6 +156,9 @@ class HandlerLabPlaceAdmissionEffect:
         self._published: tuple[int, str] | None = None
         self._kept: dict[str, EnumLabPlaceKept] = {}
         self._places: set[int] = set()
+        self._work: ProtocolWorkHandler | None = None
+        #: The held marks of the queued units, by queued message (OMN-28805).
+        self._marks: dict[int, AbstractContextManager[None]] = {}
         #: The passed ``start_now`` units by queued message, for the age limit.
         self._waiting: dict[int, tuple[str, str, ModelLabWorkUnitRequest]] = {}
 
@@ -147,10 +167,11 @@ class HandlerLabPlaceAdmissionEffect:
         rule: Callable[
             [ModelNodeLabPlaceAdmissionRequest], ModelNodeLabPlaceAdmissionResult
         ],
-        host: str,
+        work: ProtocolWorkHandler,
         max_units: int,
     ) -> HandlerLabPlaceAdmissionEffect:
-        self._rule, self._host, self._max_units = rule, host, max_units
+        self._rule, self._host, self._max_units = rule, work.host_name, max_units
+        self._work = work
         return self
 
     def judging(
@@ -224,9 +245,21 @@ class HandlerLabPlaceAdmissionEffect:
             )
         )
         if answer.verdict is EnumLabPlaceVerdict.PASS:
-            if unit is not None and unit.start_now is not None:
-                self._waiting[id(message)] = (command_id, correlation_id, unit)
-            await on_message(message)
+            try:
+                if unit is not None and unit.start_now is not None:
+                    self._waiting[id(message)] = (command_id, correlation_id, unit)
+                # The worker releases the mark after publishing the receipt.
+                if unit is not None and isinstance(self._work, ProtocolUnitHolder):
+                    mark = self._work.holding(unit.work_unit_id)
+                    mark.__enter__()
+                    self._marks[id(message)] = mark
+                await on_message(message)
+            except (Exception, asyncio.CancelledError):
+                # No worker took ownership. A redelivery can claim the place again.
+                self.release(message)
+                if unit is not None and unit.start_now is not None:
+                    self._kept.pop(command_id, None)
+                raise
         elif answer.refusal is not None and unit is not None:
             await self._refuse(command_id, correlation_id, unit, answer.refusal)
 
@@ -238,6 +271,9 @@ class HandlerLabPlaceAdmissionEffect:
         """The worker is done with ``message``: its place is free."""
         self._places.discard(id(message))
         self._waiting.pop(id(message), None)
+        mark = self._marks.pop(id(message), None)
+        if mark is not None:
+            mark.__exit__(None, None, None)
 
     async def aged(
         self, message: object, raw: dict[str, object], work_unit_id: str

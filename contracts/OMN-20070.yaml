@@ -55,6 +55,9 @@ evidence_requirements:
   - kind: "tests"
     description: "Evaluate the recording on a lane guard refusal and reject other read failures."
     command: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal"
+  - kind: "tests"
+    description: "A refused live read on the hosted runner fails the readback."
+    command: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal_hosted_refusal"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -114,6 +117,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
+  - id: "dod-repo-evidence-ac6-hosted-refusal"
+    description: "On the hosted runner a refused live read fails the readback instead of reading the recording. The selected test does not exist at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal_hosted_refusal"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC6"]
 delivers: ["AC6"]

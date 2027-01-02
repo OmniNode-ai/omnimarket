@@ -716,11 +716,28 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_files_read"
       class: "HandlerFilesRead"
+  # OMN-28794: the in-process dispatch port asks it for the messages one attempt sends.
+  chat_messages:
+    handler:
+      module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_chat_messages"
+      class: "HandlerChatMessages"
   # OMN-28736: the in-process dispatch port asks it what a failed provider call means.
   local_transport_cause:
     handler:
       module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_local_transport_cause"
       class: "HandlerLocalTransportCause"
+  # OMN-28794: the in-process dispatch port asks it which reply's contract
+  # evidence a failed terminal carries.
+  terminal_evidence:
+    handler:
+      module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_terminal_evidence"
+      class: "HandlerTerminalEvidence"
+  # OMN-28794: the in-process dispatch port asks it which topic this node's own
+  # contract declares for a terminal outcome.
+  terminal_topics:
+    handler:
+      module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_terminal_topics"
+      class: "HandlerTerminalTopics"
 
 handler_routing:
   routing_strategy: operation_match

@@ -5,17 +5,31 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import shutil
+import sqlite3
+import subprocess
 import tempfile
+import time
 import uuid
+import zlib
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import (
+    scrub_git_location_env,
+)
 
+from omnimarket.handlers.adapter_work_ledger_rows_reader import (
+    SubprocessLedgerRowsReader,
+)
 from omnimarket.handlers.cleanup_unit_liveness import (
     check_cleanup_units,
     last_runs,
@@ -33,6 +47,7 @@ from omnimarket.handlers.overlay_store.snapshot_document import (
 from omnimarket.models.model_host_disk_reading import (
     FILESYSTEM_CLASSES,
     FailureReason,
+    ModelDiskClassReading,
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
     ModelHostDiskVolume,
@@ -50,7 +65,6 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
     grower,
     load_disk_alarm,
     raise_disk_alarms,
-    remember,
     undeclared_volume_faults,
     volume_faults,
 )
@@ -67,6 +81,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes 
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
     HISTORY_LIMIT,
+    HistoryEntry,
     dump_history,
     load_history,
     volume_growth,
@@ -84,11 +99,13 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
+    ModelBorrows,
     ModelClassScanSkip,
     ModelDeadCleanupUnit,
     ModelDiskAlarm,
     ModelDiskAlarmDeclaration,
     ModelHostDiskReadingSettings,
+    ModelJobReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
     ModelLabDiskWatermarkReading,
@@ -100,15 +117,27 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     ModelWatermarkHost,
     ModelWatermarkVolume,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.protocols.protocol_host_disk_folder_checks import (
+    ProtocolHeldPaths,
+)
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ProtocolReadingAppender,
 )
+from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 
 NODE_NAME = "node_lab_disk_watermark_effect"
 _GIB = 1024**3
 OVERLAY_ENV = "ONEX_LAB_DISK_WATERMARK_OVERLAY"
 CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 LEVEL_ORDER: tuple[Level, ...] = ("ok", "warn", "page")
+
+if TYPE_CHECKING:
+    from omnimarket.protocols.protocol_ledger_rows_reader import (
+        ProtocolLedgerRowsReader,
+    )
+
+_LANE_CELL = re.compile(r"\| lane=([^ |]+)")
+_LANES_PER_QUERY = 40
 
 
 class WatermarkRefusalError(ValueError):
@@ -351,6 +380,10 @@ class HandlerLabDiskWatermark:
         | None = None,
         open_channel: OpenChannel = lambda _timeout: None,
         mounts: Callable[[], str] | None = None,
+        ledger_rows_from: Callable[
+            [Mapping[str, str]], ProtocolLedgerRowsReader
+        ] = SubprocessLedgerRowsReader,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -366,6 +399,8 @@ class HandlerLabDiskWatermark:
         # The command line gives the real alert channel; a caller that gives none posts nothing.
         self.open_channel = open_channel
         self.mounts = mounts if mounts is not None else _mounts
+        self.ledger_rows_from = ledger_rows_from
+        self.monotonic = monotonic
 
     def _dead_units(
         self, reading_file: Path, persist: bool
@@ -492,6 +527,9 @@ class HandlerLabDiskWatermark:
             entry_cache_file=reading_file.with_name(
                 f"{reading_file.name}.uv-entries.json"
             ),
+            borrower_search_file=None
+            if request.dry_run
+            else self.borrower_search_file(str(reading_file)),
         )
         return reading.model_copy(
             update={
@@ -533,7 +571,7 @@ class HandlerLabDiskWatermark:
         persist: bool,
         route: _AlarmRoute,
     ) -> tuple[ModelDiskAlarm, ...]:
-        """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
+        """One ledger message per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
         declared, now = route.declared, self.now()
         span = declared.min_span_minutes
         volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
@@ -578,11 +616,21 @@ class HandlerLabDiskWatermark:
                 row.name, self.mounts(), (volume.path for volume in row.volumes)
             ),
         ]
+        # A fall wavering around its declared size is one drop: it is over once less than half of that size is still
+        # lost inside the window, so the same reading at half the size says which drops are open.
+        drop = row.sudden_drop
+        half = drop and drop.model_copy(update={"free_gb": drop.free_gb / 2})
+        still_open = frozenset(
+            fault.key
+            for fault in drop_faults(
+                row.name, reading.volumes, volumes, (), {}, (), now, half
+            )
+        )
         if persist:
             free = {volume.path: volume.free_bytes for volume in reading.volumes}
-            remember(volume_file, volumes, now, free, span)
+            self._remember(volume_file, volumes, now, free, span)
             if sizes:
-                remember(class_file, folders, now, sizes, span)
+                self._remember(class_file, folders, now, sizes, span)
         return raise_disk_alarms(
             row.name,
             faults,
@@ -592,6 +640,29 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
             channel=route.channel,
+            still_open=still_open,
+        )
+
+    def _remember(
+        self,
+        path: Path,
+        entries: Sequence[HistoryEntry],
+        now: datetime,
+        values: Mapping[str, int],
+        min_span_minutes: int,
+    ) -> None:
+        """Keep the baseline and what is newer, thinned so that the span always fits the history's length."""
+        spacing = timedelta(minutes=min_span_minutes / (HISTORY_LIMIT / 2))
+        if entries and timedelta(0) <= now - entries[-1][0] < spacing:
+            return
+        baseline = baseline_of(entries, now, min_span_minutes)
+        kept = [
+            e
+            for e in entries
+            if e[0] <= now and (baseline is None or e[0] >= baseline[0])
+        ]
+        self._write_text(
+            path, dump_history([*kept, (now, dict(values))][-HISTORY_LIMIT:])
         )
 
     def _mark_alarms(
@@ -676,6 +747,7 @@ class HandlerLabDiskWatermark:
         *,
         budget_seconds: float | None = None,
         entry_cache_file: Path | None = None,
+        borrower_search_file: Path | None = None,
     ) -> ModelHostDiskRead | ModelHostDiskReadFailed:
         classes = self.classes.read_classes(
             row,
@@ -684,6 +756,17 @@ class HandlerLabDiskWatermark:
             entry_cache_file=entry_cache_file,
             persist_entry_cache=not dry_run,
         )
+        ended: tuple[str, ...] = ()
+        open_jobs: tuple[str, ...] = ()
+        if settings.job_reading is not None:
+            classes, ended, open_jobs = self._read_jobs(
+                row,
+                settings.job_reading,
+                classes,
+                interval_seconds=settings.interval_seconds,
+                borrower_search_file=borrower_search_file,
+            )
+            classes = self._on_volumes(row, classes, tuple(p for p, _ in usages))
         read = ModelHostDiskRead(
             correlation_id=correlation_id,
             host_name=row.name,
@@ -700,6 +783,8 @@ class HandlerLabDiskWatermark:
                 for path, usage in usages
             ),
             classes=classes,
+            ended_jobs=ended,
+            open_jobs=open_jobs,
         )
         excess = self._class_sizes_exceed_volume(row, settings, read)
         if excess:
@@ -724,6 +809,702 @@ class HandlerLabDiskWatermark:
                 f"{settings.read_topic}: {type(exc).__name__}: {exc}",
             )
         return read
+
+    def _read_jobs(
+        self,
+        row: ModelWatermarkHost,
+        settings: ModelJobReadingSettings,
+        classes: tuple[ModelDiskClassReading, ...],
+        *,
+        interval_seconds: int,
+        borrower_search_file: Path | None = None,
+    ) -> tuple[tuple[ModelDiskClassReading, ...], tuple[str, ...], tuple[str, ...]]:
+        """The classes with each unheld folder's own work filled in, and the ended and open jobs.
+
+        An unread ledger reports no job ended and leaves every folder unchecked, so the fill rule takes nothing.
+        """
+        deadline = self.monotonic() + settings.total_scan_seconds
+        # The folder checks end early enough to leave the borrower search its share of the time (OMN-28934).
+        folder_deadline = deadline
+        if settings.borrower_search_roots:
+            folder_deadline -= (
+                settings.total_scan_seconds * settings.borrower_search_share
+            )
+        roots: dict[str, Path] = {
+            root.name: Path(root.path) / (root.entries_subdir or "")
+            for root in row.class_roots
+        }
+        checked_classes = tuple(
+            reading
+            for reading in classes
+            if reading.class_name in settings.classes and reading.status == "read"
+        )
+        names = tuple(
+            group.package for reading in checked_classes for group in reading.groups
+        )
+        found = self.jobs(names, settings)
+        if found is None:
+            return classes, (), ()
+        # One pass checks one slice of the folders; the reading interval turns the slice.
+        slot = int(self.now().timestamp() // interval_seconds) % settings.folder_slices
+        # One order over every class, so the total time goes to the folders that hold the most first.
+        order = sorted(
+            (-group.bytes, reading.class_name, group.package, group.revision)
+            for reading in checked_classes
+            for group in reading.groups
+            if not group.held_copies
+        )
+        verdicts: dict[tuple[str, str, str], dict[str, bool | None]] = {}
+        stores: dict[tuple[str, str, str], list[Path]] = {}
+        # A folder nobody read may borrow its objects from a store that was read (git alternates), so one such folder
+        # changes what every other store is judged by (OMN-28825).
+        passed: list[bool] = [
+            True
+            for reading in classes
+            if reading.class_name in settings.classes
+            and (
+                reading.status != "read"
+                or reading.groups_omitted
+                or any(group.held_copies for group in reading.groups)
+            )
+        ]
+        for _, class_name, package, revision in order:
+            own: bool | None = None
+            cut: list[bool] = []
+            in_slice = zlib.crc32(package.encode()) % settings.folder_slices == slot
+            if in_slice and self.monotonic() < folder_deadline:
+                own = self.own_work(
+                    roots[class_name] / package,
+                    settings,
+                    total_deadline=folder_deadline,
+                    on_cut=partial(cut.append, True),
+                    on_unread=partial(passed.append, True),
+                    stores=stores.setdefault((class_name, package, revision), []),
+                )
+            else:
+                cut.append(True)
+                passed.append(True)
+            verdicts[(class_name, package, revision)] = {
+                "own_work": own,
+                "scan_unreached": bool(cut),
+            }
+        kept: dict[str, int] = {}
+        # A folder another clone borrows from is kept and counted; one whose borrowers are not known is kept. The
+        # search comes after the folders and has its own time, so every pass takes it further, also after folder
+        # checks that ran past their end.
+        search_deadline = max(
+            deadline,
+            self.monotonic()
+            + settings.total_scan_seconds * settings.borrower_search_share,
+        )
+        borrows = self.read_borrows(
+            tuple(roots.values()),
+            settings,
+            deadline=search_deadline,
+            state_file=borrower_search_file,
+        )
+        for key, verdict in verdicts.items():
+            if verdict["own_work"] is not False or not stores.get(key):
+                continue
+            owning, folder_name, _ = key
+            borrowed = self.borrowed(roots[owning] / folder_name, borrows, stores[key])
+            if borrowed is not False:
+                kept[owning] = kept.get(owning, 0) + 1
+                verdict["own_work"] = True if borrowed else None
+        if passed:
+            for key, verdict in verdicts.items():
+                if verdict["own_work"] is not False:
+                    continue
+                owning, folder_name, _ = key
+                local = tuple(
+                    self.holds_local_objects(
+                        store,
+                        roots[owning] / folder_name,
+                        settings.git_timeout_seconds,
+                        time_left=lambda: deadline - self.monotonic(),
+                    )
+                    for store in stores[key]
+                )
+                found_local = sum(1 for answer in local if answer is not False)
+                if found_local:
+                    kept[owning] = kept.get(owning, 0) + found_local
+                    verdict["own_work"] = True if True in local else None
+        checked = []
+        for reading in classes:
+            if reading in checked_classes:
+                groups = tuple(
+                    group.model_copy(
+                        update=verdicts.get(
+                            (reading.class_name, group.package, group.revision), {}
+                        )
+                    )
+                    for group in reading.groups
+                )
+                reading = reading.model_copy(
+                    update={
+                        "groups": groups,
+                        "unread_folders": sum(g.scan_unreached for g in groups),
+                        "kept_object_stores": kept.get(reading.class_name, 0),
+                    }
+                )
+            checked.append(reading)
+        return tuple(checked), found[0], found[1]
+
+    @staticmethod
+    def _on_volumes(
+        row: ModelWatermarkHost,
+        classes: tuple[ModelDiskClassReading, ...],
+        volume_paths: tuple[str, ...],
+    ) -> tuple[ModelDiskClassReading, ...]:
+        """Each class with the declared volume its entries lie on, so the fill rule judges every volume (OMN-28167).
+
+        A root on no declared volume, or on another filesystem than the volume its path falls under, states none.
+        """
+        roots: dict[str, str] = {
+            root.name: str(Path(root.path) / (root.entries_subdir or ""))
+            for root in row.class_roots
+        }
+        placed: list[ModelDiskClassReading] = []
+        for reading in classes:
+            root = roots.get(reading.class_name)
+            volume = None if root is None else volume_for(root, volume_paths)
+            if root and volume is not None and _same_filesystem(root, volume):
+                reading = reading.model_copy(update={"volume_path": volume})
+            placed.append(reading)
+        return tuple(placed)
+
+    # OMN-28167: which jobs ended or are open, and which folders hold own work.
+    @staticmethod
+    def job_of(name: str, job_name_patterns: tuple[str, ...]) -> str:
+        """The job name a folder name carries, or "" when no pattern matches."""
+        for pattern in job_name_patterns:
+            match = re.fullmatch(pattern, name)
+            if match is not None:
+                return match.group("job")
+        return ""
+
+    @staticmethod
+    def own_work_verdict(
+        scan_complete: bool,
+        repos: tuple[tuple[bool, int, int, int], ...],
+        loose_files: bool = False,
+    ) -> bool | None:
+        """Whether a folder holds own work, from the git repositories found under it.
+
+        Each repo is (readable, changed, untracked, unpushed). True when any readable repo has a count above zero.
+        Otherwise None (not known) when the scan was not complete or any repo was not readable. Otherwise False.
+        No repo at all, loose files, and a complete scan is None: the files were not checked.
+        No repo at all, no loose files, and a complete scan is False.
+        """
+        for readable, changed, untracked, unpushed in repos:
+            if readable and (changed > 0 or untracked > 0 or unpushed > 0):
+                return True
+        if not scan_complete:
+            return None
+        for readable, *_ in repos:
+            if not readable:
+                return None
+        if not repos and loose_files:
+            return None
+        return False
+
+    @staticmethod
+    def ended_and_open_jobs(
+        terminal_lanes: tuple[str, ...], claims: tuple[tuple[str, str], ...]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """(ended job names, open job names), each sorted and without repeats.
+
+        ``claims`` are the open claims as (lane, ticket) pairs. Open names are every non-blank lane and every
+        non-blank ticket of the claims. Ended names are the non-blank terminal lanes that are not an open name.
+        """
+        open_names = set()
+        for lane, ticket in claims:
+            if lane.strip():
+                open_names.add(lane)
+            if ticket.strip():
+                open_names.add(ticket)
+        ended_names = {
+            lane for lane in terminal_lanes if lane.strip() and lane not in open_names
+        }
+        return tuple(sorted(ended_names)), tuple(sorted(open_names))
+
+    @staticmethod
+    def _git(repository: Path, timeout: float, *args: str) -> str:
+        """One read-only git question: no inherited location, no index write, no hook, no discovery above the folder."""
+        env = scrub_git_location_env()
+        env.update(
+            GIT_OPTIONAL_LOCKS="0",
+            GIT_TERMINAL_PROMPT="0",
+            GIT_NO_LAZY_FETCH="1",
+            GIT_CEILING_DIRECTORIES=str(repository.parent),
+        )
+        return subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repository),
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=True,
+            timeout=timeout,
+        ).stdout.strip()
+
+    @staticmethod
+    def read_repo_work(
+        repository: Path,
+        folder: Path,
+        timeout: float,
+        *,
+        time_left: Callable[[], float] = lambda: math.inf,
+    ) -> tuple[bool, int, int, int]:
+        """(readable, changed, untracked, unpushed) of one repository found under ``folder``.
+
+        Every ref counts when the git directory goes away with the folder; a linked work tree of a clone that stays
+        counts only the commits of its own HEAD.
+        """
+
+        def ask(*args: str) -> str:
+            left = time_left()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(("git", *args), 0.0)
+            return HandlerLabDiskWatermark._git(repository, min(timeout, left), *args)
+
+        try:
+            common = Path(
+                ask(
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                )
+            ).resolve()
+            changed = untracked = 0
+            if ask("rev-parse", "--is-bare-repository") != "true":
+                lines = ask(
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all",
+                    "--ignore-submodules=none",
+                ).splitlines()
+                untracked = sum(1 for line in lines if line.startswith("??"))
+                changed = len(lines) - untracked
+            owns_git_data = common.is_relative_to(folder.resolve())
+            revisions = ["--all"] if owns_git_data else []
+            try:
+                ask("rev-parse", "--verify", "--quiet", "HEAD")
+                revisions.append("HEAD")
+            except subprocess.CalledProcessError:
+                pass
+            unpushed = (
+                int(
+                    ask(
+                        "rev-list",
+                        "--count",
+                        *revisions,
+                        "--not",
+                        "--remotes",
+                    )
+                )
+                if revisions
+                else 0
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False, 0, 0, 0
+        clear = not (changed or untracked or unpushed)
+        if (
+            clear
+            and owns_git_data
+            and HandlerLabDiskWatermark.has_tree_elsewhere(common, folder)
+        ):
+            return False, 0, 0, 0
+        return True, changed, untracked, unpushed
+
+    @staticmethod
+    def holds_local_objects(
+        repository: Path,
+        folder: Path,
+        timeout: float,
+        *,
+        time_left: Callable[[], float] = lambda: math.inf,
+    ) -> bool | None:
+        """Whether a store that goes away with ``folder`` holds an object no remote ref reaches; None when unread.
+
+        Every object in the store counts, one no ref names included: another folder may borrow it (OMN-28825).
+        """
+
+        def ask(*args: str) -> str:
+            left = time_left()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(("git", *args), 0.0)
+            return HandlerLabDiskWatermark._git(repository, min(timeout, left), *args)
+
+        try:
+            common = Path(
+                ask("rev-parse", "--path-format=absolute", "--git-common-dir")
+            ).resolve()
+            if not common.is_relative_to(folder.resolve()):
+                return False
+            held = ask(
+                "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"
+            ).split()
+            reached = ask("rev-list", "--objects", "--no-object-names", "--remotes")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        return not set(held) <= set(reached.split())
+
+    def borrower_search_file(self, reading_file: str) -> Path:
+        """The borrower search is saved beside the host's reading file (OMN-28934)."""
+        target = expand(reading_file, self.home)
+        return target.with_name(f"{target.name}.borrower-search.sqlite")
+
+    def read_borrows(
+        self,
+        class_roots: tuple[Path, ...],
+        settings: ModelJobReadingSettings,
+        *,
+        deadline: float | None = None,
+        state_file: Path | None = None,
+    ) -> ModelBorrows:
+        """Every objects directory an alternates file names, under the class roots and the declared search roots.
+
+        A place is one folder under a root. A pass reads as many unread places as its time allows and saves each in
+        ``state_file`` with its stamp, the time it was read and its alternates lines, so a later pass goes on where this
+        one stopped. Once no place is unread, every saved place is compared with its stamp and each changed one is read
+        again. ``complete`` is True only for a pass that ends all of that inside its time; without a declared search
+        root it is never True, and a clone may then be borrowed by one that was not seen (OMN-28934).
+        """
+        if not settings.borrower_search_roots:
+            return ModelBorrows(borrows=(), complete=False)
+        if deadline is None:
+            deadline = self.monotonic() + settings.total_scan_seconds
+        declared = (*class_roots, *map(Path, settings.borrower_search_roots))
+        real = {root.resolve() for root in declared}
+        roots = sorted(r for r in real if not real & set(r.parents))
+        skip = frozenset(settings.skip_folder_names)
+        if state_file is not None:
+            try:
+                state_file.parent.mkdir(parents=True, exist_ok=True)
+                return self._search(str(state_file), roots, skip, deadline)
+            except (sqlite3.OperationalError, OSError):
+                pass  # locked, full or unwritable: the saved search is left as it is
+            except sqlite3.DatabaseError:
+                # Not a database any more: it is dropped, and the next pass starts over.
+                state_file.unlink(missing_ok=True)
+        return self._search(":memory:", roots, skip, deadline)
+
+    def _search(
+        self,
+        database: str,
+        roots: Sequence[Path],
+        skip: frozenset[str],
+        deadline: float,
+    ) -> ModelBorrows:
+        """One pass over the search saved in ``database``. Every statement commits on its own."""
+        scope = json.dumps([[str(root) for root in roots], sorted(skip)])
+        with closing(sqlite3.connect(database, isolation_level=None)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("CREATE TABLE IF NOT EXISTS scope (value TEXT NOT NULL)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS places (path BLOB PRIMARY KEY, stamp TEXT, read_at TEXT,"
+                " borrows TEXT, partial INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS unread ON places (path) WHERE stamp IS NULL"
+            )
+            if db.execute("SELECT value FROM scope").fetchone() != (scope,):
+                db.execute("DELETE FROM scope")
+                db.execute("DELETE FROM places")
+                db.execute("INSERT INTO scope VALUES (?)", (scope,))
+            db.executemany(
+                "INSERT OR IGNORE INTO places (path) VALUES (?)",
+                [(os.fsencode(root),) for root in roots],
+            )
+            complete = self._read_unread(db, skip, deadline)
+            if complete:
+                complete = self._mark_changed(db, deadline) and self._read_unread(
+                    db, skip, deadline
+                )
+            if complete:
+                partial_place = db.execute(
+                    "SELECT 1 FROM places WHERE partial LIMIT 1"
+                ).fetchone()
+                complete = partial_place is None
+            borrows = tuple(
+                (source, target)
+                for (text,) in db.execute(
+                    "SELECT borrows FROM places WHERE borrows IS NOT NULL"
+                )
+                for source, target in json.loads(text)
+            )
+        return ModelBorrows(borrows=borrows, complete=complete)
+
+    def _read_unread(
+        self, db: sqlite3.Connection, skip: frozenset[str], deadline: float
+    ) -> bool:
+        """Read unread places until none is left (True) or the time is up."""
+        while True:
+            row = db.execute(
+                "SELECT path FROM places WHERE stamp IS NULL LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return True
+            if self.monotonic() >= deadline:
+                return False
+            self._read_place(db, os.fsdecode(row[0]), skip)
+
+    def _mark_changed(self, db: sqlite3.Connection, deadline: float) -> bool:
+        """Mark every changed place unread; False when the time was up before all were compared."""
+        changed: list[tuple[int]] = []
+        compared = True
+        for rowid, raw, stamp in db.execute("SELECT rowid, path, stamp FROM places"):
+            if self.monotonic() >= deadline:
+                compared = False
+                break
+            if stamp != self._place_stamp(os.fsdecode(raw))[0]:
+                changed.append((rowid,))
+        db.executemany("UPDATE places SET stamp = NULL WHERE rowid = ?", changed)
+        return compared
+
+    @staticmethod
+    def _place_stamp(path: str) -> tuple[str, int]:
+        """The stamp of a place and its latest change time; an unreadable part stamps its error.
+
+        It holds the inode, change time and size of the folder and, where there is an objects folder, of ``objects``,
+        ``objects/info`` and the alternates file.
+        """
+        parts: list[str] = []
+        latest = 0
+        for part in ("", "objects", "objects/info", "objects/info/alternates"):
+            try:
+                found = os.stat(os.path.join(path, part) if part else path)
+            except (FileNotFoundError, NotADirectoryError):
+                parts.append("-")
+                if part == "objects":
+                    break
+                continue
+            except OSError as exc:
+                parts.append(type(exc).__name__)
+                continue
+            latest = max(latest, found.st_ctime_ns)
+            parts.append(f"{found.st_ino}.{found.st_ctime_ns}.{found.st_size}")
+        return "|".join(parts), latest
+
+    def _read_place(
+        self, db: sqlite3.Connection, path: str, skip: frozenset[str]
+    ) -> None:
+        """Read one place: queue the folders in it that are not yet known and save its alternates lines."""
+        read_at = datetime.now(UTC)
+        # The stamp is taken before the reading, so a change during the reading is seen by the next comparison.
+        stamp, latest = self._place_stamp(path)
+        partial = False
+        borrows: list[tuple[str, str]] = []
+        folders: list[str] = []
+        has_objects = has_head = False
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    is_folder = entry.is_dir()
+                    has_objects = has_objects or (is_folder and entry.name == "objects")
+                    has_head = has_head or (not is_folder and entry.name == "HEAD")
+                    if is_folder and not entry.is_symlink():
+                        folders.append(entry.name)
+        except (FileNotFoundError, NotADirectoryError):
+            db.execute("DELETE FROM places WHERE path = ?", (os.fsencode(path),))
+            return
+        except OSError:
+            partial = True
+        if has_objects:
+            objects = Path(path, "objects")
+            alternates = objects / "info" / "alternates"
+            try:
+                for line in os.fsdecode(alternates.read_bytes()).splitlines():
+                    if not line or line.startswith("#"):
+                        continue
+                    # A quoted path is not decoded here, so the search does not count as complete.
+                    partial = partial or line.startswith('"')
+                    borrows.append(
+                        (str(alternates.resolve()), str((objects / line).resolve()))
+                    )
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError:
+                partial = True
+        db.executemany(
+            "INSERT OR IGNORE INTO places (path) VALUES (?)",
+            [
+                (os.fsencode(os.path.join(path, name)),)
+                for name in folders
+                if name not in skip and not (name == "objects" and has_head)
+            ],
+        )
+        # A place that could not be read whole, or that changed within a second of its reading (the filesystem clock
+        # is coarse), never compares equal again.
+        recent = latest >= int((read_at.timestamp() - 1) * 1e9)
+        db.execute(
+            "UPDATE places SET stamp = ?, read_at = ?, borrows = ?, partial = ? WHERE path = ?",
+            (
+                f"again:{stamp}" if partial or recent else stamp,
+                read_at.isoformat(),
+                json.dumps(borrows) if borrows else None,
+                int(partial),
+                os.fsencode(path),
+            ),
+        )
+
+    def borrowed(
+        self,
+        folder: Path,
+        borrows: ModelBorrows,
+        stores: Sequence[Path] | None = None,
+    ) -> bool | None:
+        """Whether a clone outside ``folder`` names an objects directory inside it; None when that is not known.
+
+        It is not known when the search was not complete and ``folder`` holds a git object store of its own.
+        ``stores`` are the repositories already found under ``folder``; None walks it for them.
+        """
+        real = folder.resolve()
+        if any(
+            Path(target).is_relative_to(real) and not Path(source).is_relative_to(real)
+            for source, target in borrows.borrows
+        ):
+            return True
+        if borrows.complete:
+            return False
+        if stores is None:
+            stores = []
+            unreadable: list[OSError] = []
+            for current, names, files in os.walk(real, onerror=unreadable.append):
+                if ".git" in names or ("HEAD" in files and "objects" in names):
+                    stores.append(Path(current))
+            if unreadable:
+                return None
+        owned = any(
+            (store / "objects").is_dir() or (store / ".git" / "objects").is_dir()
+            for store in stores
+        )
+        return None if owned else False
+
+    @staticmethod
+    def has_tree_elsewhere(common: Path, folder: Path) -> bool:
+        """Whether the git directory ``common`` registers a linked work tree that is not inside ``folder``.
+
+        Such a tree's index and HEAD lie in ``common``, so removing the folder would take its staged work, which the
+        walk of the folder never reads. A tree that is gone or a registry that cannot be read counts too.
+        """
+        registry = common / "worktrees"
+        try:
+            if not registry.is_dir():
+                return False
+            for entry in registry.iterdir():
+                named = (entry / "gitdir").read_text(encoding="utf-8").strip()
+                marker = (entry / named).resolve()
+                if not marker.is_file() or not marker.is_relative_to(folder.resolve()):
+                    return True
+        except (OSError, ValueError):
+            return True
+        return False
+
+    def jobs(
+        self, folder_names: tuple[str, ...], settings: ModelJobReadingSettings
+    ) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+        """(ended, open) job names for the folders, or None when the ledger could not be read."""
+        rows = self.ledger_rows_from(self.environ)
+        lanes = sorted(
+            {self.job_of(n, settings.job_name_patterns) or n for n in folder_names}
+        )
+        try:
+            claims = tuple(
+                (cells.get("lane", ""), cells.get("ticket", ""))
+                for cells in (
+                    dict(w.split("=", 1) for w in line.split() if "=" in w)
+                    for line in rows.open_claims(
+                        reader=settings.ledger_reader,
+                        window_hours=settings.ledger_window_hours,
+                    )
+                    if line.startswith("OPEN-CLAIM ")
+                )
+            )
+            terminal: list[str] = []
+            for start in range(0, len(lanes), _LANES_PER_QUERY):
+                for line in rows.rows(
+                    reader=settings.ledger_reader,
+                    window_hours=settings.ledger_window_hours,
+                    kinds=("TERMINAL",),
+                    lanes=lanes[start : start + _LANES_PER_QUERY],
+                ):
+                    found = _LANE_CELL.search(line)
+                    if found is not None and "| TERMINAL |" in line:
+                        terminal.append(found[1])
+        except LedgerReadError:
+            return None
+        return self.ended_and_open_jobs(tuple(terminal), claims)
+
+    def own_work(
+        self,
+        folder: Path,
+        settings: ModelJobReadingSettings,
+        *,
+        total_deadline: float = math.inf,
+        on_cut: Callable[[], None] = lambda: None,
+        on_unread: Callable[[], None] = lambda: None,
+        stores: list[Path] | None = None,
+    ) -> bool | None:
+        """Whether ``folder`` holds own work; None when it could not be fully checked inside the time allowed.
+
+        ``total_deadline`` is the monotonic time the whole job reading ends at; no git question runs past it.
+        """
+        deadline = min(self.monotonic() + settings.folder_scan_seconds, total_deadline)
+        unreadable: list[OSError] = []
+        repos: list[tuple[bool, int, int, int]] = []
+        loose_files = False
+        complete = True
+        for current, names, files in os.walk(folder, onerror=unreadable.append):
+            if self.monotonic() >= deadline:
+                complete = False
+                break
+            if (
+                files
+                or any(Path(current, name).is_symlink() for name in names)
+                or any(name in settings.skip_folder_names for name in names)
+            ):
+                loose_files = True
+            bare = "HEAD" in files and {"objects", "refs"} <= set(names)
+            if ".git" in names or ".git" in files or bare:
+                if stores is not None:
+                    stores.append(Path(current))
+                repos.append(
+                    self.read_repo_work(
+                        Path(current),
+                        folder,
+                        settings.git_timeout_seconds,
+                        time_left=lambda: total_deadline - self.monotonic(),
+                    )
+                )
+            names[:] = [
+                n
+                for n in names
+                if n != ".git" and n not in settings.skip_folder_names and not bare
+            ]
+        verdict = self.own_work_verdict(
+            complete and not unreadable, tuple(repos), loose_files
+        )
+        if not complete or unreadable or not all(repo[0] for repo in repos):
+            on_unread()
+        if verdict is None and self.monotonic() >= total_deadline:
+            on_cut()
+        return verdict
+
+    def process_references(self) -> ProtocolHeldPaths | None:
+        """What the live processes hold now; None when it cannot be read."""
+        return self.classes.process_references()
 
     def _publisher(
         self, settings: ModelHostDiskReadingSettings

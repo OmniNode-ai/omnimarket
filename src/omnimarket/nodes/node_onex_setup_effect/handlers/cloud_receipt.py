@@ -23,6 +23,9 @@ from omnimarket.cloud.model_cloud_delegation import (
 from omnimarket.cloud.transport_cloud_delegation import (
     CLOUD_DELEGATION_WORKFLOW_TYPE,
 )
+from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
+    CUSTOMER_MODEL_LIST,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     FLAG_OFF_PROD,
     badge_for,
@@ -154,20 +157,21 @@ def _rule_evaluation_lines(
     detail; a passed one has none to print and says nothing extra, rather than
     being padded to look symmetrical.
     """
-    lines: list[str] = []
+    lines: tuple[str, ...] = ()
     for evaluation in receipt.rule_evaluations:
-        verdict = "pass" if evaluation.passed else "FAIL"
         bound = (
             f" (>{evaluation.threshold} {evaluation.threshold_unit or 'units'})"
             if evaluation.threshold is not None
             else ""
         )
-        detail = f" -- {evaluation.detail}" if evaluation.detail else ""
-        lines.append(
-            f"{evaluation.rule:>24}: {verdict} [{evaluation.enforcement}]"
-            f"{bound}{detail}"
+        lines += CUSTOMER_MODEL_LIST.in_plain_words(
+            evaluation, receipt.terminal_model_used
+        ) or (
+            f"{evaluation.rule:>24}: {'pass' if evaluation.passed else 'FAIL'} "
+            f"[{evaluation.enforcement}]{bound}"
+            f"{f' -- {evaluation.detail}' if evaluation.detail else ''}",
         )
-    return tuple(lines)
+    return lines
 
 
 def _same_gateway(url: str) -> str:

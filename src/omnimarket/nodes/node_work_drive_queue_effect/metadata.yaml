@@ -1,0 +1,24 @@
+name: node_work_drive_queue_effect
+version: "0.1.0"
+description: "Sends one delegation request for each due step of a change while the placing switch is on"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_work_drive_queue_effect: "omnimarket.nodes.node_work_drive_queue_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+  - "omnibase_core>=0.39.0"
+  - "omnibase-infra>=0.38.3"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "work-record", "queue"]
+pack: "build-loop"
+display_name: "Work Drive Queue"
+node_role: "effect"

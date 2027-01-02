@@ -18,6 +18,8 @@ from .model_drainer_alarm import ModelDrainerObservation as ModelDrainerObservat
 from .model_drainer_alarm import ModelDrainerRepair as ModelDrainerRepair
 from .model_drainer_alarm import ModelDrainerRequest as ModelDrainerRequest
 from .model_drainer_alarm import ModelDrainerResult as ModelDrainerResult
+from .model_front_page_alarm import ModelFrontPageRequest as ModelFrontPageRequest
+from .model_front_page_alarm import ModelFrontPageResult as ModelFrontPageResult
 from .model_install_failure_alarm import (
     ModelInstallFailureAlarmRequest as ModelInstallFailureAlarmRequest,
 )

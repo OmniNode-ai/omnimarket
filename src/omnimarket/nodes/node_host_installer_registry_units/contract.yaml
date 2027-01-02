@@ -127,7 +127,9 @@ command_line:
 # A unit's `hosts` list (`every` or a lab host table row name) says where it belongs: a host on it that lacks
 # the unit has it reported as missing, and installed there under the same rules. A unit with no list is never missing.
 # A unit under carries_other_work (cluster agent, containers, model servers, runners, long-running serves) or named in
-# external_installers is never installed by it, only reported.
+# external_installers is never installed by it, only reported. It installs only on the hosts of the stored setting
+# host_units_reach (install_hosts); with no record it installs nothing anywhere. A unit may declare `owner`, named in the
+# alarm of a failed install, else report_to.
 host_units_reconcile:
   sweeping_role: desired-publisher
   report_to: orchestrator
@@ -151,6 +153,25 @@ host_units_reconcile:
       - temporal-worker-systemd
       - agent-message-relay-systemd
       - test-selector-collect-serve-systemd
+      - host-disk-evict-serve-systemd
+    ordered_steps:
+      # Landing and review gate units, on both schedulers: a stale one is reported and never installed (OMN-28581).
+      - landing-bus-tick-pass-systemd
+      - landing-bus-tick-request-systemd
+      - landing-join-j8
+      - landing-join-j8-systemd
+      - landing-ready-limit-systemd
+      - landing-snapshot
+      - landing-snapshot-cutover
+      - landing-snapshot-cutover-systemd
+      - landing-state-mirror
+      - landing-tick-orchestrator
+      - landing-tick-orchestrator-systemd
+      - landing-watcher-facts
+      - landing-watcher-facts-systemd
+      - review-gate-context-probe
+      - review-gate-context-probe-systemd
+      - review-key-credit-probe
   # Installers outside this contract that the reconcile never runs.
   external_installers: [k3s-agent-systemd]
 
@@ -236,6 +257,22 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
+    # OMN-26662: on a Linux lab host the same unit is a systemd user service and timer, so the page is published without the
+    # launching Mac. It is installed on one lab host at a time, by name, with a second named host to take it over; the unit
+    # lists no `hosts`, so the host reconcile never installs a second publisher beside the first.
+    systemd:
+      label: onex-factory-floor-publish
+      template: templates/onex-registry-module-tick.service.tmpl
+      timer_template: templates/onex-registry-module-tick.timer.tmpl
+      schedule:
+        start_interval: 300
+        run_timeout_s: 900
+        run_at_load: true
+        description: every 300 s and at load
+      interpreter_candidates:
+        - /usr/bin/python3.12
+        - /usr/bin/python3.13
+        - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_factory_floor_publish_effect
     entry_file: src/omnimarket/nodes/node_factory_floor_publish_effect/__main__.py
     project_path_override:
@@ -3968,6 +4005,7 @@ units:
       - /usr/bin/python3.13
       - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_worker
+    serves_workers_of: omnimarket.nodes.node_temporal_health_alarm_effect
     entry_file: src/omnimarket/nodes/node_temporal_health_alarm_effect/runtime_temporal_worker.py
     probe_argv: ["--probe"]
     project_path_override:
@@ -3997,6 +4035,8 @@ units:
       # The closer's Linear read and write nodes resolve the dev bus lane from config/lab/ci_bus_lanes.yaml under this root.
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      # The closer reads projections and makes ticket calls on this bus lane; no default is relied on.
+      ONEX_SPRINT_CLOSER_BUS_LANE: dev
     # The unit names no ledger file (OMN-26329): no worker queue's node reads a ledger path, so the unit asks for none; the
     # steps append through the bus append command above and the closer reads rows through the host's declared reader argv.
     environment_inputs:
@@ -4036,6 +4076,38 @@ units:
     ssh_options: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
     staging_directory: .onex-agent-wake-staging
     state_directory: .onex_state/agent-wake-units
+  # The serve process of one host's disk eviction command (OMN-28939): one long-running service per pool host, restarted
+  # after RestartSec on failure. It serves the watermark overlay's row that is the machine it runs on; with no such row the
+  # run ends with exit 3 saying so. It removes nothing until that row names a records file and turns practice off.
+  host-disk-evict-serve-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    service_type: simple
+    label: onex-host-disk-evict
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 60
+      run_timeout_s: 2592000
+      run_at_load: true
+      description: at load and within 60 s of any exit
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lab_disk_watermark_effect.runtime_host_disk_evict
+    entry_file: src/omnimarket/nodes/node_lab_disk_watermark_effect/runtime_host_disk_evict.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/host-disk-evict/last-run.json
+    state_directory: .onex_state/host-disk-evict
   # The Agent Hub relay (OMN-26583): one long-running service joins the loopback Agent Hub room to the agent message topic
   # (`onex agent-message relay-agent-hub --interval`), restarted after RestartSec on failure so a broker that is down at start
   # is retried. The pilot ran as a bounded hand command that ended and left the topic quiet; this unit is the declared owner.
@@ -4070,6 +4142,8 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_AGENT_MESSAGE_BUS_LANE: dev
     environment_file: .config/onex/agent-message-relay.env
+    # These are held in the host-owned environment_file.
+    host_file_inputs: [ONEX_AGENT_HUB_URL, ONEX_AGENT_HUB_TOKEN_FILE, ONEX_AGENT_HUB_BUS_TO, ONEX_AGENT_HUB_THREAD]
     evidence_file: .local/state/omni/agent-message-relay/last-run.json
     state_directory: .onex_state/agent-message-relay
   # The machine principal grant audit of the dev lane's issuer (OMN-21622), a systemd timer in place of the never-installed hand unit.

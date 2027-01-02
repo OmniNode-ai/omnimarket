@@ -30,3 +30,18 @@ reading:
   failed_topic: onex.evt.omnimarket.host-disk-read-failed.v1
   max_groups_per_class: 200
   interval_seconds: 300
+  # Optional (OMN-28167): name the jobs that ended and check each unheld folder of these classes for own work. Without
+  # it no job is reported ended and no folder is checked, so the fill rule takes nothing.
+  job_reading:
+    classes: [temp, lab_run, worktrees]
+    job_name_patterns: ['rlane-(?P<job>.+)-[0-9a-f]{6}(?:\.ctx)?']
+    ledger_reader: host-retention
+    ledger_window_hours: 720
+    folder_scan_seconds: 60
+    git_timeout_seconds: 30
+    total_scan_seconds: 200  # the whole job reading of a host; folders not reached, smallest last, are kept (OMN-28934)
+    skip_folder_names: [node_modules, site-packages, __pycache__]
+    folder_slices: 4  # one pass checks one slice of the folders, so each is reached every 4 passes (OMN-28934)
+    # Where another clone may borrow a folder's git objects; with none, every folder holding a git store is kept.
+    borrower_search_roots: [/var/lib/host-a/worktrees]
+    borrower_search_share: 0.25

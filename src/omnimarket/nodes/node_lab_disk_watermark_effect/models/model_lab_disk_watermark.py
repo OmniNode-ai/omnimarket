@@ -4,11 +4,17 @@
 
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from omnimarket.models.model_host_disk_orchestrator import (
+    ModelHostDiskEvictRequested,
+)
 from omnimarket.models.model_host_disk_reading import (
+    DiskClassName,
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
 )
@@ -61,6 +67,100 @@ class ModelDockerReader(_Frozen):
     timeout_seconds: int = Field(gt=0)
 
 
+class ModelJobReadingSettings(_Frozen):
+    """How the reader learns which jobs ended and which folders hold own work (OMN-28167)."""
+
+    #: The folder classes whose folders are checked for own work.
+    classes: tuple[DiskClassName, ...] = Field(min_length=1)
+    #: Full-match patterns of a folder name whose ``job`` group is the owning job name.
+    job_name_patterns: tuple[NonEmptyStr, ...] = Field(min_length=1)
+    #: The reader name the ledger is asked under; it must be one the ledger reader answers.
+    ledger_reader: NonEmptyStr
+    ledger_window_hours: int = Field(gt=0)
+    #: Past this time a folder counts as not checked, and is kept.
+    folder_scan_seconds: int = Field(gt=0)
+    git_timeout_seconds: int = Field(gt=0)
+    #: The time one host's whole job reading may take, the ledger reads included (OMN-28934). Folders are checked
+    #: largest first; one not reached in this time is kept, counted as unread and never a candidate.
+    total_scan_seconds: int = Field(gt=0)
+    #: The folders are split into this many slices by name and one pass checks one slice, so every folder is reached
+    #: within that many passes instead of the largest being checked every time (OMN-28934).
+    folder_slices: int = Field(default=1, gt=0)
+    #: Folder names not searched for repositories.
+    skip_folder_names: tuple[NonEmptyStr, ...] = ()
+    companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
+    #: Where another clone may borrow a folder's git objects (OMN-28934). Every alternates file under these and under the
+    #: host's class roots is read before a folder with a git object store of its own is taken. None declared: no search
+    #: is made, so every such folder is kept. A search that does not fit in one pass goes on in the next; it is complete
+    #: once every place was read and every changed one read again, and until then every such folder is kept.
+    borrower_search_roots: tuple[NonEmptyStr, ...] = ()
+    #: The share of ``total_scan_seconds`` that is the search's own time: the folder checks end that much early, and the
+    #: search has at least that long from its start, so it moves on in every pass however long the folders take.
+    #: Not used when no search root is declared.
+    borrower_search_share: float = Field(default=0.25, gt=0, lt=1)
+
+    @model_validator(mode="after")
+    def _patterns_name_a_job(self) -> ModelJobReadingSettings:
+        for pattern in self.job_name_patterns:
+            try:
+                groups = re.compile(pattern).groupindex
+            except re.error as exc:
+                raise ValueError(
+                    f"pattern {pattern!r} does not compile ({exc})"
+                ) from None
+            if "job" not in groups:
+                raise ValueError(f"job name pattern {pattern!r} has no group named job")
+        return self
+
+
+class ModelBorrows(_Frozen):
+    """What the alternates files under the searched roots name, and whether the search was complete (OMN-28934)."""
+
+    #: (alternates file, objects directory it names), both real paths.
+    borrows: tuple[tuple[str, str], ...]
+    complete: bool
+
+
+class ModelHostDiskEvictInput(_Frozen):
+    """One evict command and what this host checks it against (OMN-28167)."""
+
+    evict: ModelHostDiskEvictRequested
+    host_name: NonEmptyStr
+    #: The folder each class's entries lie in, from the host row of the reader's settings.
+    roots: dict[DiskClassName, NonEmptyStr]
+    job_reading: ModelJobReadingSettings
+    #: Where one record per removal or would-removal is appended before it (OMN-28939). Unset: none is written.
+    records_file: NonEmptyStr | None = None
+    #: The host's reading file; the borrower search is saved beside it (OMN-28934). Unset: nothing is saved.
+    reading_file: NonEmptyStr | None = None
+
+
+class ModelHostDiskRemovalRecord(_Frozen):
+    """One folder removed, or that would be removed in practice mode, written before the removal (OMN-28939)."""
+
+    host_name: NonEmptyStr
+    drive: NonEmptyStr
+    class_name: DiskClassName
+    path: NonEmptyStr
+    bytes: int = Field(ge=0)
+    reason: NonEmptyStr
+    #: The job id read from the folder name; empty when the name carries none.
+    owner: str
+    practice_mode: bool
+    recorded_at: datetime
+    run_id: NonEmptyStr
+    idempotency_key: NonEmptyStr
+
+
+class ModelWatermarkHostEvict(_Frozen):
+    """How this host serves the evict command (OMN-28939)."""
+
+    #: The file removal records are appended to, as an absolute path.
+    records_file: NonEmptyStr
+    #: The host's practice switch: on, nothing is removed whatever a command says.
+    practice: bool = True
+
+
 class ModelHostDiskReadingSettings(_Frozen):
     """How a reading of consumers by class is taken and published: every value the reading needs beyond a host row."""
 
@@ -70,6 +170,8 @@ class ModelHostDiskReadingSettings(_Frozen):
     failed_topic: NonEmptyStr
     max_groups_per_class: int = Field(gt=0)
     interval_seconds: int = Field(gt=0)
+    #: Absent: no job is reported ended and no folder is checked for own work, so the fill rule takes nothing.
+    job_reading: ModelJobReadingSettings | None = None
 
 
 class ModelWatermarkGrowth(_Frozen):
@@ -118,6 +220,10 @@ class ModelWatermarkHost(_Frozen):
     sudden_drop: ModelSuddenDrop | None = None
     #: Set on the one host that writes the lab's daily disk verdict.
     day_verdict: ModelDayVerdictSettings | None = None
+    #: The machine's own host name, where it is not the row's name; the evict serve process finds its row by it.
+    machine_name: NonEmptyStr | None = None
+    #: Unset: the served evict command stays on practice and no removal record is written.
+    evict: ModelWatermarkHostEvict | None = None
 
 
 class ModelLabDiskWatermarkOverlay(_Frozen):
@@ -212,7 +318,7 @@ class ModelDiskAlarmDeclaration(_Frozen):
     min_span_minutes: int = Field(gt=0)
     #: A volume that reaches its page mark within these hours at that growth alarms before it is full.
     horizon_hours: float = Field(gt=0)
-    #: A fault that clears and returns within these hours writes no second row.
+    #: A fault that clears and returns within these hours writes no second row; a sudden drop has no such hours.
     quiet_hours: float = Field(gt=0)
     owner: NonEmptyStr
     lane: NonEmptyStr

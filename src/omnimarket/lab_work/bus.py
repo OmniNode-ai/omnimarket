@@ -49,7 +49,9 @@ from omnimarket.handlers.host_drain_mark import HostDrainMark
 from omnimarket.handlers.lab_bus_subscribe import subscribe_with_offset
 from omnimarket.models.model_lab_work_held_unit import ModelLabWorkHeldUnit
 from omnimarket.nodes.node_lab_placement_compute import handlers, models
+from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabNoticeUses
 from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
+    HandlerLabLaneBusEffect,
     HandlerLabWorkUnitEffect,
     HostAdvertiser,
 )
@@ -188,7 +190,7 @@ class LabWorkHost:
         self._topics = topics or load_lab_work_topics()
         self._host = work_handler.host_name
         rule = handlers.HandlerNodeLabPlaceAdmission().handle
-        gate = HandlerLabPlaceAdmissionEffect().serving(rule, self._host, max_units)
+        gate = HandlerLabPlaceAdmissionEffect().serving(rule, work_handler, max_units)
         self._bus = gate.judging(self._topics, max_command_age_seconds, now).listen(bus)
         self._max_units = max_units
         self._rank_penalty = rank_penalty
@@ -471,6 +473,7 @@ class LabWorkCaller:
         wait_slack_seconds: int = 300,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         placer: handlers.HandlerLabPoolPlace | None = None,
+        notice_factory: Callable[[], HandlerLabNoticeUses] = HandlerLabNoticeUses,
     ) -> None:
         self._bus = require_ungrouped(bus)
         self._placer = placer or handlers.HandlerLabPoolPlace()
@@ -478,6 +481,8 @@ class LabWorkCaller:
         self._slack = wait_slack_seconds
         self._now = now
         self._ads: list[ModelHostCapacityAdvertisement] = []
+        self._decide = notice_factory().handle
+        self._wait_allowed = False
         self._pending: dict[
             uuid.UUID, asyncio.Future[tuple[str, dict[str, object]]]
         ] = {}
@@ -505,20 +510,22 @@ class LabWorkCaller:
         self._unsubscribes.clear()
 
     async def _on_ad(self, message: ProtocolBusMessage) -> None:
-        try:
-            raw = json.loads(message.value)
-            ad = ModelHostCapacityAdvertisement.model_validate(raw.get("payload", raw))
-        except (
-            UnicodeDecodeError,
-            json.JSONDecodeError,
-            ValidationError,
-            AttributeError,
-        ):
-            return
-        self._ads.append(ad)
+        self._ads.extend(HandlerLabLaneBusEffect.heard(message.value))
+
+    @property
+    def lane(self) -> str | None:
+        return getattr(self._bus, "lane", None)
+
+    def begin_wait(self, asked: bool) -> bool:
+        self._wait_allowed = HandlerLabLaneBusEffect.notice_uses(
+            self._decide, self.lane, asked, self._ads
+        ).notice_uses.wait_allowed
+        return self._wait_allowed
 
     def advertisements(self) -> list[ModelHostCapacityAdvertisement]:
-        return list(self._ads)
+        return HandlerLabLaneBusEffect.selected(
+            self._decide, self.lane, self._wait_allowed, self._ads
+        )
 
     async def collect(self, window: float) -> list[ModelHostCapacityAdvertisement]:
         """Listen for one window; every live host advertises once per cadence."""
@@ -528,23 +535,16 @@ class LabWorkCaller:
     def place(self, **stated: object) -> models.ModelPlacement:
         """Place a unit over the advertisements heard so far. ``stated`` is the caller's fields of the placement
         request; a bar it leaves out is the shared admission limit (OMN-28225)."""
-        heard = {"advertisements": tuple(self._ads), "evaluated_at": self._now()}
+        heard = {"advertisements": self.advertisements(), "evaluated_at": self._now()}
         return self._placer.handle(
             models.ModelLabPoolPlaceRequest.model_validate({**stated, **heard})
         )
 
     def _terminal(self, topic: str) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
         async def on_message(message: ProtocolBusMessage) -> None:
-            try:
-                raw = json.loads(message.value)
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return
-            if not isinstance(raw, dict):
-                return
-            parent = _uuid_or_none(raw.get("parent_envelope_id"))
-            future = self._pending.get(parent) if parent else None
-            if future is not None and not future.done():
-                future.set_result((topic, raw))
+            HandlerLabLaneBusEffect.terminal(
+                message.value, topic, self._pending, _uuid_or_none
+            )
 
         return on_message
 

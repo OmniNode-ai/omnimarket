@@ -6,10 +6,18 @@ title: Every Concord message between agents is recorded on the ledger by one eff
 summary: >-
   A new effect node records each Concord message once on the work ledger and on one bus topic, and names
   the messages that are not recorded. AC6, on the running setup, remains open.
-delivers: [AC3]
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28762-ac7:
+      - label: AC7
+        criterion_hash: "sha256:5440c88c54bd7aeba37b7d5cef80c5c75b2e0b07ab4e5519f0391ecb187af159"
+        proposed_by: lane=q-rsd-concstart-1225
+        accepted_by: lane=q-rsd-concread2-1556
+        accepted_at: "2027-01-01T21:34:32Z"
 requirements:
   - id: req-omn28762-one-row
     statement: Each Concord message is recorded once.
@@ -36,6 +44,11 @@ requirements:
     acceptance:
       - id: AC5
         statement: "AC5: isolated: a pass stopped half way or a bus that does not answer loses no message: the next pass writes the rest once -- falsifier: uv run pytest tests/nodes/node_concord_ledger_effect -q -k resumes_after_a_stop"
+  - id: req-omn28762-starts-when-due
+    statement: A recording pass starts only when one is due.
+    acceptance:
+      - id: AC7
+        statement: "AC7: isolated: a pass asked as record_when_due reads neither Concord nor the bus when a pass of the same working folder started within half of check_min_age_seconds, two starts at the same moment make one pass, an unreadable start mark counts as due, and the answer says that nothing was due -- falsifier: `uv run pytest tests/nodes/node_concord_ledger_effect -q -k starts_when_due`"
 evidence_requirements:
   - kind: tests
     description: The node tests over a made-up Concord list, the real ledger append handler and the in-memory bus.
@@ -82,6 +95,27 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k withholds_a_login
         cwd: .
+  - id: dod-omn28762-ac3-styled-label
+    description: >-
+      A password under a bold, code or list label is withheld, and the label stays as written.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k withholds_a_login
+        cwd: .
+  - id: dod-omn28762-ac3-secret-word-on-the-line
+    description: >-
+      A 40 or 64 digit hex value is recorded only right behind a name of a commit or digest.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_concord_ledger_effect/test_records_digests_whole.py -q --no-cov --tb=line
+        cwd: .
   - id: dod-omn28762-ac4
     description: The check names what is missing.
     source: manual
@@ -99,6 +133,16 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k resumes_after_a_stop
+        cwd: .
+  - id: dod-omn28762-ac7
+    description: A recording pass asked as record_when_due starts only when one is due.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac:
+      - AC7
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_concord_ledger_effect/test_starts_when_due.py -q --no-cov --tb=line
         cwd: .
   - id: dod-omn28762-integration-proof
     description: One read-only check through the node command at the pushed revision on a lab worker, against the deployed ledger query node; it writes nothing.

@@ -562,7 +562,7 @@ def test_committed_baseline_has_no_stale_baseline_entry() -> None:
 # back is to wire the handler (import it where it is used) or to mark its file
 # with an inline ``# unimported-handler-allow: <reason>`` annotation, never to
 # grow the baseline.
-_BASELINE_COUNT = 61
+_BASELINE_COUNT = 58
 
 
 @pytest.mark.unit

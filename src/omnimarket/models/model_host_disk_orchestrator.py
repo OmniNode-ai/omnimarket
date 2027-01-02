@@ -38,9 +38,11 @@ class ModelHostDiskOrchestratorOverlay(ModelScheduleDeclaration):
     """The orchestrator's overlay: cadence, practice mode, result deadline and the alert channel.
 
     ``alarm_channel`` is the Slack channel id the alarm is posted to, supplied here so the alarm never reads a
-    host's env file.
+    host's env file. ``schedule_enabled`` is the switch of the scheduled runs (OMN-28934): unless the record turns it
+    on, a tick starts no run. A low-disk event is not affected.
     """
 
+    schedule_enabled: bool = False
     practice_mode: bool = True
     result_deadline_seconds: int = Field(gt=0)
     alarm_channel: NonEmptyStr
@@ -124,6 +126,19 @@ class EnumHostDiskRunOutcome(StrEnum):
     POLICY_REFUSED = "policy_refused"
 
 
+class ModelHostDiskPassOutcome(_Frozen):
+    """One host's pass under the fill rule (OMN-28167): folders attempted, done and failed, and what was freed."""
+
+    host_name: NonEmptyStr
+    volume_path: NonEmptyStr
+    used_fraction: float = Field(ge=0)
+    attempted: int = Field(ge=0)
+    done: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    freed_bytes: int = Field(ge=0)
+    status: Literal["done", "failed"]
+
+
 class ModelHostDiskRunCompleted(_Frozen):
     """The run record the projection keeps: reading, decision, command and result."""
 
@@ -138,6 +153,7 @@ class ModelHostDiskRunCompleted(_Frozen):
     commands: tuple[ModelHostDiskEvictRequested, ...] = ()
     results: tuple[ModelHostDiskCommandOutcome, ...] = ()
     alarms_sent: tuple[ModelHostDiskAlarm, ...] = ()
+    passes: tuple[ModelHostDiskPassOutcome, ...] = ()
     detail: str = ""
 
 
@@ -164,6 +180,7 @@ __all__: list[str] = [
     "ModelHostDiskEvictRequested",
     "ModelHostDiskLowReported",
     "ModelHostDiskOrchestratorOverlay",
+    "ModelHostDiskPassOutcome",
     "ModelHostDiskReadingSummary",
     "ModelHostDiskRunCompleted",
     "run_outcome",

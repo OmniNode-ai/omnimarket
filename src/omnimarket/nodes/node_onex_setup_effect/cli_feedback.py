@@ -133,6 +133,7 @@ class ToastStack:
         self._show(note, kind)
 
     def _live(self) -> list[Notification]:
+        """What is on the screen: a message that was taken down is no longer held."""
         self._shown = [
             n for n in self._shown if self._app.holds_toast(n) and not n.has_expired
         ]
@@ -147,7 +148,6 @@ class ToastStack:
             if oldest is None:
                 self._waiting.append((note, kind))
                 return
-            shown.remove(oldest)
             self._app.take_down_toast(oldest, refresh=False)
         shown.append(note)
         self._app.put_up_toast(note)
@@ -197,10 +197,12 @@ class ToastStack:
         self._waiting.clear()
 
     def dismiss_errors(self) -> bool:
-        """Esc: clear the errors on screen. False when there was none."""
+        """Esc: clear the errors on screen. False when there was none, or when the screen
+        on top does not draw them: they are there again after it."""
+        if self._app.screen.query("YesNoScreen Toast"):
+            return False
         errors = [n for n in self._live() if self._kinds.get(n.identity) == "error"]
         for note in errors:
-            self._shown.remove(note)
             self._app.take_down_toast(note, refresh=False)
         if errors:
             self._app.redraw_toasts()
@@ -237,7 +239,8 @@ class SlowJob:
         chip: bool = True,
     ) -> None:
         self._screen = screen
-        self._label = label
+        #: What the chip says, read again at each frame.
+        self.caption = label
         self._chip = chip
         self._spot = spot
         self._frames = tuple(frames)
@@ -266,7 +269,7 @@ class SlowJob:
         on the start screen. The line's words end before it."""
         if chip.widget is None:
             return
-        width = cell_len(self._label) + 3
+        width = cell_len(self.caption) + 3
         found = self._screen.query(HintLine) or self._screen.query("#status")
         if found:
             line = chip.line = found.first()
@@ -279,7 +282,7 @@ class SlowJob:
             y = self._screen.size.height - 1
         chip.widget.styles.width = width
         chip.widget.styles.offset = (max(0, x), max(0, y))
-        chip.widget.update(f"{frame} {self._label}")
+        chip.widget.update(f"{frame} {self.caption}")
 
     def _bare(self, words: Content) -> Content:
         for frame in self._frames:

@@ -55,17 +55,17 @@ from omnimarket.handlers import model_provider_labels as provider_labels
 from omnimarket.handlers.declared_bus_lane import register_on_lane
 from omnimarket.handlers.model_default_listing import key_models, listed_default_model
 from omnimarket.handlers.models_add_flow import (
+    KeyKeptExit,
     add_hosted_key,
     add_local_model,
-    say_last_test,
 )
 from omnimarket.handlers.models_group import MODELS_HELP, ModelsGroup
 from omnimarket.handlers.models_list_edit_commands import (
     LIST_EDIT_COMMANDS,
     edit_model_list,
 )
-from omnimarket.handlers.models_list_ladder import ladder_option, model_json
-from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
+from omnimarket.handlers.models_list_ladder import model_json
+from omnimarket.handlers.models_only_command import MODEL_COMMANDS
 from omnimarket.handlers.models_test_output import show_model_test
 from omnimarket.handlers.review_gateway_dry_run import DRY_RUN_PAYLOAD
 from omnimarket.handlers.routing.byok_provider_backends import (
@@ -115,12 +115,17 @@ from omnimarket.nodes.node_captured_secret_store_effect.handlers.handler_capture
 from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_secret_store_request import (
     ModelCapturedSecretStoreRequest,
 )
+from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
+    list_command,
+    offer_after_test,
+    say_not_sent,
+    with_cloud_order,
+)
 from omnimarket.nodes.node_local_secret_store_effect.handlers import (
     handler_local_secret_store as local_keys,
 )
 from omnimarket.nodes.node_model_setup_effect.cli_local_pick import (
     added_as,
-    offered_rows,
     server_and_models,
     typed_server_name,
 )
@@ -142,14 +147,14 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer i
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_same_cloud import (
     HandlerSetupSameCloud,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-    setup_provider_traits,
-)
 from omnimarket.nodes.node_projection_tenant_credentials.local_catalog_fold import (
     fold_registered_tenant_key,
 )
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.projection.credential_publisher import (
     CredentialStoreError,
@@ -604,7 +609,7 @@ def _drain_pending_credential_events(db_path: Path) -> None:
     default=None,
     help=(
         "The provider product this key belongs to, for a provider that has more "
-        "than one (glm: general_api). Omit it and the key is tried to find out. "
+        "than one (glm: general_api). Omit it to find out. The key is tried in both cases. "
         "A key for a plan the provider's terms bar from third-party systems (glm "
         "Coding Plan) is refused, never stored."
     ),
@@ -629,8 +634,8 @@ def set_secret(
     for it with the input hidden.
 
     For a provider with more than one plan, the plan is detected by sending the
-    key to the provider's endpoints as a one-token request, or named with --plan
-    (which sends nothing).
+    key to the provider's endpoints as a one-token request, or named with --plan.
+    The key is tried in both cases, and only at the provider's own endpoints.
     """
     local_keys.refuse_outside(secret_ref)  # before the advice to pass --force
     store = LocalByokCredentialStore()
@@ -817,18 +822,15 @@ def _read_model_key(provider: str) -> str:
     label = _MODEL_LABELS[provider]
     if _stdin_is_tty():
         row = resolve_byok_provider_backend(provider)
-        key_page = (
-            row.key_page if row and row.key_page else "the endpoint's own key page"
-        )
-        value = getpass(
-            f"Paste your {label} API key ({key_page}; input is hidden): "
-        ).strip()
+        key_page = (row and row.key_page) or "the endpoint's own key page"
+        value = getpass(f"Paste your {label} API key ({key_page}; input is hidden): ")
     else:
-        value = sys.stdin.read().strip()
-    if not value:
+        value = sys.stdin.read()
+    if not (value := value.strip()):
         raise click.ClickException(f"no {label} key was entered; nothing was stored.")
+    SENT_KEY_REMOVAL.refuse_unusable(value, click.ClickException)
     looks = key_looks_like(value, provider)
-    if looks is not None and looks != provider:
+    if looks not in (None, provider):
         raise click.ClickException(
             f"that looks like a key for {_MODEL_LABELS.get(looks, looks)}, not {label}. "
             "Nothing was stored."
@@ -844,7 +846,8 @@ _add_choice = provider_labels.ModelProviderAddChoice(typed_server_name)
 models_group = ModelsGroup(
     "models",
     help=MODELS_HELP,
-    commands=[*MODEL_COMMANDS, *LIST_EDIT_COMMANDS],  # first, only, add-model, reorder
+    # first, only, add-model, reorder, list
+    commands=[*MODEL_COMMANDS, *LIST_EDIT_COMMANDS, list_command],
 )
 
 
@@ -872,12 +875,21 @@ models_group = ModelsGroup(
         "openai_compatible asks for one."
     ),
 )
+@click.option(
+    "--cloud",
+    is_flag=True,
+    help=(
+        "Use this key in your cloud too, without the question. Everyone in your account "
+        "will use it, and it replaces the key that is there."
+    ),
+)
 @model_json
 @model_verbose
 def add_model(
     provider: str,
     model_options: tuple[str, ...],
     url: str | None,
+    cloud: bool,
     as_json: bool,
     verbose: bool,
 ) -> None:
@@ -914,6 +926,8 @@ def add_model(
             "--url is for a local model server: onex models add local --url "
             "<base url> --model <name>"
         )
+    if cloud and name in ("local", "openai_compatible"):
+        cli_failure.fail("models_add_cloud_takes_no_address", command="onex models add")
     if name == "local":
         url, model_options = server_and_models(
             provider, url, model_options, interactive=_stdin_is_tty()
@@ -923,7 +937,13 @@ def add_model(
     if len(set(model_options)) != len(model_options):
         raise click.ClickException("a model is named twice. Nothing was stored.")
     key = _read_model_key(name)
-    add_hosted_key(name, key, model_options, url, _ask_model, as_json, verbose)
+    try:
+        add_hosted_key(name, key, model_options, url, _ask_model, as_json, verbose)
+    except KeyKeptExit:
+        if cloud:
+            say_not_sent(name)
+        raise
+    offer_after_test(name, yes=cloud, as_json=as_json)  # it passed its test
 
 
 @models_group.command("test")
@@ -962,30 +982,6 @@ def test_models(
         sys.exit(1)
 
 
-@models_group.command("list")
-@ladder_option
-@model_json
-@model_verbose
-def list_models(as_json: bool, verbose: bool) -> None:
-    """Each provider: set up or not, and its last test result."""
-    rows = listed(as_json)  # OMN-21267: the rule in force first
-    if not as_json:
-        offered = [p.provider for p in setup_provider_traits().offered()]
-        rows = offered_rows(rows, offered)  # OMN-27629 AC16, OMN-23413
-    for row in rows:
-        if as_json:
-            click.echo(row.model_dump_json())
-            continue
-        label = f"{_MODEL_LABELS[row.provider]:<{provider_labels.LABEL_WIDTH}}"
-        if row.provider in provider_labels.RETIRED_PROVIDERS:
-            click.echo(f"{label} no longer offered{models_text(row)}")
-            continue
-        if not row.set_up:
-            click.echo(f"{label} not set up")
-        else:
-            say_last_test(row, label, models_text(row), verbose)
-
-
 @models_group.command("default-model")
 @click.argument("provider", type=local_keys.OfferedProviderChoice())
 def default_model(provider: str) -> None:
@@ -1007,7 +1003,7 @@ def default_model(provider: str) -> None:
                 listed_default_model(provider, lambda: _read_model_key(provider))
             )
         except model_keys.ModelKeyRefusedError as refusal:
-            click.echo(str(refusal), err=True)
+            click.echo(refusal, err=True)
             sys.exit(1)
         return
     request = ModelModelSetupRequest(operation="default_model", provider=provider)
@@ -1085,6 +1081,7 @@ def remove_model(
         raise _refused(refusal) from None
 
 
+with_cloud_order(models_group, lambda r: edit_model_list(_model_handler(), r))
 key_probe.attach_review_key_probe_command(
     models_group,
     resolve_host=lambda host: _resolve_bound_host(host),

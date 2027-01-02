@@ -6,7 +6,7 @@ summary: >-
   operator-capture asks into one typed item each, places exactly one owner lane per item unowned past the
   overlay bound through the lane-brief check and the remote-lane runner, writes the state=owned row onto the
   item, and reads FINDING, UNREAD or OK. It assigns owners only.
-delivers: ["AC2", "AC4"]
+delivers: ["AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -35,6 +35,15 @@ requirements:
           AC3: the owner binding never admits or refuses work: no code path returns a refusal or an admission
           verdict for a lane, ruling or plan step -- falsifier: uv run pytest
           tests/unit/nodes/node_item_owner_dispatch_effect -q -k never_admits_or_refuses
+  - id: req-omn25981-tracker-next-step
+    statement: A tracker next step no live lane names by its row id is one owned item.
+    acceptance:
+      - id: AC6
+        statement: >-
+          AC6: isolated: a tracker row whose next step no live lane names by its row id is one item of the item owner
+          dispatch, even when its owner cell names a live session, and a second run over the same row places no second
+          lane -- falsifier: `uv run pytest tests/ -q -k item_owner_dispatch_tracker_next_step` fails when a row owned
+          only by a session gives no item
   - id: req-omn25981-unconfigured-alarm
     statement: A worker that stays unconfigured is alarmed.
     acceptance:
@@ -42,6 +51,14 @@ requirements:
         statement: >-
           AC4: a factory worker that reads unconfigured for more than one hour raises one alarm naming the worker
           -- falsifier: uv run pytest tests -q -k unconfigured_worker_alarm
+  - id: req-omn25981-setting-declared
+    statement: The dispatcher's settings record is a declared setting of the set node.
+    acceptance:
+      - id: AC5
+        statement: >-
+          AC5: isolated: the item owner dispatcher's settings record is a declared setting, so the settings verb lists it,
+          validates a value of it and runs a dry run of storing it -- falsifier: uv run pytest tests -q -k
+          item_owner_dispatch_setting_is_declared fails at the merge base and passes on the change
 evidence_requirements:
   - kind: tests
     description: The node's focused unit tests.
@@ -136,6 +153,30 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect/test_item_owner_dispatch.py -q -k "mechanism_ticket or decision_ruling"
+        cwd: .
+  - id: dod-omn25981-ac6-tracker-next-step
+    description: A session-owned tracker row is one item and one lane over repeated runs, a live lane naming the row id owns it, an ended lane gives the next generation, and a dry run writes nothing.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect/test_item_owner_dispatch.py -q -k item_owner_dispatch_tracker_next_step
+        cwd: .
+  - id: dod-omn25981-ac6-bounded-reads
+    description: The open claims and the ledger window are read a page at a time under the read node's answer bound, and a claim past a lane's life names no running lane.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect/test_item_owner_dispatch.py -q -k "fits_the_answer_bound or claim_counts_as_live"
+        cwd: .
+  - id: dod-omn25981-ac5-setting-declared
+    description: The set node declares the dispatcher's record, the settings list names it, a value missing a new key is refused with nothing published, and a set over the in-memory store is read back by the node's own reader.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_item_owner_dispatch_setting_omn25981.py -q -k item_owner_dispatch_setting_is_declared
         cwd: .
   - id: dod-omn25981-integration-proof
     description: Run this pull request's own tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.

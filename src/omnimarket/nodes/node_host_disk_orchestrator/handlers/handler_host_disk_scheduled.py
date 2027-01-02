@@ -3,7 +3,7 @@
 """HandlerHostDiskScheduled: the runtime-tick route of the host disk orchestrator (OMN-23866).
 
 Every tick first closes the open runs whose result deadline has passed (each unanswered command fails as
-``no_result_by_deadline``). A tick inside the overlay's interval then starts nothing. The tick that is due starts a run.
+``no_result_by_deadline``). A tick then starts nothing unless the overlay turns ``schedule_enabled`` on. A tick inside the overlay's interval then starts nothing. The tick that is due starts a run.
 A missing orchestrator overlay or decision policy is refused once and returns nothing.
 """
 
@@ -86,7 +86,9 @@ class HandlerHostDiskScheduled:
         )
         now = request.now.astimezone(dt.UTC)
         events: list[ModelEventEnvelope[object]] = [
-            close_run(o, finished_at=now) for o in self._state.runs.overdue(now)
+            e
+            for o in self._state.runs.overdue(now)
+            for e in close_run(o, finished_at=now)
         ]
         try:
             overlay = self._gate.declaration()
@@ -94,6 +96,8 @@ class HandlerHostDiskScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a host disk orchestrator overlay"
                 )
+            if not overlay.schedule_enabled:
+                return self._output(correlation_id, tuple(events))
             policy = self._policy_loader()
         except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)

@@ -142,6 +142,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import
 from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
     PROVIDER_REQUEST_FIELDS,
 )
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
+)
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 logger = logging.getLogger(__name__)
@@ -861,6 +864,7 @@ def _resolve_api_key(api_key_ref: str | None) -> str | None:
     # whether anything remains at all.
     if not value.strip():
         return None
+    SENT_KEY_REMOVAL.require_sendable(value, api_key_ref)
     return value
 
 
@@ -1086,6 +1090,20 @@ class HandlerInferenceIntent:
     ``handle`` is the runtime dispatch entrypoint (handler_wiring resolves
     handle/handle_async, never __call__).
     """
+
+    #: The longest call in seconds, when the caller states it. None reads the overlay. A person's
+    #: own computer has no overlay and no settings store, so its caller states it (OMN-28703).
+    stated_ceiling_s: float | None = None
+
+    def _ceiling_seconds(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _ceiling_seconds_for(intent)
+        return self.stated_ceiling_s
+
+    def _effective_timeout(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _resolve_effective_timeout(intent)
+        return max(1.0, min(self.stated_ceiling_s, float(intent.timeout_seconds)))
 
     async def handle_async(
         self, intent: ModelInferenceIntent
@@ -1319,7 +1337,7 @@ class HandlerInferenceIntent:
         hold a call, the first failure stands.
         """
         started = time.monotonic()
-        limit = _resolve_effective_timeout(intent)
+        limit = self._effective_timeout(intent)
         try:
             return self._post_llm(
                 intent, call_id, api_key=api_key, credential_source=credential_source
@@ -1332,7 +1350,7 @@ class HandlerInferenceIntent:
                     "timeout_seconds": remaining,
                 }
             )
-            if _resolve_effective_timeout(retry) > remaining:
+            if self._effective_timeout(retry) > remaining:
                 raise
             logger.warning(
                 "re-asking the same model without tools after %s: model=%s "
@@ -1449,8 +1467,8 @@ class HandlerInferenceIntent:
         # user's own computer sends it. One task is one conversation.
         headers.update(client_headers(base_url, str(intent.correlation_id)))
 
-        ceiling_seconds = _ceiling_seconds_for(intent)
-        timeout = _resolve_effective_timeout(intent)
+        ceiling_seconds = self._ceiling_seconds(intent)
+        timeout = self._effective_timeout(intent)
         logger.info(
             "inference call ceiling task_type=%s ceiling_seconds=%s requested_timeout_seconds=%s resolved_timeout_seconds=%s correlation_id=%s",
             getattr(intent, "task_type", None),
