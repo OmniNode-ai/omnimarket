@@ -74,6 +74,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     empty_endings_reader,
     lane_rows,
     load_queue_config,
+    load_second_reader_lines,
     placement_settings,
     plan_lines,
     runner_placer,
@@ -99,6 +100,8 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle impo
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick import (
     RUNNER_ABSENT_PREFIX,
     HandlerLaneFillTick,
+    reader_loader,
+    stored_lines,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill import (
     HandlerOpenChangeBackfill,
@@ -378,15 +381,6 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
     ) as exc:  # the pass is already refusing; its own refusal must still be printed
         sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
         return ()
-
-
-def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
-    """The lines waiting in the queue's store; one that cannot be read is named on stderr and warns of nothing."""
-    try:
-        return len(queue.pending())
-    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
-        sys.stderr.write(f"fill-tick STORED-UNREAD {type(exc).__name__}: {exc}\n")
-        return None
 
 
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
@@ -758,6 +752,21 @@ def main(
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
             queue_low_seconds=config["lane_bounds"]["queue_low_seconds"],
             read_stored=lambda: stored_lines(queue),
+            load_readers=reader_loader(
+                env,
+                config,
+                load_queue_config,
+                partial(
+                    load_second_reader_lines,
+                    queue=queue,
+                    env=env,
+                    now=clock,
+                    limits_store=limits_store,
+                ),
+                load_packaged_contract_section(
+                    "node_lane_fill_tick_effect", "open_changes"
+                ),
+            ),
             not_workers=tuple(
                 cast(
                     "Mapping[str, Sequence[str]]",

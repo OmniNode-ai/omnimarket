@@ -217,10 +217,10 @@ def test_roll_gate_held_age_alarm_follows_the_stored_value_without_a_restart(
 def test_roll_gate_held_age_alarm_setting_is_the_only_gate_key_the_store_declares() -> (
     None
 ):
-    """The held-age key is declared settable for the gate's overlay; another key of that overlay is refused."""
+    """Alongside the whole policy, only the held-age key can be written individually."""
     settings = load_settable_settings(contract())
-    declared = {s.key for s in settings if s.overlay_id == NODE_NAME}
-    assert declared == {KEY}
+    declared = {s.key: s.whole_document for s in settings if s.overlay_id == NODE_NAME}
+    assert declared == {KEY: False, "document": True}
     handler = Loopback().handler(max_live_age_s=1.0)
     with pytest.raises(SettingNotDeclaredError):
         asyncio.run(

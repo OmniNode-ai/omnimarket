@@ -18,7 +18,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar, cast
 from urllib.parse import urlparse
 
 import click
@@ -118,6 +118,9 @@ _SETUP_HANDLER = "omnimarket.nodes.node_model_setup_effect.handlers.handler_mode
 #: What finds the model servers on this computer (OMN-26620 AC190).
 _SERVERS = "omnimarket.nodes.node_model_setup_effect.handlers.local_server_search"
 _KEYS = "omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secret_store"
+#: The providers of the cloud (OMN-28737); it pulls in the inference stack too.
+_CLOUD_SYNC = "omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync"
+_SLOW: Final = (_CATALOG, _ROWS, _LOCAL, _SERVERS, _CLOUD_SYNC)
 
 
 def _lazy(module: str) -> Any:
@@ -132,7 +135,7 @@ def warning_text(words: str) -> Text:
 
 def _preload() -> None:
     """Import the slow modules off the event loop, so the first tab never waits."""
-    for module in (_CATALOG, _ROWS, _LOCAL, _SERVERS):
+    for module in _SLOW:
         _lazy(module)
 
 

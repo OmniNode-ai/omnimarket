@@ -160,6 +160,36 @@ class _ChosenModelOnly(httpx.AsyncBaseTransport):
         )
 
 
+@contextlib.contextmanager
+def _cancel_kept(request: httpx.Request) -> Iterator[None]:
+    """Raises a cancel that the call of ``request`` has swallowed: anyio can lose one while it opens
+    a connection. A session ends by a cancel and waits for its parts, so it would wait for ever.
+    """
+    task = asyncio.current_task()
+    assert task is not None
+    before = task.cancelling()
+
+    async def look(step: str, _: object) -> None:
+        # Not sent any more: the cloud can hold a pull longer than a session has for its end.
+        if step.endswith("send_request_headers.started") and task.cancelling() > before:
+            raise asyncio.CancelledError
+
+    request.extensions["trace"] = look
+    try:
+        yield
+    finally:
+        if task.cancelling() > before:
+            raise asyncio.CancelledError
+
+
+class _Client(httpx.AsyncClient):
+    """The client of the pulls and of the answers. It ends with the task that it runs in."""
+
+    async def send(self, request: httpx.Request, **how: Any) -> httpx.Response:
+        with _cancel_kept(request):
+            return await super().send(request, **how)
+
+
 class _CloudClient(httpx.AsyncClient):
     """The attach keeper's client. It tells how each call ended: the keeper only logs a lost detach."""
 
@@ -173,15 +203,16 @@ class _CloudClient(httpx.AsyncClient):
 
     async def send(self, request: httpx.Request, **how: Any) -> httpx.Response:
         asked_at = datetime.now(UTC)
-        try:
-            response = await super().send(request, **how)
-        except (httpx.ConnectError, httpx.ConnectTimeout):
-            raise  # it never left this computer
-        except BaseException:
-            self._ended(request, None, asked_at)
-            raise
-        self._ended(request, response, asked_at)
-        return response
+        with _cancel_kept(request):
+            try:
+                response = await super().send(request, **how)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                raise  # it never left this computer
+            except BaseException:
+                self._ended(request, None, asked_at)
+                raise
+            self._ended(request, response, asked_at)
+            return response
 
 
 class _Keeper(NodeGatewayAttachKeeper):
@@ -872,7 +903,7 @@ class _Connection:
                 path=config.dedupe_store_path,
                 scope=f"{inbound.pull_url}|{identity.tenant_id}|{inbound.edge_instance}",
             ),
-            client_factory=httpx.AsyncClient,
+            client_factory=_Client,
             attach=keeper,
         )
         bus = EventBusInmemory(environment="own-computer", group="own-computer")
@@ -880,7 +911,7 @@ class _Connection:
         for side in (ProtocolEventBusPublisher, ProtocolEventBusSubscriber):
             await container.service_registry.register_instance(side, bus)
         local = await resolve_gateway_container_bus(container, config)
-        sender = httpx.AsyncClient()
+        sender = _Client()
         opened = False
         await bus.start()
         try:

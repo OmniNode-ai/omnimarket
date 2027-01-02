@@ -8,11 +8,8 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes import (
-    EnumClosingRefusal,
-    ModelClaimStart,
-    ModelClosingFacts,
-)
+from omnimarket.enums.enum_closing_refusal import EnumClosingRefusal
+from omnimarket.models.model_closing_row import ModelClaimStart, ModelClosingFacts
 
 
 def decide_closing_row(

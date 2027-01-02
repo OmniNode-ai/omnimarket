@@ -121,6 +121,20 @@ handler_routing:
         name: "HandlerRoutingIntent"
         module: "omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent"
       description: "Unwrap ModelRoutingIntent from the orchestrator and publish ModelRoutingDecision to routing-decision.v1 (OMN-12294 — Kafka-native routing-intent consumer for the pure-bus delegation chain)."
+    # OMN-27099: the Claude-first decision of this node, as its own typed
+    # entry and never as a top-level handler block. The event_model
+    # type-scopes the dispatcher the same way as the entry above (OMN-12416):
+    # only a ModelClaudeBackendFirstRequest payload reaches this handler, so
+    # the runtime never offers it a ModelRoutingIntent and HandlerRoutingIntent
+    # keeps every routing intent.
+    - operation: claude_backend_first
+      event_model:
+        name: "ModelClaudeBackendFirstRequest"
+        module: "omnimarket.models.delegation.model_claude_backend_first_request"
+      handler:
+        name: "HandlerClaudeBackendFirst"
+        module: "omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_claude_backend_first"
+      description: "Answer the Claude backend a house dispatch is sent to before its ordinary route, by the claude_api_credits setting (OMN-27099). No publisher of this record exists today; the entry keeps the class reachable and typed."
 routing_rules:
   - capability: tech_debt_triage
     invocation_kind: agent

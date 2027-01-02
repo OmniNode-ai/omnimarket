@@ -75,7 +75,7 @@ limits:
 kafka:
   lane: dev
   # The mounted directory that holds config/lab/ci_bus_lanes.yaml; set it when the runtime exports no
-  # ONEX_WORKSPACE_CONFIG_ROOT.
+  # ONEX_WORKSPACE_CONFIG_ROOT. When the file is absent, the door reads the settings store's ci_bus_lanes record.
   workspace_config_root: /etc/onex/workspace-config
   producer_max_request_bytes: 1048576
   message_timeout_ms: 10000

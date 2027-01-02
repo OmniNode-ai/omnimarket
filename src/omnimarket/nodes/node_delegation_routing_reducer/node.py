@@ -18,6 +18,9 @@ from __future__ import annotations
 
 from omnibase_core.nodes.node_reducer import NodeReducer
 
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_claude_backend_first import (
+    HandlerClaudeBackendFirst,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -33,4 +36,4 @@ class NodeDelegationRoutingReducer(
     """
 
 
-__all__ = ["NodeDelegationRoutingReducer"]
+__all__ = ["HandlerClaudeBackendFirst", "NodeDelegationRoutingReducer"]

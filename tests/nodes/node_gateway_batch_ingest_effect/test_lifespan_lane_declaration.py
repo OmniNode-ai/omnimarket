@@ -192,3 +192,56 @@ def test_lifespan_an_overlay_that_names_no_root_uses_the_exported_one(
 
     assert sent[0]["type"] == "lifespan.startup.complete", sent
     assert bound == ["127.0.0.1:2"]
+
+
+def _stored_declaration(store: Path, broker: str = "127.0.0.1:4") -> None:
+    """The settings store's ``ci_bus_lanes`` record (the suite's store serves the roots' overlay documents)."""
+    path = store / "ci_bus_lanes" / "overlay.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "default": "inmemory",
+                "lanes": {"dev": {"broker": broker, "security_protocol": "PLAINTEXT"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("names_root", [True, False])
+def test_lifespan_resolves_a_declaration_held_only_in_the_overlay_store(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bound: list[str | None],
+    names_root: bool,
+) -> None:
+    """No ``config/lab/ci_bus_lanes.yaml`` anywhere: the store's record answers, named root or not."""
+    absent = tmp_path / "absent"
+    store = _store(
+        tmp_path, **({"workspace_config_root": str(absent)} if names_root else {})
+    )
+    _stored_declaration(store)
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(store))
+
+    sent = _startup(asgi.create_app())
+
+    # The message is the assertion text, so a failing run names the file the reader wanted, untruncated.
+    assert sent[0]["type"] == "lifespan.startup.complete", sent[0].get("message")
+    assert bound == ["127.0.0.1:4"]
+
+
+def test_lifespan_the_mounted_declaration_wins_over_the_stored_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: list[str | None]
+) -> None:
+    """The store is the fallback: a stored record never overrides the file the overlay's root holds."""
+    named = tmp_path / "named"
+    _declaration(named, "127.0.0.1:3")
+    store = _store(tmp_path, workspace_config_root=str(named))
+    _stored_declaration(store)
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(store))
+
+    sent = _startup(asgi.create_app())
+
+    assert sent[0]["type"] == "lifespan.startup.complete", sent
+    assert bound == ["127.0.0.1:3"]

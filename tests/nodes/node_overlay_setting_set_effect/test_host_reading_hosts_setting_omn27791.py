@@ -75,8 +75,10 @@ def test_hosts_row_is_declared_for_the_node_overlay_model() -> None:
         row for row in contract()["settable_settings"] if row["overlay_id"] == NODE_NAME
     ]
     assert [(r["key"], r["path"], r["document_model"]) for r in rows] == [
-        (KEY, "hosts", MODEL)
+        (KEY, "hosts", MODEL),
+        ("document", "document", MODEL),
     ]
+    assert rows[1]["whole_document"] is True
     assert rows[0]["loader_asserted"] is False
 
 

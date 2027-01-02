@@ -104,6 +104,8 @@ published_events:
 handler:
   name: HandlerGatewayBatchIngest
   module: omnimarket.nodes.node_gateway_batch_ingest_effect.handlers.handler_gateway_batch_ingest
+# The lane broker the door's producer is built with; the producer calls it while the mount's lifespan runs.
+default_handler: omnimarket.nodes.node_gateway_batch_ingest_effect.handlers.handler_lane_broker_resolve:HandlerLaneBrokerResolve
 # Runtime-owned HTTP boundary: the mount is the only serving path. max_body_bytes is the ceiling the runtime enforces
 # on every request body before it reaches the app; the overlay's max_body_bytes may not exceed it, and the overlay's
 # chunk_headroom_bytes must exceed it so no chunk the runtime hands over can pass a request's reservation.

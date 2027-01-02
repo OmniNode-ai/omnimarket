@@ -59,6 +59,8 @@ class ModelHostVerdict(BaseModel):
     age_seconds: float
     #: The typed cause, set for a disk, run root, clone or test environment refusal.
     cause: EnumRefusalReason | None = None
+    #: A refused host's advertised capacity line: the reading and limits behind its slot cap (OMN-27592).
+    reading: str = ""
 
 
 class ModelPlacement(BaseModel):

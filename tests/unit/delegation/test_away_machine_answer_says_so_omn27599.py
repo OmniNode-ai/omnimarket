@@ -62,6 +62,7 @@ PROVIDER_MODEL = "provider-model-a"
 OWN_MODEL = "tenant-own-model"
 MACHINE = "edge-1"
 COMPLETED = "onex.evt.omnibase-infra.delegation-completed.v1"
+FAILED = "onex.evt.omnibase-infra.delegation-failed.v1"
 REQUEST = "onex.cmd.omnibase-infra.delegation-request.v1"
 CONTRACT = (
     Path(omnimarket.__file__).parent
@@ -188,11 +189,11 @@ async def test_away_machine_answer_says_so_other_tenant_carries_no_away_machine(
     assert "Own machine away:" not in payload["rationale"]
 
 
-async def _receipt(terminal: dict[str, Any]) -> Any:
+async def _receipt(terminal: dict[str, Any], topic: str = COMPLETED) -> Any:
     row = FakeRow(UUID(T1), UUID(terminal["correlation_id"]))
     await HandlerGatewayWorkflowTerminal(
         FakeTerminalStore([row]), FakeDeadLetter()
-    ).handle(ModelDelegationTerminalEnvelope(topic=COMPLETED, payload=terminal))
+    ).handle(ModelDelegationTerminalEnvelope(topic=topic, payload=terminal))
     c = row.columns
     now = datetime.now(UTC)
     return render_workflow_receipt(
@@ -286,3 +287,50 @@ async def test_away_machine_answer_says_so_no_away_machine_no_rule_evaluation() 
         if e.get("rule") == "own_machine_away"
     ]
     assert "own_machine_away" not in receipt.model_dump(mode="json")
+
+
+async def test_away_machine_answer_says_so_when_the_other_model_fails_too() -> None:
+    """The task failed, and the person still reads that their own computer was away."""
+    from omnibase_core.models.delegation.wire import ModelInferenceResponseData
+
+    from omnimarket.models.delegation.wire.model_routing_decision import (
+        ModelRoutingDecision,
+    )
+
+    correlation_id = uuid4()
+    payload = await _decision_payload(await _away_bus(), T1, correlation_id)
+    workflow = HandlerDelegationWorkflow(workflows={})
+    workflow.handle_delegation_request(
+        ModelDelegationRequest(
+            prompt="Name the capital of France.",
+            task_type="research",
+            correlation_id=correlation_id,
+            max_tokens=4096,
+            emitted_at=datetime.now(UTC),
+            tenant_id=T1,
+        )
+    )
+    intent = workflow.handle_routing_decision(
+        ModelRoutingDecision.model_validate(payload)
+    )[0]
+    events = workflow.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=intent.correlation_id,
+            content="",
+            model_used=intent.model,
+            llm_call_id="chatcmpl-test",
+            latency_ms=1,
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            error_message="the provider refused the request (401)",
+        )
+    )
+    failed = [e for e in events if type(e).__name__ == "ModelDelegationFailed"]
+    assert len(failed) == 1, [type(e).__name__ for e in events]
+    receipt = await _receipt(failed[0].model_dump(mode="json"), FAILED)
+    assert receipt.status == "failed"
+    # A failed task carries it in its reason, behind the cause; an onex shows a sentence of it.
+    cause, _, away = str(receipt.terminal_failure_reason).partition("Own machine away:")
+    assert "401" in cause or "refused" in cause, cause
+    assert MACHINE in away
