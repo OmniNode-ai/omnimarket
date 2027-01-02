@@ -3,9 +3,9 @@
 """OMN-27932: the check-release-identity hook rev stays off the release bound.
 
 The dependency-pins check refuses a hook rev more than 14 release tags behind
-omnibase_core. The check-release-identity hook needs the dev-merge tag that adds
---context, and its rev must not fall behind dev-20261213081718, the tag the
-other repositories already use.
+omnibase_core. The check-release-identity hook needs a dev-merge tag that has
+--context, and its rev must not fall behind dev-20270102080702, the tag it was
+last moved to (OMN-28167).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_URL = "https://github.com/OmniNode-ai/omnibase_core"
-FLOOR_STAMP = "20261213081718"
+FLOOR_STAMP = "20270102080702"
 REV_PATTERN = re.compile(r"^dev-(?P<stamp>[0-9]{14})-[0-9a-f]{12}$")
 
 
