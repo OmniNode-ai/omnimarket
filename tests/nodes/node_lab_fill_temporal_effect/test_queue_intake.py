@@ -258,6 +258,52 @@ def test_queue_load_refuses_criteria_fit(
     assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
 
 
+def test_queue_load_reports_only_the_operators_unreadable_proof(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = InMemoryFloorStateStore()
+    root = ["--registry-root", str(tmp_path)]
+    source = tmp_path / "proof.tsv"
+    source.write_text(
+        _fit_line(
+            "q-bad-proof-0001c", "```", "proves: example", "```", "proves: door check"
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert _run(["queue-load", "--file", str(source), *root], store, {}) == (
+        fill.EXIT_LINE_REFUSED
+    )
+    out, err = capsys.readouterr()
+    (refusal,) = json.loads(out)["refused"]
+    assert refusal["lane"] == "q-bad-proof-0001c"
+    for report in (refusal["reason"], err):
+        assert "`proves: door check` could not be read" in report
+        assert "proves: example" not in report
+    assert _run(["queue-read", *root], store, {}) == 0
+    assert json.loads(capsys.readouterr().out) == {"counts": {}}
+
+
+def test_queue_check_never_opens_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("queue-check attempted live access")
+
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue.live_store",
+        forbidden,
+    )
+    monkeypatch.setattr(fill, "load_queue_config", forbidden)
+    source = tmp_path / "check.tsv"
+    source.write_text(
+        _fit_line("q-check-0001c", "proves: AC1") + "\n", encoding="utf-8"
+    )
+    args = argparse.Namespace(verb="queue-check", file=str(source))
+    assert fill.run_verb(args, environ={}) == 0
+    assert json.loads(capsys.readouterr().out)["passed_names"] == ["q-check-0001c"]
+
+
 def test_criteria_fit_matches_door_verdicts() -> None:
     def verdict(*lines: str) -> tuple[str, ...]:
         return intake_problems("OMN-1", "-", "\n".join(lines))

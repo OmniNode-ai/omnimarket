@@ -42,6 +42,9 @@ from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
 )
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
+from omnimarket.nodes.node_lab_fill_temporal_effect.container.container_queue_proof_fit import (
+    QUEUE_PROOF_FIT,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     FENCES as _FENCE,
 )
@@ -50,6 +53,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     unfenced as _unfenced,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_proof_fit import (
+    ModelQueueProofFitRequest,
 )
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
@@ -441,10 +447,6 @@ LAUNCHING_HOSTS = frozenset({"mac", "launching"})
 _QUOTE_LABEL = re.compile(r"(?:[-*][ \t]*(?:\[.\][ \t]*)?)?(AC\d+)[ \t]*:")
 _PROVES_LINE = re.compile(
     r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t,]+AC\d+)*)[ \t]*$",
-    re.MULTILINE | re.IGNORECASE,
-)
-_PROVES_OPEN = re.compile(
-    r"^[ \t]*[-*]?[ \t]*proves:",
     re.MULTILINE | re.IGNORECASE,
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
@@ -1071,31 +1073,20 @@ def _fit_refusals(ticket: str, brief: str) -> list[str]:
     # A head-joined line carries its appended labels in ``proves:``; they are not in the quote yet.
     claimed = head_delivers_of(brief)
     known = {*quote, *claimed, *(appended_labels(brief) if claimed else ())}
-    if not named:
-        own = _own_lines(brief)
-        unreadable = [
-            line.strip()
-            for line in own.splitlines()
-            if _PROVES_OPEN.match(line) and not _PROVES_LINE.match(line)
-        ]
-        if unreadable:
-            quoted = ", ".join(f"`{line}`" for line in unreadable)
-            why = (
-                f"{quoted} could not be read (only labels follow the colon, separated by commas or spaces, "
-                f"as `proves: AC1, AC2`), and it carries no `appends-criterion:` line with the verb named"
-            )
-        else:
-            why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
-    elif stray := [label for label in dict.fromkeys(named) if label not in known]:
-        why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
-    else:
-        return _five_whys_refusals(ticket, brief)
-    return [
-        f"CRITERIA-FIT {ticket} lists no criterion this change is shown to prove: {why}; fix: add `proves: AC<n>` "
-        f"with a quoted label this change proves, or order the first step `{APPEND_VERB} {ticket} --label ACn "
-        "--line-file <f>` for the criterion this change proves and declare `appends-criterion: ACn`, or choose a "
-        "ticket that lists one"
-    ]
+    result = QUEUE_PROOF_FIT.handle(
+        ModelQueueProofFitRequest(
+            proves_line=_PROVES_LINE,
+            append_verb=APPEND_VERB,
+            ticket=ticket,
+            quote=tuple(quote),
+            named=tuple(named),
+            known=frozenset(known),
+            own_lines="" if named else _own_lines(brief),
+        )
+    )
+    if result.refusal is not None:
+        return [result.refusal]
+    return _five_whys_refusals(ticket, brief)
 
 
 def _whole_path(text: str, found: re.Match[str]) -> str:

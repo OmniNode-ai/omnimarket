@@ -113,6 +113,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_admission import (
     HandlerQueueStepAdmission,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_text_check import (
+    HandlerQueueTextCheck,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals import (
     HandlerQueueTicketRefusals,
 )
@@ -260,6 +263,7 @@ LOADED_AT_PREFIX = "@loaded-at/"
 #: Key prefix of a job's delivers list, a JSON list of criterion labels.
 DELIVERS_PREFIX = "@delivers/"
 _TICKET_REFUSALS = HandlerQueueTicketRefusals()
+_QUEUE_TEXT = HandlerQueueTextCheck()
 #: The outcome of a job whose delivers list someone tried to change after its CLAIM.
 NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
@@ -2162,14 +2166,7 @@ def queue_second_reader_lines(
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
-    if verb != "queue-check":
-        parser.add_argument("--registry-root", required=True)
-    if verb in ("queue-load", "queue-check", "queue-settings"):
-        parser.add_argument("--file", required=True)
-    if verb == "queue-load":
-        parser.add_argument("--held", action="store_true")
-        parser.add_argument("--reason", default="")
-        parser.add_argument("--until")
+    _QUEUE_TEXT.add_file_arguments(parser, verb)
     if verb == "queue-activate":
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-scope":
@@ -2183,10 +2180,6 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--lane", required=True)
         parser.add_argument("--reason", required=True)
         parser.add_argument("--dry-run", action="store_true")
-
-
-def _file_text(path: str) -> str:
-    return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
 
 
 def _until(text: str | None) -> datetime | None:
@@ -2375,7 +2368,7 @@ def _answer(
             queue,
             env,
             now,
-            _file_text(args.file),
+            _QUEUE_TEXT.file_text(args.file),
             held=args.held,
             hold_reason=args.reason,
             held_until=_until(args.until),
@@ -2388,7 +2381,9 @@ def _answer(
     if args.verb == "queue-activate":
         return json.dumps({"activated": queue.activate(args.lane or None)})
     if args.verb == "queue-settings":
-        wanted = ModelLaneQueueSettings.model_validate_json(_file_text(args.file))
+        wanted = ModelLaneQueueSettings.model_validate_json(
+            _QUEUE_TEXT.file_text(args.file)
+        )
         queue.put_document(SETTINGS_KEY, wanted.model_dump_json())
         return json.dumps({"stored": placement_settings(queue) == wanted})
     if args.verb == "queue-retire-gone-prs":
@@ -2445,22 +2440,6 @@ def _answer(
     return json.dumps(answer)
 
 
-def _check(path: str) -> int:
-    """``queue-check``: the text rules of the load over a file, storing nothing."""
-    # None of the load's live reads is made (settings, clones, watcher, tickets), so the load can still refuse more.
-    lines, refused = split_lines(_file_text(path), require_read_at=True)
-    answer = {
-        "read": len(lines),
-        "passed_names": list(lines),
-        "refused_names": [each.lane for each in refused],
-        "refused": [each.model_dump() for each in refused],
-    }
-    sys.stdout.write(json.dumps(answer) + "\n")
-    for each in refused:
-        sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
-    return EXIT_LINE_REFUSED if refused else 0
-
-
 def run_verb(
     args: argparse.Namespace,
     *,
@@ -2469,7 +2448,11 @@ def run_verb(
     limits_store: ProtocolOverlayStore | None = None,
 ) -> int:
     if args.verb == "queue-check":
-        return _check(args.file)
+        return _QUEUE_TEXT.check_file(
+            args.file,
+            EXIT_LINE_REFUSED,
+            lambda text: split_lines(text, require_read_at=True),
+        )
     config = load_queue_config(args.registry_root)
 
     def now() -> datetime:
