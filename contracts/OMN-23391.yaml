@@ -27,6 +27,12 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
+  - id: "req-omn23391-ac7"
+    statement: "the decision map states the age of its data"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: the decision map page, whose data no node refreshes, states how many days old that data is, and says the age is unknown when the date cannot be read -- falsifier: the page opened on a file dated days ago shows no age, or shows an age that does not match the file's date"
+delivers: ["AC7"]
 emergency_bypass:
   enabled: false
   justification: ""
@@ -80,3 +86,11 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_floor_projection_read_effect/test_read_by_position.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn23391-decision-map-age"
+    description: "The decision map page, whose data no node refreshes, states how many days old the data is, and says the age is unknown when the date cannot be read."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_decision_map_age.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC7"]
