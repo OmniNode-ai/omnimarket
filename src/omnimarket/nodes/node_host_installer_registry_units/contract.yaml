@@ -154,6 +154,7 @@ host_units_reconcile:
       - agent-message-relay-systemd
       - test-selector-collect-serve-systemd
       - host-disk-evict-serve-systemd
+      - host-gpu-watch-systemd
     ordered_steps:
       # Landing and review gate units, on both schedulers: a stale one is reported and never installed (OMN-28581).
       - landing-bus-tick-pass-systemd
@@ -4672,6 +4673,44 @@ units:
     required_environment_inputs: [ONEX_HOST_NAME]
     evidence_file: .local/state/omni/host-thermal-guard/last-run.json
     state_directory: .onex_state/host-thermal-guard
+  # The graphics card watcher (OMN-18925, node_host_thermal_observe_effect operation gpu_watch): a long-running service that
+  # records power, heat, link state and Xid events of every graphics card every few seconds and raises the gpu_xid79 lab
+  # alarm. Installed on each lab host with a graphics card; enabled with the user's linger it starts again after a boot.
+  host-gpu-watch-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    service_type: simple
+    label: onex-host-gpu-watch
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 15
+      run_timeout_s: 2592000
+      run_at_load: true
+      description: at load and within 15 s of any exit
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_thermal_observe_effect.runtime_host_gpu_watch_cli
+    entry_file: src/omnimarket/nodes/node_host_thermal_observe_effect/runtime_host_gpu_watch_cli.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      OMNIBASE_OPERATOR_ENV_FILE: "{home}/.omnibase/.env"
+    evidence_file: .local/state/omni/host-gpu-watch/last-run.json
+    state_directory: .onex_state/host-gpu-watch
   # The private hosted minutes watch (OMN-27659): every hour and at load one pass reads the organization's billed hosted minutes for the UTC day
   # before and alerts once when the private repositories' month passes the alert fraction of the included minutes. The threshold and the alert
   # target are the node's settings in the store (settable_settings); the unit's last-run.json is the run line of the job.

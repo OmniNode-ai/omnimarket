@@ -80,6 +80,7 @@ runtime_dispatch:
   callers:
     - path: src/omnimarket/nodes/node_lab_alarm/adapters/routed_delivery_adapters.py
     - path: src/omnimarket/nodes/node_host_thermal_guard_effect/adapters/adapter_alarm.py
+    - path: src/omnimarket/nodes/node_host_thermal_observe_effect/handlers/handler_host_gpu_watch.py
 
 topics:
   delivery_requested: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1

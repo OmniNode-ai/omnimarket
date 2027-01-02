@@ -3,7 +3,7 @@
 name: node_host_thermal_observe_effect
 version: 0.1.0
 description: >
-  Reads the CPU package and DIMM temperature, load, CPU busy and iowait, memory, swap, GPU and fans of the host it runs on and appends one reading to that host's own series; reports temperature by load bucket and by hour.
+  Reads the CPU package and DIMM temperature, load, CPU busy and iowait, memory, swap, GPU and fans of the host it runs on and appends one reading to that host's own series; reports temperature by load bucket and by hour. Its gpu_watch operation records power, heat, link state and Xid events of every graphics card and alarms on Xid 79.
 omnibase_core_compat: '>=0.47.31,<0.48.0'
 entry_points:
   onex.nodes:
@@ -11,7 +11,7 @@ entry_points:
 capabilities:
   standalone: true
   full_runtime: false
-  requires_network: false
+  requires_network: true
   requires_repo: false
   requires_secrets: false
   requires_docker: false

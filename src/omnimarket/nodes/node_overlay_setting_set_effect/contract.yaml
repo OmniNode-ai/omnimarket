@@ -78,6 +78,15 @@ broker_acl_grants:
 # ``begins_record`` marks a whole-document row that writes only where the store holds no record of the overlay: with one there
 # the set is refused, because a whole write drops every entry it does not name, and the refusal names the key rows to use.
 settable_settings:
+  # OMN-18925: the graphics card watch reads the lab alarm delivery overlay from a node that consumes a topic, so the store
+  # must be able to hold it. The loader does not list it, and the first record is set as the whole ``document``.
+  - overlay_id: node_lab_alarm_deliver_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_alarm_deliver_effect.overlay:ModelDeliveryOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28167: where a fenced lab lane may write besides its own folders, and the root of its temp folder, by host. No
   # file of record holds it; a host that is not listed runs unfenced.
   - overlay_id: lane_write_fence
