@@ -25,6 +25,7 @@ format that parser accepts.
 | `ticket` | the ticket the lane works, `OMN-<n>` |
 | `host` | a pool host such as `h201` pins the lane to it; `any` or an empty string lets placement choose |
 | `task` | the task text the lane's brief is built from, at most 20000 characters |
+| `deadline` | optional UTC time after which the lane is not sent; without it, the message's time plus the window the node's contract declares |
 
 A message with a bad `requests` cell, an invalid request or a repeated lane name is rejected whole: the dispatcher writes
 one `STATUS` row with `status=rejected` and the reason, and places none of its requests.
@@ -38,7 +39,17 @@ For each request, in order and one at a time, one row:
 ```
 
 `no-host` means no pool host admitted the lane; the request stays pending and is tried again on the next tick, with no
-second row. `failed` means the brief did not pass its check or the runner refused; it is not retried.
+second row. Past its deadline the request is not sent and one row says `status=deadline-passed`. `failed` means the brief did not pass its check or the runner refused; it is not retried.
+
+## The alarm row
+
+A request without a host for the time the node's contract declares (20 minutes) is named by one `MSG` row to its
+sender. So is another sender's detached lane whose `status=no-host` rows have no later `CLAIM`, addressed to the `to=`
+of that row. The dispatcher cannot send such a lane again: the record does not hold its brief.
+
+```text
+<ts> | MSG | from=labdispatch | id=<ts>-labdispatch-<lane> | to=<recipient> | ticket=<ticket> | alarm=no-host | lane-without-host=<lane> | since=<ts> | <sentence>
+```
 
 ## Worked example
 

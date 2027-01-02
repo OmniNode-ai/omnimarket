@@ -37,6 +37,14 @@ handler:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+# A request still without a host at its deadline is not sent; a request or lane without a host for alarm_after_seconds
+# is named by one alarm row. watched_window_seconds is how far back the STATUS and CLAIM rows of other senders are read.
+lane_dispatch:
+  deadline_after_seconds: 21600
+  alarm_after_seconds: 1200
+  watched_window_seconds: 10800
+  watched_page_size: 200
+  watched_max_pages: 10
 descriptor:
   node_archetype: effect
   purity: effectful
