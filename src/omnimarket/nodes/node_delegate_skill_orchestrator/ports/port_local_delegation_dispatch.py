@@ -247,7 +247,6 @@ from omnimarket.handlers.routing.spread_load_snapshot import (
 )
 from omnimarket.handlers.routing.vllm_input_token_meter import VllmTokenizeMeter
 from omnimarket.handlers.tenant_mirror_requirement import require_tenant_mirrored
-from omnimarket.inference import provider_quota_state
 from omnimarket.inference.protocol_config import (
     apply_inference_protocol,
     resolve_inference_protocol_default_temperature,
@@ -538,6 +537,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots im
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
     HandlerHarnessDelegation,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_local_quota_record import (
+    HandlerLocalQuotaRecord,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -2090,9 +2092,13 @@ class LocalDelegationDispatchPort:
         # projection the runtime reads, and delivers each call's observation to
         # it (through node_event_emit_effect: spool, then the bus). A laptop
         # delegation is one more tenant call, never a separate quota path.
-        # Both resolve lazily so construction does no I/O.
+        # The sink performs I/O only on emit. Resolve the reader on first use.
         self._quota_reader = quota_reader
-        self._quota_observation_sink = quota_observation_sink
+        self._quota_observation_sink = (
+            quota_observation_sink
+            if quota_observation_sink is not None
+            else EmitEffectQuotaObservationSink()
+        )
         self._effect_handler = effect_handler or HandlerLlmDelegationCall()
         self._projection_handler = projection_handler or HandlerProjectionDelegation(
             publisher=_LocalEvidenceNoRepublishPublisher()
@@ -2131,17 +2137,11 @@ class LocalDelegationDispatchPort:
         )
 
     def _quota_snapshot(
-        self, observed: Sequence[ModelProviderQuotaObserved]
+        self, observed: Sequence[ModelProviderQuotaObserved] = ()
     ) -> ModelProviderQuotaSnapshot:
         """The lane tenant's quota state plus this dispatch's own refusals."""
         if self._quota_reader is None:
-            self._quota_reader = (
-                provider_quota_state.resolve_provider_quota_reader_for_local_store(
-                    self._evidence_db.db_path
-                    if isinstance(self._evidence_db, SqliteDatabaseAdapter)
-                    else None
-                )
-            )
+            self._quota_reader = HandlerLocalQuotaRecord.reader_for(self._evidence_db)
         snapshot = read_provider_quota_snapshot(self._quota_reader, tenant_id=None)
         for observation in observed:
             snapshot = snapshot.with_observation(observation)
@@ -2157,8 +2157,6 @@ class LocalDelegationDispatchPort:
         if observation is None:
             return
         observed.append(observation)
-        if self._quota_observation_sink is None:
-            self._quota_observation_sink = EmitEffectQuotaObservationSink()
         self._quota_observation_sink.emit(observation)
 
     def _default_roi_overlay_reader(
@@ -2234,7 +2232,9 @@ class LocalDelegationDispatchPort:
         )
         if not declares_harness(overlay, backend_id):
             return None
-        handler = self._harness_handler or HandlerHarnessDelegation(in_process=True)
+        handler = self._harness_handler or HandlerHarnessDelegation.for_local_dispatch(
+            self._quota_snapshot, self._quota_observation_sink, self._evidence_db
+        )
         result = await handler.handle(
             harness_call_request(
                 prompt=prompt,

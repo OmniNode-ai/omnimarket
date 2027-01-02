@@ -40,24 +40,20 @@ def assert_failed_chain(
     assert events[-1][1]["failed"] == 1
 
 
-def test_error_chain_unreadable_copy_gives_a_failure_event_and_unknown_row() -> None:
+@pytest.mark.parametrize(
+    ("side", "cause"), [("loaded-copy", "no-snapshot"), ("store-record", "no-record")]
+)
+def test_error_chain_an_unreadable_side_gives_a_failure_event_and_unknown_row(
+    side: str, cause: str
+) -> None:
     world = World()
-    world.break_make_a_copy_unreadable()
+    world.break_make_a_side_unreadable(side, cause)
     ledger = InMemoryLedger()
     events = asyncio.run(publish(world, ledger, PAYLOAD))
     assert_failed_chain(events, verdict="UNKNOWN", outcome="source-unreadable")
     assert len(ledger.lines) == 1
     assert "verdict=UNKNOWN" in ledger.lines[0]
-    assert "reason=copy-unreadable-overlays-file-missing" in ledger.lines[0]
-
-
-def test_error_chain_a_copy_that_is_not_a_host_table_gives_an_unknown_row() -> None:
-    world = World()
-    world.break_make_a_copy_not_a_table()
-    ledger = InMemoryLedger()
-    events = asyncio.run(publish(world, ledger, PAYLOAD))
-    assert_failed_chain(events, verdict="UNKNOWN", outcome="source-unreadable")
-    assert "reason=copy-unreadable-config-no-hosts-list" in ledger.lines[0]
+    assert f"reason=copy-unreadable-{side}-{cause}" in ledger.lines[0]
 
 
 def test_error_chain_append_that_does_not_land_is_a_failure_event() -> None:

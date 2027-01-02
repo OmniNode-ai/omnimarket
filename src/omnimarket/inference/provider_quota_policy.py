@@ -146,13 +146,6 @@ def provider_rule_for_endpoint(
     return None
 
 
-def _provider_for(
-    policy: ModelProviderQuotaPolicy, endpoint_url: str
-) -> ModelQuotaProviderRule | None:
-    """Match a provider rule by the endpoint's host, then its path prefix."""
-    return provider_rule_for_endpoint(policy.providers, endpoint_url)
-
-
 def _rule_for(
     provider: ModelQuotaProviderRule,
     *candidates: str | None,
@@ -224,7 +217,7 @@ def load_provider_quota_policy() -> ModelProviderQuotaPolicy:
 def clear_provider_quota_policy_cache() -> None:
     """Drop the cached policy after a contract change in tests."""
     load_provider_quota_policy.cache_clear()
-    load_provider_quota_limits.cache_clear()
+    _load_quota_declarations.cache_clear()
 
 
 def _quota_limits_path() -> Path:
@@ -232,15 +225,20 @@ def _quota_limits_path() -> Path:
 
 
 @lru_cache(maxsize=1)
-def load_provider_quota_limits() -> tuple[ModelProviderQuotaLimit, ...]:
-    """Load the committed provider quota limits (OMN-20154).
+def _load_quota_declarations() -> ModelProviderQuotaLimits:
+    """Load the committed provider quota declarations (OMN-20154).
 
     Fails loud like the policy: a malformed declaration is a configuration
     error, never a reason to treat every provider as unlimited.
     """
     path = _quota_limits_path()
     raw = load_yaml_text(path.read_text(encoding="utf-8"))
-    return ModelProviderQuotaLimits.model_validate(raw).limits
+    return ModelProviderQuotaLimits.model_validate(raw)
+
+
+def load_provider_quota_limits() -> tuple[ModelProviderQuotaLimit, ...]:
+    """The committed provider quota limits."""
+    return _load_quota_declarations().limits
 
 
 def declared_quota_limit_for(provider_id: str) -> ModelProviderQuotaLimit | None:
@@ -294,7 +292,7 @@ def classify_quota_response(
         return None
 
     active = policy if policy is not None else load_provider_quota_policy()
-    provider = _provider_for(active, endpoint_url)
+    provider = provider_rule_for_endpoint(active.providers, endpoint_url)
     code = _extract_error_code(body)
 
     if provider is None:
@@ -332,11 +330,11 @@ def classify_quota_response(
             ),
         )
 
+    reference = now or datetime.now(UTC)
     if rule.disposition is EnumQuotaDisposition.COOLDOWN:
         # OMN-20154: a capacity refusal. The provider's Retry-After is the
         # authority, then a delay stated in the message, then the contract's
         # fallback. Always timed: a cooldown with no end would be a ban.
-        reference = now or datetime.now(UTC)
         disabled_until = parse_retry_after(headers, reference=reference)
         source = "Retry-After header"
         if disabled_until is None:
@@ -395,7 +393,6 @@ def classify_quota_response(
         # no quotaId at all -- cools down for the provider's stated delay
         # (Retry-After, then RetryInfo.retryDelay, then "retry in Ns"), else a
         # minute, instead of blocking the model for the hour fallback.
-        reference = now or datetime.now(UTC)
         disabled_until, source = google_per_minute_cooldown(
             parse_retry_after(headers, reference=reference),
             body,
@@ -419,12 +416,14 @@ def classify_quota_response(
         )
 
     if rule.disposition is EnumQuotaDisposition.DISABLE_UNTIL_RESET:
-        reference = now or datetime.now(UTC)
         disabled_until = (
             HandlerProviderQuotaReset()
             .handle(
                 ModelProviderQuotaResetRequest(
                     reset_from=rule.reset_from,
+                    zone=_load_quota_declarations()
+                    .reset_zones.get(provider.provider_id, {})
+                    .get(rule.code),
                     reference=reference,
                     message=extract_error_message(body),
                     body=body,
@@ -432,13 +431,11 @@ def classify_quota_response(
                 )
             )
             .reset_at
-        )
-        if disabled_until is None:
             # OMN-26620 Amendment 23, item 2: a daily quota's Retry-After or
             # RetryInfo.retryDelay is the provider's own reset.
-            disabled_until = parse_retry_after(
-                headers, reference=reference
-            ) or google_retry_info(body, reference=reference)
+            or parse_retry_after(headers, reference=reference)
+            or google_retry_info(body, reference=reference)
+        )
         if disabled_until is None:
             # Fail CLOSED: a cap we cannot time is still a cap.
             disabled_until = reference + timedelta(

@@ -92,7 +92,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _is_sparse_task_type,
     _is_zero,
     _judge_verdict_projection_row,
-    _measure_actual_cost,
+    _measure_at_table_prices,
     _reserve_untested_detail,
     _settle_first_write,
     _settle_stored_write,
@@ -101,12 +101,12 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _stamp_gate_verdict,
     _stamp_not_routed,
     _stamp_routing_tier,
+    _stamp_run_at_table_prices,
     _stamp_skill_terminal_turn_count,
     _stamp_terminal_dispositions,
     _stamp_terminal_stop_reason,
     _stamp_terminal_timing_and_requested_model,
     _stamp_terminal_trace_and_routing,
-    _stamp_unmeasured_latency,
     _stored_row,
     compute_generation_proof_fields,
 )
@@ -219,6 +219,9 @@ KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
         # this relation; this handler only asks it to resolve a verified tenant
         # slug to the canonical UUID the registry recorded at provisioning time.
         "tenant_registry_mirror",
+        # OMN-26688: READ-ONLY. node_provider_price_refresh_effect writes the prices of the
+        # providers' public lists; this handler counts a run at them.
+        "provider_price_lists",
         # OMN-18159 Phase 1b(ii): READ-ONLY SQL VIEWS over delegation_events,
         # grouped on tenant_id by migration 0039. They are declared in the
         # contract's db_io because the runtime kernel refuses any relation the
@@ -1706,7 +1709,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         tenant stamping, cost re-pricing, evidence preservation and budget state
         (plan §4.1). ``data_source`` is the label the terminal's provenance owes (OMN-23175).
         """
-        measurement = _measure_actual_cost(event)
+        measurement = await _measure_at_table_prices(event, self.db_for)
         row: dict[str, object] = {
             "correlation_id": event.correlation_id,
             "session_id": event.session_id,
@@ -2081,8 +2084,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # late-arriving timeout terminal must not clobber the real answer an
         # earlier delegation-completed.v1 already wrote).
         stored = await self._preserve_existing_evidence_async(row)
-        _stamp_not_routed(row, event, stored_ran_inference=stored)
-        _stamp_unmeasured_latency(row, event.execution_duration_ms)
+        await _stamp_run_at_table_prices(row, event, self.db_for, stored)
         apply_modelled_terminal_savings(row, event)
         await self._write_delegation_row(
             row, meta, insert_only_columns=tenant_insert_only

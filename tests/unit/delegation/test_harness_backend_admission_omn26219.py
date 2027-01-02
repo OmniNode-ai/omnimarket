@@ -19,6 +19,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     ScriptedRunner,
     call_request,
     load_overlay,
+    open_quota,
     receipt,
 )
 
@@ -29,6 +30,7 @@ ANSWER = "def add(a, b):\n    return a + b\n"
 
 def handler(runner: ScriptedRunner) -> HandlerHarnessBackendCall:
     return HandlerHarnessBackendCall(
+        quota=open_quota(),
         runner=runner,
         gate=AcceptAllGate(),
         cost_sink=ListCostSink(),

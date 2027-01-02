@@ -4,10 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC122: on a host that switches it on, a lab worker or a lab work unit cannot write outside its own
-  folders and the paths declared for the host; Linux refuses the write, and the guard's end record or the unit's log
-  names it. Nothing is started while one of those paths lies on the host's system drive. It is installed on no host.
-delivers: ["AC122"]
+  This change delivers AC909: the check-release-identity hook of omnimarket is pinned to the omnibase_core dev-merge
+  tag dev-20270102080702-8579fad6724b.
+delivers: ["AC909"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -39,6 +38,10 @@ context:
         criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
         accepted_by: 'lane=q-rd9514-2032'
         accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-drain-lane-reading-kept:
+      - label: AC120
+        criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
+        proposed_by: 'lane=q-cibusdrain-0210'
     dod-omn28167-write-fence:
       - label: AC122
         criterion_hash: 'sha256:ca26f140a43909c01ae716829df1d7072937d371d5c58435ea561ae208b22c35'
@@ -222,6 +225,11 @@ requirements:
     acceptance:
       - id: "AC132"
         statement: "AC132: isolated: onex settings can write unit_slots of a lab host row, and the serve installer applies the written value, restarting a serve only when it holds no test unit, one host at a time -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q fails at the merge base, where the setting cannot be written, and passes on the change with a planted busy serve left running"
+  - id: "req-omn28167-release-identity-hook-pin"
+    statement: "The check-release-identity hook of omnimarket is pinned to a current omnibase_core dev-merge tag."
+    acceptance:
+      - id: "AC909"
+        statement: "AC909: isolated: the check-release-identity hook of omnimarket is pinned to the omnibase_core dev-merge tag dev-20270102080702-8579fad6724b or a later one -- falsifier: uv run pytest tests/ci/test_release_identity_hook_rev_omn27932.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -634,4 +642,24 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-drain-lane-reading-kept"
+    description: >-
+      A status over two lanes, with a cache time shorter than one window, listens twice. At the merge base it listens
+      again for each later read.
+    source: "manual"
+    binds_ac: ["AC120"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly -k listens_once"
+        cwd: "."
+  - id: "dod-omn28167-release-identity-hook-pin"
+    description: >-
+      The floor test reads the check-release-identity rev from the pre-commit file and refuses one older than
+      dev-20270102080702. It fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC909"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_release_identity_hook_rev_omn27932.py -q --no-cov -p no:randomly"
         cwd: "."

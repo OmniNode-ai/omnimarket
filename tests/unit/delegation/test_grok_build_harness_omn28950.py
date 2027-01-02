@@ -31,6 +31,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     TierSettings,
     call_request,
     load_overlay,
+    open_quota,
     receipt,
     tier_row,
 )
@@ -137,7 +138,11 @@ def _call(
     runner: HandlerHarnessDelegation, sink: ListCostSink
 ) -> HandlerHarnessBackendCall:
     return HandlerHarnessBackendCall(
-        runner=runner, gate=AcceptAllGate(), cost_sink=sink, overlay=load_overlay()
+        runner=runner,
+        gate=AcceptAllGate(),
+        cost_sink=sink,
+        overlay=load_overlay(),
+        quota=open_quota(),
     )
 
 

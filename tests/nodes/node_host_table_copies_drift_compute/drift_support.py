@@ -1,28 +1,30 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Shared fixtures: three copies of a synthetic host table, in memory or as files named by an overlay.
+"""Shared fixtures: the store's record of the lab host table and the copy a host has loaded, in memory.
 
-A test breaks one thing by name: a cap changed in one copy, a field present in one copy only, a host
-missing from one copy, an unreadable copy.
+A test breaks one thing by name: the host holds an older version, or a side cannot be read.
 """
 
 from __future__ import annotations
 
-import copy
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from omnimarket.nodes.node_host_table_copies_drift_compute.adapters.copy_source import (
-    InMemoryCopySource,
-)
+from omnimarket.models.model_host_table_copies_drift import ModelCopyVersion
 from omnimarket.nodes.node_host_table_copies_drift_compute.handlers.handler_host_table_copies_drift import (
     HandlerHostTableCopiesDrift,
 )
 from omnimarket.nodes.node_host_table_copies_drift_compute.overlay import (
     ModelHostTableCopiesDriftOverlay,
+)
+from omnimarket.nodes.node_host_table_copies_drift_compute.protocols import (
+    LOADED_COPY,
+    STORE_RECORD,
+    CopyReadError,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
@@ -35,27 +37,13 @@ NODE = (
 EXAMPLE = NODE / "overlay.example.yaml"
 RUN_AT = datetime(2026, 11, 7, 6, 40, tzinfo=UTC)
 HOST = "example-host"
-COPIES = ("packaged", "config", "overlays")
-
-BASE_HOSTS: list[dict[str, Any]] = [
-    {
-        "name": "host-a",
-        "target": "host-a.example.test",
-        "cap": 3,
-        "docker": True,
-        "clones": [{"repo": "x/y", "ref": "dev"}],
-    },
-    {"name": "host-b", "target": "host-b.example.test", "cap": 6, "available": False},
-]
+CURRENT = ModelCopyVersion(revision=7, digest="a" * 64)
+OLDER = ModelCopyVersion(revision=6, digest="b" * 64)
 
 
-def overlay_document(paths: dict[str, str] | None = None) -> dict[str, Any]:
-    """The shipped example overlay with the three copies of this test and, when given, their paths."""
-    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
-    document["copies"] = [
-        {"name": name, "path": (paths or {}).get(name, f"$EXAMPLE_COPY_{name.upper()}")}
-        for name in COPIES
-    ]
+def overlay_document() -> dict[str, Any]:
+    """The shipped example overlay."""
+    document: dict[str, Any] = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     return document
 
 
@@ -63,46 +51,40 @@ def overlay() -> ModelHostTableCopiesDriftOverlay:
     return ModelHostTableCopiesDriftOverlay.model_validate(overlay_document())
 
 
-def table_text(hosts: list[dict[str, Any]]) -> str:
-    return yaml.safe_dump({"hosts": hosts}, sort_keys=False)
+class InMemoryCopySource:
+    """Versions held in memory. ``read_errors`` injects an unreadable side by name."""
+
+    def __init__(self, versions: Mapping[str, ModelCopyVersion]) -> None:
+        self.versions = dict(versions)
+        self.read_errors: dict[str, str] = {}
+
+    def version(self, name: str) -> ModelCopyVersion:
+        if name in self.read_errors:
+            raise CopyReadError(f"{name}: {self.read_errors[name]}")
+        if name not in self.versions:
+            raise CopyReadError(f"{name}: no-such-side")
+        return self.versions[name]
 
 
 class World:
-    """Three identical copies until a test breaks one."""
+    """The host holds the record's version until a test breaks one thing."""
 
     def __init__(self) -> None:
-        self.hosts = {name: copy.deepcopy(BASE_HOSTS) for name in COPIES}
+        self.versions = {STORE_RECORD: CURRENT, LOADED_COPY: CURRENT}
         self.source_errors: dict[str, str] = {}
-        self.raw: dict[str, str] = {}
 
     # Named breaks -------------------------------------------------------------------------
-    def break_change_a_cap(
-        self, copy: str = "config", host: str = "host-a", cap: int = 6
+    def break_hold_an_older_version(self) -> None:
+        self.versions[LOADED_COPY] = OLDER
+
+    def break_make_a_side_unreadable(
+        self, side: str = LOADED_COPY, cause: str = "no-snapshot"
     ) -> None:
-        for row in self.hosts[copy]:
-            if row["name"] == host:
-                row["cap"] = cap
-
-    def break_add_a_field_to_one_copy(self, copy: str = "overlays") -> None:
-        self.hosts[copy][1]["unit_slots"] = 2
-
-    def break_drop_a_host_from_one_copy(self, copy: str = "config") -> None:
-        self.hosts[copy] = [row for row in self.hosts[copy] if row["name"] != "host-b"]
-
-    def break_make_a_copy_unreadable(self, copy: str = "overlays") -> None:
-        self.source_errors[copy] = "file-missing"
-
-    def break_make_a_copy_not_a_table(self, copy: str = "config") -> None:
-        self.raw[copy] = "- not\n- a table\n"
+        self.source_errors[side] = cause
 
     # Backends ---------------------------------------------------------------------------
-    def texts(self) -> dict[str, str]:
-        return {
-            name: self.raw.get(name, table_text(self.hosts[name])) for name in COPIES
-        }
-
     def source(self) -> InMemoryCopySource:
-        source = InMemoryCopySource(self.texts())
+        source = InMemoryCopySource(self.versions)
         source.read_errors = dict(self.source_errors)
         return source
 

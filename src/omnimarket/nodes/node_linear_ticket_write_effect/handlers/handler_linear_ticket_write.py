@@ -325,12 +325,15 @@ def _done_write_guard() -> DoneWriteReceiptGuard:
     async def run(
         ticket_id: str, cwd: str, timeout: float
     ) -> tuple[dict[str, object] | None, int, str]:
-        return await run_dod_verify_command(
+        verdict, code, error = await run_dod_verify_command(
             ticket_id,
             cwd,
             timeout,
             env={**process_environment(), "DOD_VERIFY_CHECK_TIMEOUT_S": str(limit)},
         )
+        if verdict is None and error.startswith("Timeout running dod_verify"):
+            error = f"{error} after {timeout:g} s, no verdict read"
+        return verdict, code, error
 
     return DoneWriteReceiptGuard(run_dod_verify=run)
 
@@ -652,9 +655,17 @@ class HandlerLinearTicketWriteEffect:
                 _LOG.warning("linear ticket write: Linear key unresolved")
                 return failed("secret_unavailable", ["linear_api_key_unresolved"])
             except DoneWriteRefusedError as exc:
+                # The gate's first line, so the log alone names the cause.
+                line = next(iter(exc.decision.reason.splitlines()), "")
+                for pattern in _REDACTED_VALUES:
+                    line = pattern.sub("[REDACTED]", line)
                 _LOG.warning(
-                    "linear ticket write: done write refused (%s)",
-                    type(exc).__name__,
+                    "linear ticket write: done write refused ticket=%s "
+                    "correlation_id=%s lane=%s cause=%s",
+                    request.ticket_id,
+                    request.correlation_id,
+                    request.requested_by_lane,
+                    line[:500],
                 )
                 return failed(
                     "done_write_refused",

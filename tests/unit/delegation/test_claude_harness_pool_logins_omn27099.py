@@ -23,6 +23,9 @@ import pytest
 from omnimarket.models.overlay_documents.model_claude_harness_tiers_overlay import (
     ModelClaudeHarnessTier,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_token_reader import (
+    PoolTokenStoreReader,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_process_runner import (
     HandlerHarnessProcessRunner,
 )
@@ -59,10 +62,11 @@ class Environment:
         }
 
 
-class FakePool:
+class FakePool(PoolTokenStoreReader):
     """The store's pool logins, by label; records the labels read, never a value."""
 
     def __init__(self, tokens: dict[str, str], *, declared: bool = True) -> None:
+        super().__init__()
         self._tokens = tokens
         self._declared = declared
         self.read: list[str] = []

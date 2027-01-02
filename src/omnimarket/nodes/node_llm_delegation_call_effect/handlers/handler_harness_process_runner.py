@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import os
 import random
@@ -21,10 +20,12 @@ import signal
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from omnimarket.enums.enum_harness_login_reason import EnumHarnessLoginReason
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_factory,
+)
 from omnimarket.handlers.routing.harness_sign_in import this_host_short_name
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.models.delegation.delegation_attempt_lineage import endpoint_host
@@ -41,6 +42,9 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_token_reader import (
     PoolTokenStoreReader,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.codex_harness_policy import (
+    PACKAGE,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_codex_harness_attempt import (
     HandlerCodexHarnessAttempt,
 )
@@ -49,11 +53,13 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegatio
     HandlerClaudeGlmArguments,
     _agent_environment,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_claude_harness_receipt_request import (
+    ModelClaudeHarnessReceiptRequest,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_codex_harness_attempt import (
     ModelCodexHarnessRequest,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_harness_backend_call import (
-    HarnessExitCause,
     ModelHarnessRunReceipt,
 )
 from omnimarket.protocols.protocol_local_rung_dispatch import (
@@ -74,98 +80,6 @@ _POOL_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 _TIER_SETTINGS_DOCUMENT = "claude_harness_tiers"
 # A key or token the child would inherit is dropped from a login launch, so a login never bills a key.
 _INHERITED_PREFIX = "ANTHROPIC_"
-# A result record whose text says the subscription login is limited or absent: the next declared credential
-# is tried, or the call is refused by name.
-_LOGIN_UNUSABLE_MARKERS = (
-    "not logged in",
-    "please run /login",
-    "usage limit",
-    "limit reached",
-    "rate limit",
-    "session limit",
-    "credit balance",
-    # OMN-27099, measured 2026-12-16T04:15Z: a pool login whose organization turned off Claude Code on the subscription.
-    "disabled claude subscription access",
-)
-
-
-def _answering_model(record: dict[str, Any]) -> str | None:
-    """The model the result record reports it ran: its one ``modelUsage`` key, else the heaviest by output."""
-    usage = record.get("modelUsage")
-    if not isinstance(usage, dict) or not usage:
-        return None
-    if len(usage) == 1:
-        return str(next(iter(usage)))
-
-    def output(name: object) -> int:
-        row = usage[name]
-        value = row.get("outputTokens") if isinstance(row, dict) else None
-        return value if type(value) is int else 0
-
-    return str(max(usage, key=output))
-
-
-def _count(value: object) -> int | None:
-    return value if type(value) is int and value >= 0 else None
-
-
-def _result_record(stdout: str) -> dict[str, Any] | None:
-    """The ``result`` record of a ``claude -p --output-format json`` run, or ``None``."""
-    try:
-        loaded = json.loads(stdout)
-    except json.JSONDecodeError:
-        return None
-    records = loaded if isinstance(loaded, list) else [loaded]
-    found = [r for r in records if isinstance(r, dict) and r.get("type") == "result"]
-    return found[-1] if found else None
-
-
-def _claude_receipt(
-    stdout: str, *, code: int | None, started: float
-) -> ModelHarnessRunReceipt:
-    wall = time.monotonic() - started
-    record = _result_record(stdout)
-    if record is None:
-        failed: HarnessExitCause = "process_failed" if code else "invalid_output"
-        return ModelHarnessRunReceipt(
-            wall_seconds=wall, exit_cause=failed, exit_code=code
-        )
-    raw_usage = record.get("usage")
-    usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
-    cost: Decimal | None = None
-    reported = record.get("total_cost_usd")
-    if isinstance(reported, (int, float, str)) and not isinstance(reported, bool):
-        with contextlib.suppress(InvalidOperation, ValueError):
-            cost = Decimal(str(reported))
-            if cost < 0 or not cost.is_finite():
-                cost = None
-    answer = str(record.get("result", ""))
-    if record.get("is_error") and any(
-        marker in answer.lower() for marker in _LOGIN_UNUSABLE_MARKERS
-    ):
-        return ModelHarnessRunReceipt(
-            wall_seconds=wall,
-            exit_cause="not_logged_in",
-            exit_code=code,
-            detail="the login is limited or absent",
-        )
-    cause: HarnessExitCause = "completed"
-    if code:
-        cause = "process_failed"
-    elif record.get("is_error"):
-        cause = "turn_failed"
-    elif not answer.strip():
-        cause = "invalid_output"
-    return ModelHarnessRunReceipt(
-        answer=answer if cause == "completed" else "",
-        tokens_in=_count(usage.get("input_tokens")),
-        tokens_out=_count(usage.get("output_tokens")),
-        cost_usd=cost,
-        wall_seconds=wall,
-        exit_cause=cause,
-        exit_code=code,
-        model=_answering_model(record),
-    )
 
 
 def _ran_on_this_machine() -> str:
@@ -433,7 +347,9 @@ class HandlerHarnessProcessRunner:
                 reasons.append(reason)
                 tokens.append(EnumHarnessLoginReason(f"{leg}_{cause}"))
                 continue
-            receipt = await self._launch_claude(env, argv, prompt, timeout_seconds)
+            receipt = await self._launch_claude(
+                env, argv, prompt, timeout_seconds, glm=glm
+            )
             if receipt.exit_cause != "not_logged_in":
                 return receipt
             reasons.append(f"{mode}: {receipt.detail or 'login unusable'}")
@@ -493,7 +409,9 @@ class HandlerHarnessProcessRunner:
                 tokens.append(EnumHarnessLoginReason.POOL_LOGIN_ABSENT)
                 continue
             env[_POOL_TOKEN_ENV] = token
-            receipt = await self._launch_claude(env, argv, prompt, timeout_seconds)
+            receipt = await self._launch_claude(
+                env, argv, prompt, timeout_seconds, glm=False
+            )
             if receipt.exit_cause != "not_logged_in":
                 _LOG.info("claude harness: pool login %s ran the call", label)
                 return receipt
@@ -507,6 +425,8 @@ class HandlerHarnessProcessRunner:
         argv: list[str],
         prompt: str,
         timeout_seconds: float,
+        *,
+        glm: bool,
     ) -> ModelHarnessRunReceipt:
         started = time.monotonic()
         host = (
@@ -543,8 +463,14 @@ class HandlerHarnessProcessRunner:
                     exit_cause="timeout",
                     host=host,
                 )
-        receipt = _claude_receipt(
-            stdout.decode(errors="replace"), code=process.returncode, started=started
+        reader = packaged_factory(PACKAGE, "harness_backend_call", "receipt_factory")()
+        receipt: ModelHarnessRunReceipt = reader.handle(
+            ModelClaudeHarnessReceiptRequest(
+                stdout=stdout.decode(errors="replace"),
+                exit_code=process.returncode,
+                wall_seconds=time.monotonic() - started,
+                glm=glm,
+            )
         )
         return receipt.model_copy(update={"host": host})
 

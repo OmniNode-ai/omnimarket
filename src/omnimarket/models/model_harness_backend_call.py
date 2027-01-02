@@ -28,6 +28,7 @@ HarnessExitCause = Literal[
     "timeout",
     "launch_failed",
     "not_logged_in",
+    "provider_quota",
     "process_failed",
     "startup_refused",
     "turn_failed",
@@ -88,6 +89,9 @@ class ModelHarnessRunReceipt(BaseModel):
     detail: str = ""
     # OMN-22350: which credential legs gave no login, when the run ends not_logged_in.
     login_reasons: tuple[EnumHarnessLoginReason, ...] = ()
+    # OMN-24676: transient facts for quota policy. Never persist provider output.
+    quota_code: str | None = Field(default=None, repr=False, exclude=True)
+    quota_message: str | None = Field(default=None, repr=False, exclude=True)
 
 
 class ModelHarnessGateVerdict(BaseModel):

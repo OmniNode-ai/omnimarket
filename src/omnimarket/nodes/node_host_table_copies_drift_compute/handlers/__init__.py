@@ -5,13 +5,11 @@
 from .handler_host_table_copies_drift import (
     HandlerHostTableCopiesDrift,
     answer_command,
-    compare_copies,
     events_of,
 )
 
 __all__ = [
     "HandlerHostTableCopiesDrift",
     "answer_command",
-    "compare_copies",
     "events_of",
 ]

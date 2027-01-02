@@ -43,6 +43,9 @@ provider_listing:
   # The providers whose list anybody may read. `onex models refresh-prices` reads
   # them without a key; they are the ones that state prices (read 2026-12-30).
   public: [openrouter, opencode, opencode-go]
+  # How long a run in the cloud waits for the rows of the price table. Without them it
+  # is counted as before.
+  table_seconds: 5
   # Why such a list could not be renewed, in the words of that command.
   refused_words:
     empty: it names no model

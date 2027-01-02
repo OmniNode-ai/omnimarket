@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from pydantic import SecretStr
 
@@ -19,6 +20,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.models.provider_price_lists import (
+    ModelPriceTable,
     ModelProviderPriceListsRequest,
     ModelProviderPriceListsResult,
 )
@@ -61,7 +63,13 @@ class ProtocolProviderPriceLists(Protocol):
         model_name: str,
         *,
         models_dev_price: ModelsDevPriceLookup | None = None,
+        table: ModelPriceTable | None = None,
     ) -> tuple[tuple[Decimal, Decimal], str, str | None] | None: ...
+
+    async def prices_in_table(
+        self, count: Callable[[Callable[..., float | None]], object], db: Any
+    ) -> ModelPriceTable | None:
+        """The rows of the cloud's price table that the run of ``count`` needs, or None."""
 
     def listed_as_paid(self, provider: str, model_id: str) -> bool: ...
 
