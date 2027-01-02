@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC61"]
+delivers: ["AC68"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -133,6 +133,11 @@ requirements:
     acceptance:
       - id: "AC61"
         statement: "AC61: isolated: a proven build record can name a hold for a workload with a reason and an end time, and a hold past its end refuses the record -- falsifier: `uv run pytest tests -q -k proven_record_hold_expiry` fails when an expired hold is accepted"
+  - id: "req-omn28116-ac68"
+    statement: "a hand-built landing command is judged when the test builds it"
+    acceptance:
+      - id: "AC68"
+        statement: "AC68: isolated: a hand-built landing command in the tests is judged when the test builds it, not when the shared builder file is imported, so a test reached late in a long shard is not refused as stale -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_judgment_time_omn_28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -476,4 +481,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac61 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_record_hold_expiry.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac68-judgment-time"
+    description: >-
+      A landing command built by the shared test builder is judged when the test builds it, so a test reached late in a
+      long shard is not refused as stale. Test files only. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC68"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect/test_judgment_time_omn_28116.py -q --no-cov -p no:randomly"
         cwd: "."
