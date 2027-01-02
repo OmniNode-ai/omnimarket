@@ -39,7 +39,11 @@ def test_golden_the_contract_and_the_overlay_make_one_runtime() -> None:
     assert RT.policy.window_days == 14
     contract = yaml.safe_load(OWN_CONTRACT.read_text(encoding="utf-8"))
     assert contract["node_type"] == "effect"
-    assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
+    assert contract["event_bus"] == {
+        "subscribe_topics": [],
+        "publish_topics": [RT.history_projection.topic],
+    }
+    assert RT.history_projection.topic in contract["externally_consumed_topics"]
 
 
 def test_error_no_overlay_refuses_by_name_with_no_packaged_fallback(
