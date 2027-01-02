@@ -148,6 +148,55 @@ def _via_stamped(text: str, cell: str, via_cell: str) -> str:
     return "".join(out)
 
 
+def _delegated_cell_refusal(line: str) -> str | None:
+    """Refuse a TERMINAL naming pushed work that stands something in for delegated=
+    (OMN-28857): delegation=na (or na:...) whatever delegated= says, or a bare
+    lab=/glm= count with no delegated=. A pushed row with no delegation=, lab=/glm=
+    or delegated= is left to another check.
+
+    A row that closes another lane's CLAIM and the fallback written for a refused row are
+    not the writer's own code work. Only the words leading each pipe cell are read.
+    """
+    if grammar.governed_terminal_row(line) is None:
+        return None
+    cells: dict[str, str] = {}
+    for cell in line.split("|"):
+        for word in cell.split():
+            key, eq, value = word.partition("=")
+            if not eq or re.fullmatch(r"[A-Za-z_-]+", key) is None:
+                break
+            cells.setdefault(key, value)
+    if (
+        cells.get("closed-by") not in (None, "", cells.get("lane"))
+        or cells.get("outcome") == "ended-unrecorded"
+    ):
+        return None
+    pushed = any(
+        cells.get(key, "").lower() not in ("", "none", "n/a", "-")
+        for key in ("pr", "head", "squash")
+    ) or cells.get("worktree", "").startswith(("kept:", "pinned-removed:"))
+    if not pushed:
+        return None
+    delegation = cells.get("delegation", "")
+    if delegation == "na" or delegation.startswith("na:"):
+        return (
+            "TERMINAL names a pr=, pushed head= or worktree with commits and delegation=na, "
+            "which does not stand in (OMN-28857): remove delegation=na and close with "
+            "delegated=<n> runs=<ids> or delegated=0 "
+            "delegation_reason=<why from the closed list>"
+        )
+    if cells.get("delegated", "").strip(" ,;."):
+        return None
+    if "lab" in cells or "glm" in cells:
+        return (
+            "TERMINAL names a pr=, pushed head= or worktree with commits but no delegated= "
+            "cell, and lab=/glm= counts do not stand in (OMN-28857): close with "
+            "delegated=<n> runs=<ids> or delegated=0 "
+            "delegation_reason=<why from the closed list>"
+        )
+    return None
+
+
 class HandlerWorkLedgerAppendEffect:
     def __init__(
         self,
@@ -374,6 +423,14 @@ class HandlerWorkLedgerAppendEffect:
                     EnumWorkLedgerAppendStatus.REFUSED,
                     65,
                     f"row {row_number}: {running_refusal}",
+                )
+            # OMN-28857: a code lane's TERMINAL needs its delegated= cell, in both modes.
+            cell_refusal = _delegated_cell_refusal(line)
+            if cell_refusal is not None:
+                return receipt(
+                    EnumWorkLedgerAppendStatus.REFUSED,
+                    65,
+                    f"row {row_number}: {cell_refusal}",
                 )
         # OMN-28426: a test fixture row is refused before the lock (the rule is its own module).
         fixture_refusal = fixture_row_refusal(
