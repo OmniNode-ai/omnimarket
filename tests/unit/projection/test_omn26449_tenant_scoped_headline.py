@@ -222,6 +222,7 @@ def test_a_store_without_a_tenant_column_reads_every_row(tmp_path: Path) -> None
         ]
         for name in views:
             conn.execute(f'DROP VIEW "{name}"')
+        conn.execute("DROP INDEX ux_delegation_events_tenant_correlation")
         conn.execute("ALTER TABLE delegation_events DROP COLUMN tenant_id")
         conn.commit()
     finally:

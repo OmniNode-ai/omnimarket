@@ -204,7 +204,7 @@ def _seed_terminal(mock_db: AsyncMock, correlation_id: str) -> None:
 
     async def execute(sql: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         if sql.startswith("SELECT * FROM delegation_events"):
-            assert args == (correlation_id,)
+            assert args == (correlation_id, terminal["tenant_id"])  # the row key
             assert kwargs["tenant"] == terminal["tenant_id"]
             return [dict(terminal)]
         if sql.startswith("INSERT INTO delegation_events"):

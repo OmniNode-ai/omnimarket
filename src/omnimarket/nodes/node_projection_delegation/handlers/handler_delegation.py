@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from omnibase_core.models.delegation.wire import ModelPremiumCounterfactual
 from omnibase_core.models.projection.model_upsert_plan import build_upsert_plan
@@ -84,6 +84,8 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_tic
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     AGGREGATE_READ_RELATIONS,
+    DELEGATION_KEY_COLUMNS,
+    HandlerProjectionDelegation,
     ModelProjectionTaskDelegatedEvent,
     _canonical_result_to_task_delegated_payload,
     _deciding_rung_stop_reason,
@@ -263,11 +265,12 @@ SNAPSHOT_TENANT_COLUMN = "tenant_id"
 SNAPSHOT_AGGREGATE_KEY = (SNAPSHOT_GRAIN_COLUMN, SNAPSHOT_TENANT_COLUMN)
 
 #: The compaction key of the PER-ROW delegation exposure (OMN-18140). It is the
-#: same column ``delegation_events``' own upsert conflicts on, deliberately: a
+#: same columns ``delegation_events``' own upsert conflicts on, deliberately: a
 #: snapshot key that disagreed with the table's uniqueness would either collapse
 #: two rows onto one cache entry or leave a superseded row that compaction can
 #: never reclaim.
-_DELEGATION_ROW_KEY: Final[str] = "correlation_id"
+#: OMN-28615: the row is one run of one tenant, so the key is the pair.
+_DELEGATION_ROW_KEY: Final[str] = ",".join(DELEGATION_KEY_COLUMNS)
 
 _DELEGATION_MONEY_COLUMNS: Final[frozenset[str]] = frozenset(
     {"cost_usd", "cost_savings_usd", "budget_headroom_consumed_usd"}
@@ -529,8 +532,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         this exposure servable from the delegation write site is that its
         compaction key IS that table's upsert conflict key.
         """
-        return exposure.table == self._table_delegation and exposure.key_columns == (
-            _DELEGATION_ROW_KEY,
+        return exposure.table == self._table_delegation and (
+            exposure.key_columns == DELEGATION_KEY_COLUMNS
         )
 
     def _resolve_row_exposures(
@@ -644,7 +647,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 exposure,
                 op="upsert",
                 row=row,
-                source_event_id=str(row.get(_DELEGATION_ROW_KEY) or meta.fallback_id),
+                source_event_id=str(row.get("correlation_id") or meta.fallback_id),
                 source_topic=meta.topic,
                 source_partition=meta.partition,
                 source_offset=meta.offset,
@@ -1003,12 +1006,10 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             str(event.correlation_id),
             tenant=probe_tenant,
         )
-        attributions = {
-            str(candidate["tenant_id"]).strip()
-            for candidate in attribution_rows or []
-            if isinstance(candidate.get("tenant_id"), str | UUID)
-            and str(candidate["tenant_id"]).strip()
-        }
+        attributions = HandlerProjectionDelegation.judge_verdict_attributions(
+            attribution_rows,
+            probe_tenant if envelope_tenant_identity(data) else None,
+        )
         if len(attributions) != 1:
             return await self._route_malformed_to_dlq(
                 data,
@@ -1230,11 +1231,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # ``score_source`` on a row its terminal already wrote. The probe runs
         # under the SAME tenant the write uses (OMN-15919 / OMN-17422).
         correlation_id = str(event.correlation_id)
-        existing = await self.db.execute(
-            f"SELECT * FROM {self._table_delegation} WHERE correlation_id = $1",
-            correlation_id,
-            tenant=write_tenant,
-        )
+        existing = await self._stored_tenant_run(correlation_id, write_tenant)
         fill = rung_verdict_fill(
             dict(existing[0]) if existing else None,
             {"score_source": event.score_source or None},
@@ -1531,6 +1528,13 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             self._last_delegation_write_tenant = tenant
         return written
 
+    async def _stored_tenant_run(self, run: str, tenant: str) -> list[dict[str, Any]]:
+        """The stored row of one tenant's run, named by the pair and read under it."""
+        pair = f"{self._table_delegation} WHERE correlation_id = $1 AND tenant_id = $2"
+        return await self.db.execute(
+            f"SELECT * FROM {pair}", run, tenant, tenant=tenant
+        )
+
     async def _preserve_existing_evidence_async(self, row: dict[str, object]) -> bool:
         """Async port of ``handler_projection_delegation._preserve_existing_evidence``.
 
@@ -1548,14 +1552,9 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # write will use (resolved from this row, mirroring _dynamic_upsert's
         # own resolution) -- otherwise an RLS-enforced writer role never sees
         # the very row it is about to merge evidence from/into.
-        tenant = resolve_write_tenant(
-            row.get("tenant_id"), table=self._table_delegation
-        )
-        existing_rows = await self.db.execute(
-            f"SELECT * FROM {self._table_delegation} WHERE correlation_id = $1",
-            str(correlation_id),
-            tenant=tenant,
-        )
+        table = self._table_delegation
+        tenant = resolve_write_tenant(row.get("tenant_id"), table=table)
+        existing_rows = await self._stored_tenant_run(str(correlation_id), tenant)
         if not existing_rows:
             # OMN-19448: same first-write reconcile as the sync writer.
             _settle_first_write(row)

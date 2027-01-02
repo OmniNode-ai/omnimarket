@@ -5596,6 +5596,7 @@
       "indexes": [
         "idx_delegation_events_caller_lane",
         "idx_delegation_events_context_pack_hash",
+        "idx_delegation_events_correlation_id",
         "idx_delegation_events_created_at",
         "idx_delegation_events_delegated_to",
         "idx_delegation_events_parent_correlation_id",
@@ -5607,13 +5608,15 @@
         "idx_delegation_events_ticket_id",
         "idx_delegation_events_timestamp",
         "idx_delegation_events_tokens_total",
-        "idx_delegation_events_written_at"
+        "idx_delegation_events_written_at",
+        "ux_delegation_events_tenant_correlation"
       ],
       "internal_tenant_column_transform": null,
       "keys": [
         "PRIMARY KEY (id)",
         "UNIQUE (correlation_id)",
-        "UNIQUE INDEX idx_delegation_events_projection_cursor"
+        "UNIQUE INDEX idx_delegation_events_projection_cursor",
+        "UNIQUE INDEX ux_delegation_events_tenant_correlation"
       ],
       "kind": "table",
       "migration_root": "src/omnimarket/nodes",

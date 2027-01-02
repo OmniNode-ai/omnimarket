@@ -38,7 +38,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
     DelegationProjectionRunner,
 )
 from omnimarket.projection.runner import MessageMeta
-from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
+from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG, HOUSE_TENANT_UUID
 from tests.helpers.isolated_schema_sql import for_isolated_schema
 from tests.test_omn15909_real_postgres_projection_write_path_gate import (
     _real_delegation_completed_payload,
@@ -268,14 +268,13 @@ async def _assert_force_rls_premises(
 @pytest.mark.integration
 @pytest.mark.asyncio
 class TestDelegationCompletedSameCorrelationUnderForceRls:
-    async def test_red_cross_tenant_terminal_update_is_refused_by_policy(
+    async def test_a_second_tenant_with_the_same_run_number_writes_its_own_row(
         self, local_postgres: _LocalPostgres
     ) -> None:
-        """A valid but different producer tenant cannot update beta's row.
+        """OMN-28615: the row key is (tenant_id, correlation_id).
 
-        This is the required policy positive control.  It demonstrates the
-        exact ``USING`` boundary without claiming the retained event had this
-        shape; the green control below is the canonical same-tenant path.
+        A terminal of another tenant with beta's run number lands as that
+        tenant's own row, and beta's row is left as it was.
         """
         async with _rls_enforced_local_runner(local_postgres) as (
             runner,
@@ -286,19 +285,37 @@ class TestDelegationCompletedSameCorrelationUnderForceRls:
             await _assert_force_rls_premises(admin, schema, writer_role)
             correlation_id = str(uuid4())
             await _seed_beta_delegation_row(admin, correlation_id)
+            select = (
+                "SELECT * FROM delegation_events "
+                "WHERE correlation_id = $1 AND tenant_id = $2::uuid"
+            )
+            async with admin.transaction():
+                await admin.execute(
+                    "SELECT set_config('app.tenant_id', $1, true)", _BETA_TENANT_UUID
+                )
+                before = await admin.fetchrow(select, correlation_id, _BETA_TENANT_UUID)
             payload = _real_delegation_completed_payload(
                 correlation_id=correlation_id,
                 tenant_id=HOUSE_TENANT_SLUG,
             )
 
-            with pytest.raises(asyncpg.PostgresError) as excinfo:
-                await runner._project_delegation_terminal_result(
-                    payload,
-                    MessageMeta(partition=0, offset=267, fallback_id=correlation_id),
-                )
+            assert await runner._project_delegation_terminal_result(
+                payload,
+                MessageMeta(partition=0, offset=267, fallback_id=correlation_id),
+            )
 
-            assert excinfo.value.sqlstate == "42501"
-            assert "row-level security policy" in str(excinfo.value)
+            for tenant, expected in (
+                (_BETA_TENANT_UUID, before),
+                (str(HOUSE_TENANT_UUID), None),
+            ):
+                async with admin.transaction():
+                    await admin.execute(
+                        "SELECT set_config('app.tenant_id', $1, true)", tenant
+                    )
+                    row = await admin.fetchrow(select, correlation_id, tenant)
+                assert row is not None
+                if expected is not None:
+                    assert dict(row) == dict(expected)
 
     async def test_green_same_tenant_terminal_update_preserves_scope(
         self, local_postgres: _LocalPostgres

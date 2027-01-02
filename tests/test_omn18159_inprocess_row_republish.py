@@ -394,7 +394,7 @@ class TestTheRunnerRemainsTheOtherProducer:
         publisher = RecordingPublisher()
         _drive(_handler(publisher), "terminal", InmemoryDatabaseAdapter())
         delta = next(m for m in publisher.messages if m.topic == DECISIONS_TOPIC)
-        assert handler_delegation._DELEGATION_ROW_KEY == "correlation_id"
+        assert handler_delegation._DELEGATION_ROW_KEY == "tenant_id,correlation_id"
         assert CORRELATION_ID in delta.key.decode()
 
 

@@ -232,7 +232,7 @@ class TestTheRecordedTenantIsStillHonoured:
 
         async def execute(sql: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
             assert sql.startswith("SELECT * FROM delegation_events")
-            assert args == (correlation_id,)
+            assert args == (correlation_id, _SUBMITTING_TENANT)  # the row key
             assert kwargs["tenant"] == _SUBMITTING_TENANT
             return [dict(terminal)]
 

@@ -261,7 +261,7 @@ class TestTheExposureLeg4ReadsIsDeclaredCorrectly:
         """A snapshot key that disagreed with the table's uniqueness would
         either collapse two rows onto one cache entry or strand a superseded
         row that compaction can never reclaim."""
-        assert _row_exposure().key_columns == ("correlation_id",)
+        assert _row_exposure().key_columns == ("tenant_id", "correlation_id")
 
     def test_freshness_and_ordering_use_the_write_timestamp(self) -> None:
         """``created_at`` is fixed at first INSERT and is not refreshed by the
@@ -276,7 +276,7 @@ class TestTheExposureLeg4ReadsIsDeclaredCorrectly:
         cost_usd, so it is bus-backed (not a 503) AND tenant-scoped."""
         exposure = _exposure_for(_TRACE_TOPIC)
         assert exposure.bus_backed is True
-        assert exposure.key_columns == ("correlation_id",)
+        assert exposure.key_columns == ("tenant_id", "correlation_id")
         assert exposure.tenant_column == "tenant_id"
         assert exposure.tenant_scoped is True
         assert "tenant_id" in exposure.columns

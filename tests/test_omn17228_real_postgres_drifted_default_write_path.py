@@ -363,7 +363,7 @@ class TestTheVerdictLandsOnTheDriftedLane:
                     "INSERT INTO delegation_events "
                     "(correlation_id, timestamp, task_type, delegated_to, tenant_id) "
                     "VALUES ($1, $2, 'code-review', 'glm-5.2', $3::uuid) "
-                    "ON CONFLICT (correlation_id) DO UPDATE SET "
+                    "ON CONFLICT (tenant_id, correlation_id) DO UPDATE SET "
                     "task_type = EXCLUDED.task_type, "
                     "delegated_to = EXCLUDED.delegated_to",
                     correlation_id,
