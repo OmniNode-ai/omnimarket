@@ -1,0 +1,23 @@
+name: node_handler_exercise_verdict_compute
+version: "1.0.0"
+description: "Pass rule of the generated handler exercise: one verdict per expected dispatch"
+omnibase_core_compat: ">=0.42.0,<0.43.0"
+entry_points:
+  onex.nodes:
+    node_handler_exercise_verdict_compute: "omnimarket.nodes.node_handler_exercise_verdict_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: pure
+dependencies:
+  - "omnibase_core>=0.42.0,<0.43.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "handler-exercise", "pass-rule", "pure"]
+pack: "pipeline"
+display_name: "Handler Exercise Verdict Compute"
+node_role: "compute"
