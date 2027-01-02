@@ -104,7 +104,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
     LiveWriteRefusedError,
     decide_live_write,
-    read_live_write_approval,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
     count_answered,
@@ -119,6 +118,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requireme
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    StrictApprovalReader,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
@@ -127,14 +129,18 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelChangeContainment,
     ModelCheckResult,
     ModelCloseoutRuling,
+    ModelCloseReady,
+    ModelCloseReport,
     ModelLiveApprovalReading,
     ModelLiveWriteDecision,
     ModelLiveWriteRequest,
     ModelMergedChange,
     ModelSprintCloserLimits,
     ModelSprintCloserPlan,
+    ModelStrictApprovalReadRequest,
     ModelTicketChoice,
     ModelTicketChoiceRequest,
+    ModelTicketDecision,
     ModelTicketEvidence,
     ModelTicketListRead,
     ModelTicketListReadRequest,
@@ -551,8 +557,13 @@ class BusTicketCall:
     # The stored ticket call time; None until a run has read it.
     timeout_seconds: float | None = None
     call: ProtocolTicketWriteCall | None = None
-    # Reads the stored approval; asked anew for every write.
-    approval: Callable[[], ModelLiveApprovalReading] = read_live_write_approval
+    # Reads the stored approval; asked anew for every write, never below a revision it has seen.
+    approval: Callable[[], ModelLiveApprovalReading] = field(
+        default_factory=StrictApprovalReader
+    )
+    # True in the closer as it runs: this caller then sends no write at all, only the claim's dispatch does
+    # (OMN-28562).
+    claim_required: bool = False
 
     def _write_decision(
         self, request: ModelTicketWriteRequest
@@ -564,13 +575,17 @@ class BusTicketCall:
             ModelLiveWriteRequest(
                 dry_run=False,
                 ticket_id=request.ticket_id or "",
-                approval=self.approval(),
+                # With no claim the write is refused whatever the approval says, so none is read for it.
+                approval=None if self.claim_required else self.approval(),
+                claim_required=self.claim_required,
             )
         )
 
-    def _call(self) -> ProtocolTicketWriteCall:
+    def publisher(self) -> ProtocolTicketWriteCall:
         if self.call is not None:
             return self.call
+        if not self.bus_lane:
+            raise RuntimeError(LANE_UNSET)
         if self.timeout_seconds is None:
             raise RuntimeError(f"the ticket call time of {LIMITS_RECORD} was not read")
         return bus_ticket_call(bus_lane=self.bus_lane, timeout_s=self.timeout_seconds)
@@ -588,7 +603,7 @@ class BusTicketCall:
             raise LiveWriteRefusedError(decision)
         try:
             try:
-                terminal = self._call()(request)
+                terminal = self.publisher()(request)
             except TicketBusCallError as exc:
                 # The bus call chains a TimeoutError when the request went out and nothing answered.
                 if request.operation.value != "transition" or not isinstance(
@@ -603,7 +618,7 @@ class BusTicketCall:
                 logger.warning(
                     "%s transition: no_terminal, retrying once", request.ticket_id
                 )
-                terminal = self._call()(
+                terminal = self.publisher()(
                     request.model_copy(update={"correlation_id": uuid.uuid4()})
                 )
         except TicketBusCallError as exc:
@@ -621,6 +636,58 @@ class BusTicketCall:
                 f"{body.get('finding_codes')}"
             )
         return cast(dict[str, object], body["result"])
+
+
+# The one variable a command reads its bus lane from. It has no default (OMN-28562).
+BUS_LANE_ENV = "ONEX_SPRINT_CLOSER_BUS_LANE"
+LANE_UNSET = f"the bus lane was not read: {BUS_LANE_ENV} is unset or empty"
+# A live run that no claim started: nothing of any ticket is read for it.
+LIVE_RUN_WITHOUT_CLAIM = (
+    "no claim: a live close is close-once, one ticket under one claim"
+)
+
+
+def closer_ticket_call(
+    bus_lane: str, approval: Callable[[], ModelLiveApprovalReading] | None = None
+) -> BusTicketCall:
+    """The one construction of the ticket call the closer runs with: it sends no write without a claim."""
+    return BusTicketCall(
+        bus_lane=bus_lane,
+        approval=approval or StrictApprovalReader(bus_lane=bus_lane),
+        claim_required=True,
+    )
+
+
+def ticket_payload(
+    operation: str, ticket_id: str, **fields: object
+) -> dict[str, object]:
+    """One ticket write node request, with the key a repeated delivery of it is known by."""
+    digest = hashlib.sha256(
+        json.dumps(fields, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    return {
+        "operation": operation,
+        "ticket_id": ticket_id,
+        "idempotency_key": f"{ticket_id}:{operation}:{digest}",
+        **fields,
+    }
+
+
+# The marker of one state directory: a verdict recorded elsewhere is not the one the worker reads.
+VERDICT_HOME_FILE = "verdict_home_id"
+
+
+def verdict_home_id(state_dir: Path) -> str:
+    """The id of ``state_dir``, made once; the link is atomic, so no reader sees a half written one."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    path = state_dir / VERDICT_HOME_FILE
+    if not path.exists():
+        made = state_dir / f".{VERDICT_HOME_FILE}.{uuid.uuid4().hex}"
+        made.write_text(uuid.uuid4().hex, encoding="utf-8")
+        with contextlib.suppress(FileExistsError):
+            os.link(made, path)
+        made.unlink()
+    return path.read_text(encoding="utf-8")
 
 
 @dataclass
@@ -641,17 +708,7 @@ class LinearTicketNode:
     def _request(
         self, operation: str, ticket_id: str, **fields: object
     ) -> dict[str, object]:
-        digest = hashlib.sha256(
-            json.dumps(fields, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:16]
-        return self.run(
-            {
-                "operation": operation,
-                "ticket_id": ticket_id,
-                "idempotency_key": f"{ticket_id}:{operation}:{digest}",
-                **fields,
-            }
-        )
+        return self.run(ticket_payload(operation, ticket_id, **fields))
 
     def _comments(self) -> dict[str, str]:
         path = self.state_dir / STATE_FILE
@@ -836,6 +893,8 @@ class LiveSprintCloserSources:
     # In the shared sources: the limits of the latest started run, read by the worker's slot width only. In an
     # activity's copy: the limits that activity enforces. None until read.
     limits: ModelSprintCloserRunLimits | None = None
+    # The bus lane the command read; empty when the variable is unset or blank.
+    bus_lane: str = ""
     # Orders run starts, so the one that began last holds ``limits`` whatever order their reads end in.
     _start_lock: threading.Lock = field(
         default_factory=threading.Lock, repr=False, compare=False
@@ -1009,6 +1068,16 @@ class LiveSprintCloserSources:
         # A plan with no limits reads the process's earlier answer: it is not a run's start, and unread limits refuse here.
         if plan.limits is None:
             self.limits_reader(False)
+        # A caller that writes only under a claim reads no ticket for a live run that holds none (OMN-28562).
+        # A stand-in ticket node has no caller to ask; the closer's own always has one.
+        caller = getattr(self.linear, "run", None)
+        if (
+            not plan.dry_run
+            and plan.claim is None
+            and isinstance(caller, BusTicketCall)
+            and caller.claim_required
+        ):
+            return ModelTicketSelection(list_unread=LIVE_RUN_WITHOUT_CLAIM)
         if plan.ticket_ids:
             return ModelTicketSelection(ticket_ids=plan.ticket_ids)
         if (
@@ -1181,6 +1250,7 @@ class LiveSprintCloserSources:
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
         """Read, judge and write one ticket with these sources' own limits: ``run_ticket`` calls it on its copy."""
+        claim = None if plan.dry_run else plan.claim
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
         order = self._run_order(plan)
@@ -1215,6 +1285,9 @@ class LiveSprintCloserSources:
                 action=EnumCloserAction.NO_CHANGE,
                 missing=(f"already {issue.state}",),
                 dry_run=plan.dry_run,
+                close_report=None
+                if claim is None
+                else ModelCloseReport(observed_done=issue.state == "Done"),
             )
         unread_reason = _unread_reason(reading)
         if unread_reason:
@@ -1280,7 +1353,27 @@ class LiveSprintCloserSources:
         state_set: str | None = None
         unread_back: str | None = None
         refused: ModelLiveWriteDecision | None = None
-        if not plan.dry_run:
+        ready: ModelCloseReady | None = None
+        report: ModelCloseReport | None = None
+        if claim is not None and not plan.dry_run:
+            # A claimed run writes nothing: it says whether the ticket may close, and the starter's dispatch sends.
+            now_read = self.linear.read_issue(ticket_id)
+            current = now_read.state
+            held_back = _not_ready_reason(decision, ruling, ticket_id, issue, now_read)
+            report = ModelCloseReport(
+                observed_done=current == "Done", detail=held_back or ""
+            )
+            if held_back is None and ruling is not None:
+                ready = ModelCloseReady(
+                    ticket_id=ticket_id,
+                    ticket_state=current,
+                    expected=issue.read.judged if issue.read else None,
+                    assignee=name or "",
+                    evidence_head=contract_ref or "",
+                    verdict=ruling.verdict,
+                    verdict_home=verdict_home_id(self.linear.state_dir),
+                )
+        elif not plan.dry_run:
             comment = decision.comment
             try:
                 if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
@@ -1300,6 +1393,8 @@ class LiveSprintCloserSources:
                 refused = exc.decision
                 logger.warning("%s", refused.detail)
         return ModelTicketOutcome(
+            close_ready=ready,
+            close_report=report,
             ticket_id=ticket_id,
             assignee=name,
             verdict=decision.eligibility.verdict,
@@ -1315,6 +1410,44 @@ class LiveSprintCloserSources:
             write_refusal=None if refused is None else refused.refusal,
             write_refusal_detail=None if refused is None else refused.detail,
         )
+
+
+def _not_ready_reason(
+    decision: ModelTicketDecision,
+    ruling: ModelCloseoutRuling | None,
+    ticket_id: str,
+    judged: LinearIssue,
+    now_read: LinearIssue,
+) -> str | None:
+    """What holds a claimed run back from "ready"; None when nothing does.
+
+    The one condition of the ready answer and its report. It permits no write: the dispatch checks the claim.
+    """
+    judged_state, judged_assignee = judged.state, judged.assignee
+    if now_read.state == "Done":
+        return "not ready: the ticket reads Done already"
+    if decision.action is EnumCloserAction.COMMENT_EVIDENCE:
+        who = f"assigned to {judged_assignee}" if judged_assignee else "not assigned"
+        return f"not ready: the ticket is {who}, so its state is not the closer's"
+    if decision.action is not EnumCloserAction.SET_DONE or not (
+        ruling is not None and ruling.may_close
+    ):
+        missing = "; ".join(decision.eligibility.missing)
+        return f"not ready: the ticket is held: {missing}"[:300]
+    if not now_read.state or now_read.state != judged_state:
+        return (
+            f"not ready: the ticket was judged in state {judged_state or 'unread'}"
+            f" and now reads {now_read.state or 'unread'}"
+        )
+    if now_read.assignee != judged_assignee:
+        return "not ready: the ticket was reassigned after it was judged"
+    if judged.identifier != ticket_id or now_read.identifier != ticket_id:
+        return "not ready: a read names a different ticket from the one being judged"
+    if judged.read is None or judged.read.judged is None:
+        return "not ready: the judged ticket evidence is missing"
+    if now_read.read is None or now_read.read.judged != judged.read.judged:
+        return "not ready: the judged ticket evidence changed or could not be read"
+    return None
 
 
 def readings_owed_held_reason(dry_run: bool) -> str | None:
@@ -1417,6 +1550,8 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    approval_read: Callable[[ModelStrictApprovalReadRequest], ModelLiveApprovalReading]
+    | None = None,
     running: tuple[Any, ...] | None = None,
     ticket_list: ProtocolTicketListRead | None = None,
     ticket_choice: ProtocolTicketChoice | None = None,
@@ -1517,10 +1652,17 @@ def live_sources_from_env(
         )
         return receipts, requests
 
+    # The one lane of this command: the approval's read and the ticket call get this value (OMN-28562).
+    approval = (
+        None
+        if approval_read is None
+        else StrictApprovalReader(approval_read, bus_lane=bus_lane)
+    )
     sources = LiveSprintCloserSources(
         recorded_runs=read_runs,
         readings_owed_publisher=publish_owed,
-        linear=LinearTicketNode(BusTicketCall(), state_dir),
+        linear=LinearTicketNode(closer_ticket_call(bus_lane, approval), state_dir),
+        bus_lane=bus_lane,
         dod=DodVerifyCall(
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),

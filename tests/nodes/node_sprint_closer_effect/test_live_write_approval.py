@@ -66,7 +66,7 @@ class Store:
             raise ConnectionError("no answer")
         if self.document is None:
             return None
-        return {"document": self.document}
+        return {"document": self.document, "revision": 1}
 
     def withdraw(self) -> None:
         self.document = None
@@ -440,6 +440,7 @@ def test_owner_list_that_matches_nobody_is_refused_from_the_command_line(
     why: str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A refused command reads no limit or list and reaches no schedule or signal; an accepted one reaches its own."""
     reached: list[str] = []
@@ -460,7 +461,17 @@ def test_owner_list_that_matches_nobody_is_refused_from_the_command_line(
     monkeypatch.setenv(str(load_config()["owner_assignees_env"]), owners)
     command, accepted = COMMANDS[verb]
     argv = [*command, "--omni-home", str(tmp_path), *(["--live"] if live else [])]
-    if why is None:
+    if live and verb != "run-once":
+        # A live schedule or seen-running is refused from the arguments, before the owner list is judged (OMN-28562).
+        with pytest.raises(SystemExit) as ended:
+            runtime_sprint_closer.main(argv)
+        assert ended.value.code == 2
+        assert (
+            f"{verb} takes no --live: a live close is close-once, one ticket under one claim"
+            in capsys.readouterr().err
+        )
+        assert reached == []
+    elif why is None:
         assert runtime_sprint_closer.main(argv) == 0
         assert reached == accepted
     else:

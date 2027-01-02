@@ -3,7 +3,7 @@
 """Whether a live run may write for a ticket (OMN-28496), and how the closer reads a stored record (OMN-28333).
 
 A live run writes only for a ticket the stored approval names. The decision is one pure function; the reader reads the
-record again for every write, from the settings store only, so a withdrawn approval stops the next write.
+record again for every write, strictly (``sprint_closer_strict_approval``), so a withdrawn approval stops the next write.
 """
 
 from __future__ import annotations
@@ -16,30 +16,30 @@ from typing import TYPE_CHECKING
 import yaml
 from pydantic import BaseModel
 
-from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
 )
-from omnimarket.handlers.overlay_store.overlay_errors import (
-    NodeOverlayError,
-    NodeOverlayNotFoundError,
-)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
     read_fresh_snapshot_overlay,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    CLAIM_POINT,
+    DECISION_POINT,
+    SETTING_ID,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    EnumApprovalEntryState,
     EnumLiveWriteRefusal,
+    ModelCloseClaim,
     ModelLiveApprovalReading,
     ModelLiveWriteDecision,
     ModelLiveWriteRequest,
-    ModelSprintCloserLiveApproval,
 )
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
-
-SETTING_ID = "sprint_closer_live_approval"
 
 
 class LiveWriteRefusedError(RuntimeError):
@@ -92,29 +92,50 @@ def read_stored[ModelT: BaseModel](
         return None
 
 
-def read_live_write_approval() -> ModelLiveApprovalReading:
-    """One read of the stored approval, from the settings store only: a host's copy could hold a withdrawn one."""
-    try:
-        store = customer_path_settings.declared_store_from_inputs(SETTING_ID)
-        if store is None:
-            return ModelLiveApprovalReading(
-                unread_reason="no settings store is declared"
-            )
-        record = customer_path_settings.load_store_setting(
-            SETTING_ID, ModelSprintCloserLiveApproval, store=store
+def claim_hold_refusal(
+    approval: ModelLiveApprovalReading,
+    claim: ModelCloseClaim,
+    ticket_id: str,
+    now: datetime,
+) -> tuple[EnumLiveWriteRefusal, str] | None:
+    """Why ``claim`` does not let this ticket's request out now, or None when the held record still is this claim."""
+    if approval.unread_reason is not None or approval.approved_ticket_ids is None:
+        return EnumLiveWriteRefusal.CLAIM_NOT_HELD, "the approval was not read"
+    if claim.ticket_id != ticket_id:
+        return EnumLiveWriteRefusal.CLAIM_NOT_HELD, "the claim names another ticket"
+    if ticket_id not in approval.approved_ticket_ids:
+        return EnumLiveWriteRefusal.CLAIM_NOT_HELD, "the approval was withdrawn"
+    held = approval.entries.get(ticket_id)
+    if held is None or held.state is not EnumApprovalEntryState.CLAIMED:
+        state = "no entry" if held is None else held.state.value
+        return EnumLiveWriteRefusal.CLAIM_NOT_HELD, f"the held entry is {state}"
+    if not held.claim_unsent:
+        sent = "none" if held.request is None else held.request.value
+        return (
+            EnumLiveWriteRefusal.CLAIM_NOT_HELD,
+            f"the held claim's request is {sent}",
         )
-    except NodeOverlayNotFoundError:
-        return ModelLiveApprovalReading()
-    except Exception as exc:  # anything else is one fact: the approval was not read
-        return ModelLiveApprovalReading(
-            unread_reason=f"{type(exc).__name__}: {exc}"[:300]
-        )
-    return ModelLiveApprovalReading(approved_ticket_ids=record.approved_ticket_ids)
+    if (
+        held.claim_write_id,
+        held.run_id,
+        held.grant_revision,
+        held.valid_until,
+    ) != (claim.write_id, claim.run_id, claim.grant_revision, claim.valid_until):
+        return EnumLiveWriteRefusal.CLAIM_NOT_HELD, "the held claim is another one"
+    if now >= held.valid_until:
+        return EnumLiveWriteRefusal.CLAIM_EXPIRED, "the claim has expired"
+    return None
 
 
 def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
     if request.dry_run:
         return ModelLiveWriteDecision(write=False, refusal=None, detail="")
+    if request.claim_required:
+        return ModelLiveWriteDecision(
+            write=False,
+            refusal=EnumLiveWriteRefusal.NO_CLAIM,
+            detail=f"{request.ticket_id}: a live close sends only through the claim's dispatch",
+        )
     if request.approval is None or request.approval.unread_reason is not None:
         reason = (
             request.approval.unread_reason if request.approval is not None else None
@@ -130,7 +151,10 @@ def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
         return ModelLiveWriteDecision(
             write=False,
             refusal=EnumLiveWriteRefusal.NO_APPROVAL,
-            detail=f"{request.ticket_id}: no approval record in {SETTING_ID}",
+            detail=(
+                f"{request.ticket_id}: no approval record in {SETTING_ID}. Before one is stored: {DECISION_POINT}; "
+                f"{CLAIM_POINT}."
+            ),
         )
     if not approval.approved_ticket_ids:
         return ModelLiveWriteDecision(

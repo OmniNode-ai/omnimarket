@@ -69,7 +69,10 @@ def test_wrong_task_queue_fails(tmp_path: Path) -> None:
 def test_lost_cli_verb_fails(tmp_path: Path) -> None:
     root = _copy(tmp_path)
     path = root / CLI
-    path.write_text(path.read_text().replace('"seen-running", ', ""))
+    text = path.read_text()
+    planted = text.replace('"seen-running",', "")
+    assert planted != text, "the verb was not found, so nothing was planted"
+    path.write_text(planted)
     assert any("seen-running" in v for v in find_violations(root))
 
 

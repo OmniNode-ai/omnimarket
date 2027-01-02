@@ -16,6 +16,8 @@ A request that names ``remove`` deletes the value at the declared key instead: t
 validation and audit row, and a write whose ``removed_paths`` makes the store drop the operator mark, so the next load
 fills the setting from the overlay home again (OMN-26495). A key that holds no value, and a removal the overlay's model
 refuses, are refused like any other set.
+A key the contract marks ``revision_required`` is set or removed only with ``expected_revision``: without it the
+request is refused before any read (OMN-28562).
 A key the contract does not declare for that overlay, a value the overlay's model refuses, an overlay the store does not
 hold and a live record too old to trust are each refused with a typed error before anything is published.
 """
@@ -96,6 +98,10 @@ class SettingNotStoredError(OverlaySettingSetRefusedError):
 
 class LiveRecordStaleError(OverlaySettingSetRefusedError):
     """The live record read is older than the bound: a read that did not reach the newest record."""
+
+
+class SettingRevisionRequiredError(OverlaySettingSetRefusedError):
+    """The setting is written only by the revision it was read at and the request names none."""
 
 
 class SettingWriteConflictError(OverlaySettingSetRefusedError):
@@ -253,6 +259,12 @@ class HandlerOverlaySettingSet:
         self, request: ModelOverlaySettingSetRequest
     ) -> ModelOverlaySettingSetResult:
         spec, path = self._declared(request)
+        if spec.revision_required and request.expected_revision is None:
+            raise SettingRevisionRequiredError(
+                f"{request.overlay_id}: {request.key} is written only by the revision it was read at; read it with "
+                f"`onex settings get {request.overlay_id} {request.key} --with-revision` and pass that revision as "
+                "--expect-revision (no record yet: 0); nothing was written"
+            )
         for attempt in range(1, self._max_attempts + 1):
             write, audit = await self._build(request, spec, path)
             reply = await self._publish(write)
@@ -400,15 +412,22 @@ class HandlerOverlaySettingSet:
             set_paths = (path,)
         model = _document_model(spec)
         try:
-            model.model_validate(document)
+            # The model may hold a rule about what a write changes; it reads the document the store holds from here.
+            model.model_validate(document, context={"live_document": live_document})
         except ValidationError as exc:
             fields = sorted(
                 {".".join(str(part) for part in err["loc"]) for err in exc.errors()}
             )
+            # Only a model's write rule words its own refusal; any other message may quote a value.
+            reasons = "".join(
+                f"; {err['msg']}"
+                for err in exc.errors()
+                if err["type"] == "overlay_write_rule"
+            )
             raise SettingValueInvalidError(
                 f"{request.overlay_id}: {model.__name__} refuses the document with {request.key} "
                 f"{'removed' if request.remove else 'set'}; "
-                f"fields {fields}; nothing was written"
+                f"fields {fields}{reasons}; nothing was written"
             ) from None
         set_at = max(now, live_loaded_at + timedelta(milliseconds=1))
         digest = document_digest(document)
@@ -477,6 +496,7 @@ __all__ = [
     "SettingNotDeclaredError",
     "SettingParentMissingError",
     "SettingReplyTimeoutError",
+    "SettingRevisionRequiredError",
     "SettingSourceUnreadError",
     "SettingValueInvalidError",
     "SettingWriteConflictError",

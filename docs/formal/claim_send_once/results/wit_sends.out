@@ -1,0 +1,179 @@
+TLC2 Version 2026.12.26.220436 (rev: 26dcc43)
+Warning: Please run the Java VM, which executes TLC with a throughput optimized garbage collector, by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 24 and seed 2871863023016265299 with 4 workers on 80 cores with 2048MB heap and 64MB offheap memory [pid: 718] (Linux 6.8.0-155-generic amd64, Azul Systems, Inc. 11.0.21 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tla/ClaimSendOnce.tla
+Parsing file /tmp/tlc-13346453342463789238/Naturals.tla (jar:file:/tla/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /tmp/tlc-13346453342463789238/FiniteSets.tla (jar:file:/tla/tla2tools.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file /tmp/tlc-13346453342463789238/_TLCTrace.tla (jar:file:/tla/tla2tools.jar!/tla2sany/StandardModules/_TLCTrace.tla)
+Parsing file /tmp/tlc-13346453342463789238/Sequences.tla (jar:file:/tla/tla2tools.jar!/tla2sany/StandardModules/Sequences.tla)
+Parsing file /tmp/tlc-13346453342463789238/TLC.tla (jar:file:/tla/tla2tools.jar!/tla2sany/StandardModules/TLC.tla)
+Parsing file /tmp/tlc-13346453342463789238/TLCExt.tla (jar:file:/tla/tla2tools.jar!/tla2sany/StandardModules/TLCExt.tla)
+Parsing file /tmp/tlc-13346453342463789238/Integers.tla (jar:file:/tla/tla2tools.jar!/tla2sany/StandardModules/Integers.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Integers
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module ClaimSendOnce
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module ClaimSendOnce
+Starting... (2026-12-27 01:36:39)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-27 01:36:39.
+Error: Invariant NeverSends is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ state = "granted"
+/\ seen = (c1 :> 0 @@ c2 :> 0)
+/\ replies = {}
+/\ restarts = 0
+/\ expired = FALSE
+/\ gen = 0
+/\ badCommit = FALSE
+/\ applied = {}
+/\ right = (c1 :> FALSE @@ c2 :> FALSE)
+/\ held = (c1 :> 0 @@ c2 :> 0)
+/\ lateRight = FALSE
+/\ marked = {}
+/\ rev = 1
+/\ port = <<0, 0>>
+/\ inc = (c1 :> 0 @@ c2 :> 0)
+/\ pc = (c1 :> "idle" @@ c2 :> "idle")
+/\ stales = 0
+/\ grants = 1
+/\ inList = TRUE
+
+State 2: <Claim line 39, col 3 to line 42, col 67 of module ClaimSendOnce>
+/\ state = "claimed"
+/\ seen = (c1 :> 0 @@ c2 :> 0)
+/\ replies = {}
+/\ restarts = 0
+/\ expired = FALSE
+/\ gen = 1
+/\ badCommit = FALSE
+/\ applied = {}
+/\ right = (c1 :> FALSE @@ c2 :> FALSE)
+/\ held = (c1 :> 0 @@ c2 :> 0)
+/\ lateRight = FALSE
+/\ marked = {}
+/\ rev = 2
+/\ port = <<0, 0>>
+/\ inc = (c1 :> 0 @@ c2 :> 0)
+/\ pc = (c1 :> "idle" @@ c2 :> "idle")
+/\ stales = 0
+/\ grants = 1
+/\ inList = TRUE
+
+State 3: <Read(c1) line 71, col 3 to line 81, col 67 of module ClaimSendOnce>
+/\ state = "claimed"
+/\ seen = (c1 :> 2 @@ c2 :> 0)
+/\ replies = {}
+/\ restarts = 0
+/\ expired = FALSE
+/\ gen = 1
+/\ badCommit = FALSE
+/\ applied = {}
+/\ right = (c1 :> FALSE @@ c2 :> FALSE)
+/\ held = (c1 :> 1 @@ c2 :> 0)
+/\ lateRight = FALSE
+/\ marked = {}
+/\ rev = 2
+/\ port = <<0, 0>>
+/\ inc = (c1 :> 0 @@ c2 :> 0)
+/\ pc = (c1 :> "read" @@ c2 :> "idle")
+/\ stales = 0
+/\ grants = 1
+/\ inList = TRUE
+
+State 4: <Write(c1) line 93, col 3 to line 107, col 35 of module ClaimSendOnce>
+/\ state = "sending"
+/\ seen = (c1 :> 2 @@ c2 :> 0)
+/\ replies = {<<c1, <<c1, 0>>, "fresh">>}
+/\ restarts = 0
+/\ expired = FALSE
+/\ gen = 1
+/\ badCommit = FALSE
+/\ applied = {<<c1, 0>>}
+/\ right = (c1 :> FALSE @@ c2 :> FALSE)
+/\ held = (c1 :> 1 @@ c2 :> 0)
+/\ lateRight = FALSE
+/\ marked = {1}
+/\ rev = 3
+/\ port = <<0, 0>>
+/\ inc = (c1 :> 0 @@ c2 :> 0)
+/\ pc = (c1 :> "wait" @@ c2 :> "idle")
+/\ stales = 0
+/\ grants = 1
+/\ inList = TRUE
+
+State 5: <Answer(c1) line 112, col 3 to line 120, col 72 of module ClaimSendOnce>
+/\ state = "sending"
+/\ seen = (c1 :> 2 @@ c2 :> 0)
+/\ replies = {<<c1, <<c1, 0>>, "fresh">>}
+/\ restarts = 0
+/\ expired = FALSE
+/\ gen = 1
+/\ badCommit = FALSE
+/\ applied = {<<c1, 0>>}
+/\ right = (c1 :> TRUE @@ c2 :> FALSE)
+/\ held = (c1 :> 1 @@ c2 :> 0)
+/\ lateRight = FALSE
+/\ marked = {1}
+/\ rev = 3
+/\ port = <<0, 0>>
+/\ inc = (c1 :> 0 @@ c2 :> 0)
+/\ pc = (c1 :> "check" @@ c2 :> "idle")
+/\ stales = 0
+/\ grants = 1
+/\ inList = TRUE
+
+State 6: <Check(c1) line 124, col 3 to line 131, col 72 of module ClaimSendOnce>
+/\ state = "sending"
+/\ seen = (c1 :> 2 @@ c2 :> 0)
+/\ replies = {<<c1, <<c1, 0>>, "fresh">>}
+/\ restarts = 0
+/\ expired = FALSE
+/\ gen = 1
+/\ badCommit = FALSE
+/\ applied = {<<c1, 0>>}
+/\ right = (c1 :> TRUE @@ c2 :> FALSE)
+/\ held = (c1 :> 1 @@ c2 :> 0)
+/\ lateRight = FALSE
+/\ marked = {1}
+/\ rev = 3
+/\ port = <<0, 0>>
+/\ inc = (c1 :> 0 @@ c2 :> 0)
+/\ pc = (c1 :> "send" @@ c2 :> "idle")
+/\ stales = 0
+/\ grants = 1
+/\ inList = TRUE
+
+State 7: <Send(c1) line 147, col 3 to line 152, col 66 of module ClaimSendOnce>
+/\ state = "sending"
+/\ seen = (c1 :> 2 @@ c2 :> 0)
+/\ replies = {<<c1, <<c1, 0>>, "fresh">>}
+/\ restarts = 0
+/\ expired = FALSE
+/\ gen = 1
+/\ badCommit = FALSE
+/\ applied = {<<c1, 0>>}
+/\ right = (c1 :> FALSE @@ c2 :> FALSE)
+/\ held = (c1 :> 1 @@ c2 :> 0)
+/\ lateRight = FALSE
+/\ marked = {1}
+/\ rev = 3
+/\ port = <<1, 0>>
+/\ inc = (c1 :> 0 @@ c2 :> 0)
+/\ pc = (c1 :> "sent" @@ c2 :> "idle")
+/\ stales = 0
+/\ grants = 1
+/\ inList = TRUE
+
+4703 states generated, 1927 distinct states found, 1132 states left on queue.
+The depth of the complete state graph search is 9.
+Finished in 01s at (2026-12-27 01:36:39)
+Trace exploration spec path: ./ClaimSendOnce_TTrace_1798335398.tla

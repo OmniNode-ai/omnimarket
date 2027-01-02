@@ -22,7 +22,12 @@ description: >-
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. A live run writes only for a ticket the stored approval
-  names in full, read again before every write; without it the outcome says why and nothing is written. On Temporal the run is one workflow: one activity
+  names in full, read again before every write; without it the outcome says why and nothing is written. A live close is
+  close-once alone: it claims one ticket's grant by one compare-and-write on the declared store and starts that claim's
+  one workflow, which writes nothing and answers whether the ticket may close. close-once then, in one call, commits the
+  claim to sending and sends one state change and no comment; before the claim a withdrawal always wins, after it only
+  as best effort. close-once --settle OMN-n --expect-revision R sends nothing: it ends one claim with nothing sent,
+  whose run died, on the revision it was read at. Every other run that asks to write is refused. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
@@ -85,6 +90,10 @@ handler_routing:
       handler:
         name: HandlerSprintCloserEligibility
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
+    - operation: strict_approval_read
+      handler:
+        name: HandlerStrictApprovalRead
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read
     # OMN-28564: what the closer reads in a ticket text, report only. Ticket creation calls it.
     - operation: requirement_report
       handler:
@@ -127,7 +136,9 @@ runtime_dispatch:
   external_trigger: >-
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
     shared Temporal server; schedule creates the every-2-hours schedule; seen-running --change <repo>#<n> starts one
-    run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process.
+    run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process. All of
+    these are dry runs. A live run that holds no claim, run-once --live among them, reads no ticket and fails with the
+    reason. close-once --live --ticket <id> is the one start that can write.
   on_demand:
     command: uv run python -m omnimarket.nodes.node_sprint_closer_effect schedule
     owner: OmniNode Platform Team
@@ -213,6 +224,12 @@ env_dependencies:
     description: >-
       The PR watcher's state file; unset means .claude_scratch/pr-watcher/state.json under the registry root. A state
       that is absent or older than the scope overlay's bounds is unread, which holds every Done.
+  KAFKA_MAX_RETRY_ATTEMPTS:
+    required: false
+    default: ""
+    description: >-
+      Read by close-once through the bus's own configuration (publish resends, a count). close-once refuses to claim
+      unless it resolves to no resend: a publish resent after a timeout is a second request.
   ONEX_SETTINGS_STORE_KIND:
     required: false
     runs_while_blank: true
@@ -232,9 +249,53 @@ env_dependencies:
       one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
       record is read the same way, and unread it refuses the run.
       The live write approval is the store's sprint_closer_live_approval record (approved_ticket_ids, a list of whole
-      ticket ids, no unit). It is read from a declared store only, never from a host's copy, before every write of a
-      live run: no record, an empty list or a list that does not name the ticket writes nothing, and no store, no
-      answer or a record of another shape is unread and writes nothing.
+      ticket ids, no unit). It is read anew before every write of a live run, strictly and never from a host's copy or a
+      clone. A declared store is asked alone, and its failure never falls through. Only with none declared is the lane's
+      settings topic read, on a declared root's lane store and under the command's one lane
+      (ONEX_SPRINT_CLOSER_BUS_LANE): every partition from its
+      earliest kept record to the end offsets taken at the start, the highest revision deciding whatever the load time
+      says. No record of the key after that full read, an empty list or a list that does not name the ticket writes
+      nothing. A topic not listed, no partition data, an end not reached, records that move during the read, a record
+      that is malformed or whose key cannot be told (only the projection's own keyless terminal notice is known and
+      passed over: its envelope and source, the topic's event type, projected exactly true, no other field and no
+      member twice), a revision that is no whole number or lower than one seen before,
+      and two documents under one revision are unread and write nothing. The read is bounded by the settings topic's
+      read_max_window_s. In one sentence: permission is decided at the partition ends taken when the last approval read
+      before a write starts, and a withdrawal after that point may still allow that one write.
+      A live write also needs the claim: the record's entries hold each ticket's grant (state approved, claimed, sending
+      or used, valid_until, and for a claim the grant revision, run, write id and time). The program that starts the run
+      claims it; the closer has no write on it and its claimed run sends nothing. Before the claim it reads the stored
+      limits once: unread, there is no claim, and their revision stands in the claim. Before the send it reads the
+      ticket and the grant again. A missing or changed ticket identifier, state, assignee or judged snapshot
+      (issue id, state id, nullable assignee id, exact updatedAt) prevents the send. The snapshot from the
+      judgement is frozen with the claim and sent as expected for the ticket node's final check. It writes the entry to sending,
+      with everything the request was decided on, on the held revision, checks the time again and sends once, only on
+      a fresh commit of its own, under a transition key that carries the claim. Only a terminal that says completed
+      makes it used. A bus that did not open published nothing: the grant goes back to approved. Every other failure
+      counts as sent: the entry stays sending, the outcome is unknown, and no program sends again or frees it (an
+      operator's new grant is a new claim). An entry's request field says how its claim ended: not_sent when it is
+      certain that nothing was sent (the run did not answer ready, the dispatch refused before its commit, or the claim
+      expired at its commit), maybe_sent from the send's commit until an answer is stored, answered once the completed
+      answer is stored. An entry with no field was stored before it existed. One rule holds for a claimed entry at the
+      dispatch, at marking it not sent and at release: its request is absent or not_sent. A claimed entry with
+      maybe_sent or answered sends nothing and is left as it is.
+      A claim whose run died is ended by a person with close-once --settle OMN-n --expect-revision R, which takes no
+      --live and no --ticket and is judged from its arguments before this file is read. It marks a claimed entry with
+      nothing sent used and not_sent, by the same compare-and-write on R, also when the list no longer names the ticket.
+      Every other state, and another revision, is refused by name with nothing written. It does not ask what the run is
+      doing: a send needs its own fresh commit on the revision it reads, so after the write that run cannot send. A
+      sending entry is not settled and no command changes it; whether its request arrived is read on the ticket.
+      The settings command leaves as stored a claimed or sending entry, and a used one with maybe_sent or no request
+      value; a used one with not_sent or answered may be replaced by a new approved entry or removed.
+      The verdict record is written only after the send's commit and before the send; if it cannot be written nothing is
+      sent and the claim is released, and the claim's time is judged again after it.
+      A refusal before the claim says why: an owner list that matches nobody, a record that is malformed (the record and
+      the field), and the approval's case (no record, no ticket named, another ticket, only the number). A send whose end could not be stored is
+      reported "sent, not recorded" with the failure, and close-once exits not zero. The claimed run answers ready only when the ticket read
+      before its answer still matches the judged snapshot, state and assignee. An empty state is unread. A claimed
+      run that does not answer ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
+      not_sent. close-once takes one ticket and refuses more than one by name before any claim. A withdrawal, in one sentence:
+      before the claim a withdrawal always wins, after it only as best effort.
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
@@ -249,8 +310,10 @@ env_dependencies:
     description: "The plugin installation record of the lab host the closer runs on."
   ONEX_SPRINT_CLOSER_BUS_LANE:
     required: false
-    default: dev
-    description: "Bus lane the projection topic is read from."
+    default: ""
+    description: >-
+      The one bus lane a command reads: projection topics, the lane's settings topic and every ticket call. No
+      default stands: unset or blank, close-once refuses before a claim and a ticket call is refused by name.
   ONEX_SPRINT_CLOSER_KAFKA_BOOTSTRAP:
     required: false
     default: ""
