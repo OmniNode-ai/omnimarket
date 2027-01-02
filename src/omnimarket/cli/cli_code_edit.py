@@ -41,6 +41,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,9 @@ from omnimarket.handlers.code_edit_request_builder import (
     build_code_edit_request,
     request_from_file,
     request_from_receipt,
+)
+from omnimarket.handlers.handler_reference_evidence import (
+    HandlerReferenceEvidence,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     DelegatePinUnresolvedError,
@@ -86,9 +90,8 @@ def read_file_list(path: Path | None) -> tuple[str, ...]:
     except (OSError, UnicodeError) as exc:
         raise ValueError(f"unreadable file list {path}: {exc}") from exc
     names = (line.strip() for line in lines)
-    return tuple(
-        dict.fromkeys(name for name in names if name and not name.startswith("#"))
-    )
+    kept = (name for name in names if name and not name.startswith("#"))
+    return tuple(dict.fromkeys(kept))
 
 
 def parse_check(spec: str) -> ModelDeclaredCheck:
@@ -130,26 +133,22 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
     "--resume",
     "resume_id",
     type=click.UUID,
-    default=None,
     help="Resume a delegate_failed loop from its receipt.",
 )
 @click.option(
     "--request",
     "request_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="A ModelDelegatedCodeEditRequest JSON file, instead of the flags below.",
 )
 @click.option(
     "--worktree",
     type=click.Path(exists=True, file_okay=False, path_type=Path),
-    default=None,
     help="The git worktree to edit.",
 )
 @click.option(
     "--task-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="The task text.",
 )
 @click.option(
@@ -167,7 +166,6 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
     "--file-list",
     "file_list_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="A text file naming the task's files, one worktree-relative path per "
     "line (blank lines and lines starting with # are skipped). replace_in_files "
     "then reaches only these files; a glob narrows the list, never widens it.",
@@ -189,12 +187,10 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
 @click.option(
     "--ticket-contract",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="The ticket's contract file; its test_passes checks are declared checks.",
 )
 @click.option(
     "--caller-lane",
-    default=None,
     help="The ledger lane each delegate turn is attributed to. Omitted, onex "
     "delegate resolves it from the lane environment as usual.",
 )
@@ -214,14 +210,12 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
     "--omnibase-path",
     envvar="OMNIBASE_PATH",
     type=click.Path(file_okay=False, path_type=Path),
-    default=None,
     help="Workspace root holding the onex wrapper. Bound to $OMNIBASE_PATH.",
 )
 @click.option(
     "--onex",
     "onex_path",
     type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
     help="The onex executable each turn runs. Default: <workspace root>/"
     "omnibase_infra/scripts/onex when --omnibase-path is given, otherwise the "
     "onex on PATH.",
@@ -239,7 +233,6 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
 )
 @click.option(
     "--backend-id",
-    default=None,
     help="Pin every model turn to this routing backend (the contract's backend_id, "
     "for example the one serving one lab host). The backend and its host are "
     "resolved and printed before the first turn and written to the loop's "
@@ -248,7 +241,6 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
 @click.option(
     "--max-tokens",
     type=click.IntRange(min=1),
-    default=None,
     help="Per-turn response budget; omitted, the routing contract decides.",
 )
 def run_command(
@@ -328,9 +320,11 @@ def run_command(
         pin=pin,
     )
     try:
-        result = HandlerDelegatedCodeEditOrchestrator(ports).run(
-            request, resume=resume_id is not None
+        reader = partial(
+            HandlerReferenceEvidence.handle, state_root=Path(ports.state_root)
         )
+        editor = HandlerDelegatedCodeEditOrchestrator(ports, reference_reader=reader)
+        result = editor.run(request, resume=resume_id is not None)
     except (LoopReceiptExistsError, ResumeRefusedError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(result.model_dump(mode="json"), separators=(",", ":")))

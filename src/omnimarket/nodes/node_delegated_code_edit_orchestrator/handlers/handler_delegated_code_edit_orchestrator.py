@@ -76,7 +76,7 @@ import posixpath
 import re
 import shlex
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
@@ -138,6 +138,11 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
     ModelTurnReply,
     bound_error,
 )
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_reference_proof import (
+    ModelReferenceBinding,
+    ModelReferenceProof,
+    Precheck,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
     DelegateCallLostError,
     DelegatePinViolationError,
@@ -156,6 +161,43 @@ RECEIPT_SCHEMA_V1 = "delegated-code-edit-loop-receipt.v1"
 PROMPT_CHARS = 90_000
 #: One argv word on Linux is bounded at 128 KiB; the prompt travels as one.
 PROMPT_BYTES = 120_000
+
+
+def reference_precheck(
+    reference_id: str | None,
+    current: ModelReferenceBinding | None,
+    proof: ModelReferenceProof | None,
+    *,
+    prior: Mapping[str, object] | None = None,
+) -> Precheck:
+    if reference_id is None:
+        return "not_prechecked"
+    if proof is None:
+        return "missing_proof"
+    if current is None:
+        return "unresolved_base"
+    if proof.reference_id != reference_id:
+        return "binding_mismatch"
+    if prior is None:
+        if proof.binding != current:
+            return "binding_mismatch"
+    else:
+        if "precheck" not in prior or prior["precheck"] != "passed":
+            return "binding_mismatch"
+        if (
+            "verified_frame" not in prior
+            or prior["verified_frame"] != proof.binding.frame
+        ):
+            return "binding_mismatch"
+        if "frame_at_pause" not in prior or prior["frame_at_pause"] != current.frame:
+            return "binding_mismatch"
+        if current.model_copy(update={"frame": proof.binding.frame}) != proof.binding:
+            return "binding_mismatch"
+    if proof.changed == 0 or proof.outside > 0 or proof.tree == proof.binding.frame:
+        return "invalid_scope"
+    if proof.rc != 0 or proof.failed > 0 or proof.passed < 1:
+        return "checks_failed"
+    return "passed"
 
 
 def normalise_path(path: str, *, root: str = "") -> str | None:
@@ -483,12 +525,18 @@ class HandlerDelegatedCodeEditOrchestrator:
         *,
         clock: Callable[[], float] = time.monotonic,
         events: ProtocolCodeJobEventPublisher = STORE_CODE_JOB_EVENTS,
+        reference_reader: Callable[
+            [ModelDelegatedCodeEditRequest],
+            tuple[ModelReferenceBinding | None, ModelReferenceProof | None],
+        ]
+        | None = None,
     ) -> None:
         # Optional so the handler constructs at boot from defaults alone; a run
         # without bound ports is refused rather than half-wired.
         self._bound = ports
         self._clock = clock
         self._events = events
+        self._reference_reader = reference_reader
 
     @property
     def _ports(self) -> ProtocolDelegatedCodeEditPorts:
@@ -543,7 +591,14 @@ class HandlerDelegatedCodeEditOrchestrator:
             not isinstance(sent, dict) or len(events) != len(sent)
         ):
             events["earlier"] = "failed: unread record"
+        current, proof = self._read_reference(request)
+        precheck = reference_precheck(request.reference_id, current, proof, prior=prior)
+        admitted = precheck in ("not_prechecked", "passed")
         try:
+            if not admitted:
+                raise _TerminalError(
+                    EnumCodeEditStatus.INFRA_ERROR, precheck, final=True
+                )
             manifest = self._ports.workspace_files(request)
             context = self._context(request)
             finished: EnumCodeEditStatus | None = None
@@ -579,7 +634,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             detail = f"unexpected {type(exc).__name__}: {exc}"
 
         try:
-            diff = self._diff_text(request)
+            diff = self._diff_text(request) if admitted else ""
         except Exception as exc:
             diff = ""
             if not detail:
@@ -595,7 +650,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         )
         transcript = self._transcript(request, manifest, state, started)
         try:
-            verdict = self._ports.score(request, transcript)
+            verdict = self._ports.score(request, transcript) if admitted else {}
         except Exception as exc:
             verdict = {"error": f"{type(exc).__name__}: {exc}"}
         outcome = verdict.get("verdict", {})
@@ -604,6 +659,18 @@ class HandlerDelegatedCodeEditOrchestrator:
         )
         status = status if final else CODE_JOB_CLOSE.ended_status(status, state.replies)
         resume_block = self._resume_block(request, status, diff, state)
+        frames: dict[str, str] = {}
+        if proof is not None and precheck == "passed" and resume_block["resumable"]:
+            paused, stored = self._read_reference(request)
+            if paused is None or stored != proof:
+                resume_block["resumable"] = False
+                resume_block["reason"] = "could not verify the paused workspace"
+                resume_block["command"] = ""
+            else:
+                frames = {
+                    "verified_frame": proof.binding.frame,
+                    "frame_at_pause": paused.frame,
+                }
         result = ModelCodeEditResult(
             loop_run_id=loop_run_id,
             status=status,
@@ -644,6 +711,8 @@ class HandlerDelegatedCodeEditOrchestrator:
             loop_run_id,
             {
                 "schema": RECEIPT_SCHEMA,
+                "precheck": precheck,
+                **frames,
                 "code_job": job.model_dump(mode="json")
                 if job is not None
                 else (prior or {}).get("code_job"),
@@ -670,6 +739,17 @@ class HandlerDelegatedCodeEditOrchestrator:
             },
         )
         return result
+
+    def _read_reference(
+        self, request: ModelDelegatedCodeEditRequest
+    ) -> tuple[ModelReferenceBinding | None, ModelReferenceProof | None]:
+        if request.reference_id is None or self._reference_reader is None:
+            return None, None
+        try:
+            return self._reference_reader(request)
+        except Exception:
+            # A checker exception can carry private output. Refuse without echoing it.
+            return None, None
 
     def _resume_receipt(
         self, request: ModelDelegatedCodeEditRequest

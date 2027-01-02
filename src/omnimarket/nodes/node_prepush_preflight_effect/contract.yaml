@@ -31,6 +31,12 @@ handler_routing:
         name: HandlerPrepushPreflight
         module: omnimarket.nodes.node_prepush_preflight_effect.handlers.handler_prepush_preflight
       event_model: omnimarket.nodes.node_prepush_preflight_effect.models.model_prepush_preflight_request.ModelPrepushPreflightRequest
+    # OMN-28992: local read only. The separate checker is never reachable by topic.
+    - operation: "read_reference_evidence"
+      handler:
+        name: "HandlerReferenceEvidence"
+        module: "omnimarket.handlers.handler_reference_evidence"
+      event_model: omnimarket.models.model_delegated_code_edit.ModelDelegatedCodeEditRequest
 input_model:
   name: ModelPrepushPreflightRequest
   module: omnimarket.nodes.node_prepush_preflight_effect.models.model_prepush_preflight_request

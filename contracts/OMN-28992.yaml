@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2027 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28992
+title: "No question goes to the coding model before the commit checks are green with the known right answer"
+summary: >-
+  A code-edit request may declare the identifier of a known right answer. The loop then asks no model until a green
+  record of the repository's commit checks stands for exactly this base, frame, question and writable files. AC3,
+  the run on a lab host with a real model, stays open and is owed by the lane rsd-takeover-1420.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+requirements:
+  - id: req-omn28992-green-record-before-the-question
+    statement: A question with a declared right answer needs a green record of the commit checks first.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: with a declared right answer the loop asks no model before a green record of the repository's commit checks stands for exactly this base, frame, question and list of writable files; a missing, red or foreign record is refused by name with zero model calls -- falsifier: `uv run pytest tests -q -k question_needs_green_record` turns red when a red record, or the record of another frame, lets one call through"
+      - id: AC2
+        statement: "AC2: isolated: the right answer may differ from the frame only in the writable files, and no line of it stands in the prompt, the receipt or an event -- falsifier: `uv run pytest tests -q -k right_answer_stays_private` turns red when a marker line of the right answer is found in the sent prompt"
+context:
+  ac_binding_provenance:
+    dod-omn28992-question-needs-green-record:
+      - label: AC1
+        criterion_hash: "219ae91ed18ac110cc703f816116f17b18507e488caba605ed63343e64da266d"
+        proposed_by: lane=q-rsd-askproof-0330
+    dod-omn28992-right-answer-stays-private:
+      - label: AC2
+        criterion_hash: "0eb2338616c84e819d19ca54a9dfcb0711a35f55472a68ccc8400f4c1a6a8d80"
+        proposed_by: lane=q-rsd-askproof-0330
+evidence_requirements:
+  - kind: tests
+    description: Run the tests of the known-answer admission.
+    command: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -n 0 -p no:randomly -k reference
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28992-question-needs-green-record
+    description: >-
+      A missing, red, foreign, rewritten or unreadable record lets no stand-in model call through and is named in the
+      receipt; a green record of exactly this job lets one through.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_reference_evidence.py -q --no-cov -n 0 -p no:randomly -k question_needs_green_record
+        cwd: .
+  - id: dod-omn28992-right-answer-stays-private
+    description: >-
+      A marker line of the right answer is absent from the sent prompt, the receipt, the events and the stored files,
+      and an answer that changes a file outside the writable set gives no record.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -n 0 -p no:randomly -k right_answer_stays_private
+        cwd: .
+  - id: dod-omn28992-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      admission decision.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/handler_delegated_code_edit_orchestrator.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def reference_precheck(' > /dev/null"
+        cwd: .
+  - id: dod-omn28992-integration-proof
+    description: Run the known-answer tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28992 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_reference_checker.py tests/nodes/node_delegated_code_edit_orchestrator/test_reference_decision.py tests/nodes/node_delegated_code_edit_orchestrator/test_reference_evidence.py tests/nodes/node_delegated_code_edit_orchestrator/test_reference_invalid_checkout.py tests/nodes/node_delegated_code_edit_orchestrator/test_reference_local_hooks.py tests/nodes/node_delegated_code_edit_orchestrator/test_reference_precheck.py tests/nodes/node_delegated_code_edit_orchestrator/test_reference_resume.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
