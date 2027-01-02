@@ -187,6 +187,18 @@ def run(
     age_s: int = 0,
 ) -> tuple[int, str, str, Any]:
     ticker, runner, _ = _tick([_row(n) for n in range(1, rows + 1)])
+    code, out, err = main_with(env, tmp_path, ticker, ledger=ledger, age_s=age_s)
+    return code, out, err, runner
+
+
+def main_with(
+    env: dict[str, str],
+    tmp_path: Path,
+    ticker: HandlerLabFillTick,
+    *,
+    ledger: FakeLedgerRows | None = None,
+    age_s: int = 0,
+) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     code = main(
         ["--state-dir", str(tmp_path / "state")],
@@ -199,7 +211,7 @@ def run(
         stdout=out,
         stderr=err,
     )
-    return code, out.getvalue(), err.getvalue(), runner
+    return code, out.getvalue(), err.getvalue()
 
 
 def test_the_snapshots_free_slots_become_the_ticks_lanes(tmp_path: Path) -> None:
