@@ -1669,3 +1669,30 @@ def test_work_drive_unread_is_named_claim_naming_the_change_on_an_unread_host() 
     workers = (ModelHostRuns(host="h1", unread="exit 255"),)
     steps = run(node(ledger, page(change_row(7)), workers))[1]
     assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
+
+
+def test_work_drive_unread_is_named_unreadable_host_table_still_lists_the_change(
+    tmp_path: Path,
+) -> None:
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "pr=alpha#7",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
+        row_source=lambda _route, _environ: InMemoryLedger([end("alpha#7"), claim]),
+        page_source=lambda _client: Source(page(change_row(7))),
+        open_client=lambda _url: Client(),
+        address={"projection_api_url": "projection.invalid"},
+        environ={"ONEX_LAB_RUN_HOSTS": str(tmp_path / "no_such_table.yaml")},
+        clock=lambda: NOW,
+    )
+    steps = run(handler)[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
