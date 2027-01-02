@@ -13,20 +13,32 @@ other than the test lane is refused before anything is published.
 Lane identity is the broker port. The overlay names the same host differently
 (tailnet name, LAN address) while every lane has its own port, so a port match
 holds where a host-name match would miss.
+
+The login of a SASL lane comes from the lane's credential resolver (the machine's
+client store, else the SASL environment).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
+import pytest
 import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_BUS_LANE_PATH = _REPO_ROOT / "config" / "test_bus_lane.yaml"
+
+HOST_BINDINGS: dict[str, str] = {
+    name: os.environ[name]
+    for name in ("HOME", "OMNI_HOME", "OMNIBASE_PATH", "ONEX_WORKSPACE_CONFIG_ROOT")
+    if name in os.environ
+}
 
 
 class BusLaneRefusalError(RuntimeError):
@@ -119,3 +131,47 @@ def assert_broker_in_declared_lane(
         f"refusing broker {broker!r}: it {where}, and this test is declared "
         f"for lane {lane!r} (config/test_bus_lane.yaml). Nothing was published."
     )
+
+
+def resolve_test_bus_client_config(
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a client config for the declared test lane, with its SASL login."""
+    bootstrap = assert_broker_in_declared_lane(resolve_test_bus_broker())
+    from omnibase_infra.cli import delegate_lane_credentials
+
+    selection: Any
+    transport: Any
+    if environ is None:
+        with pytest.MonkeyPatch.context() as host:
+            for name, value in HOST_BINDINGS.items():
+                host.setenv(name, value)
+            source: Mapping[str, str] = {**os.environ}
+            selection, transport = delegate_lane_credentials.resolve_lane_binding(
+                declared_test_lane(), environ=source
+            )
+    else:
+        source = environ
+        selection, transport = delegate_lane_credentials.resolve_lane_binding(
+            declared_test_lane(), environ=source
+        )
+    protocol: Any = (
+        transport.security_protocol
+        if transport is not None
+        else selection.security_protocol
+    )
+    result: dict[str, str] = {
+        "bootstrap.servers": bootstrap,
+        "security.protocol": str(protocol),
+    }
+    if not str(protocol).startswith("SASL_"):
+        return result
+    if transport is not None:
+        result["sasl.mechanism"] = str(transport.sasl_mechanism)
+        result["sasl.username"] = str(transport.sasl_username)
+        result["sasl.password"] = str(transport.sasl_password.get_secret_value())
+    else:
+        result["sasl.mechanism"] = str(selection.sasl_mechanism)
+        result["sasl.username"] = source["KAFKA_SASL_USERNAME"].strip()
+        result["sasl.password"] = source["KAFKA_SASL_PASSWORD"].strip()
+    return result

@@ -11,7 +11,9 @@ declared lane and that a broker of any other lane is refused before a publish.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -23,6 +25,7 @@ from tests.bus_lane_guard import (
     assert_broker_in_declared_lane,
     declared_test_lane,
     resolve_test_bus_broker,
+    resolve_test_bus_client_config,
 )
 
 pytestmark = pytest.mark.unit
@@ -126,3 +129,90 @@ async def test_kafka_probe_refuses_before_constructing_a_producer(
     with pytest.raises(BusLaneRefusalError):
         await inner(_Request())
     assert constructed == []
+
+
+def _bind(monkeypatch: pytest.MonkeyPatch, transport: object) -> None:
+    from omnibase_infra.cli import delegate_lane_credentials
+
+    selection = SimpleNamespace(
+        security_protocol="SASL_PLAINTEXT", sasl_mechanism="SCRAM-SHA-256"
+    )
+    monkeypatch.setattr(
+        delegate_lane_credentials,
+        "resolve_lane_binding",
+        lambda *_a, **_k: (selection, transport),
+    )
+
+
+def test_client_config_takes_the_environment_login_when_no_store_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The resolver steps aside (``None``) where the environment holds the login."""
+    _bind(monkeypatch, None)
+
+    bus = resolve_test_bus_client_config(
+        {"KAFKA_SASL_USERNAME": "env-user", "KAFKA_SASL_PASSWORD": "env-value"}
+    )
+
+    assert bus == {
+        "bootstrap.servers": resolve_test_bus_broker(),
+        "security.protocol": "SASL_PLAINTEXT",
+        "sasl.mechanism": "SCRAM-SHA-256",
+        "sasl.username": "env-user",
+        "sasl.password": "env-value",
+    }
+
+
+def test_client_config_of_a_plaintext_lane_names_no_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lane that declares no SASL gets no credential, whatever the environment holds."""
+    _bind(
+        monkeypatch,
+        SimpleNamespace(
+            security_protocol="PLAINTEXT",
+            sasl_mechanism=None,
+            sasl_username=None,
+            sasl_password=None,
+        ),
+    )
+
+    bus = resolve_test_bus_client_config(
+        {"KAFKA_SASL_USERNAME": "env-user", "KAFKA_SASL_PASSWORD": "env-value"}
+    )
+
+    assert bus == {
+        "bootstrap.servers": resolve_test_bus_broker(),
+        "security.protocol": "PLAINTEXT",
+    }
+
+
+def test_client_config_asks_the_resolver_as_the_host_not_as_the_isolated_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The suite points HOME and OMNI_HOME at empty folders; the login is the host's."""
+    from omnibase_infra.cli import delegate_lane_credentials
+
+    from tests import bus_lane_guard
+
+    names = ("HOME", "OMNI_HOME", "ONEX_WORKSPACE_CONFIG_ROOT")
+    for name in names:
+        monkeypatch.setitem(bus_lane_guard.HOST_BINDINGS, name, f"/host/{name}")
+        monkeypatch.setenv(name, f"/isolated/{name}")
+    seen: list[tuple[str | None, str | None]] = []
+
+    def _resolve(
+        _lane: str, *, environ: dict[str, str]
+    ) -> tuple[SimpleNamespace, None]:
+        seen.extend((os.environ.get(name), environ.get(name)) for name in names)
+        return (
+            SimpleNamespace(security_protocol="PLAINTEXT", sasl_mechanism=None),
+            None,
+        )
+
+    monkeypatch.setattr(delegate_lane_credentials, "resolve_lane_binding", _resolve)
+
+    resolve_test_bus_client_config()
+
+    assert seen == [(f"/host/{name}", f"/host/{name}") for name in names]
+    assert os.environ["HOME"] == "/isolated/HOME"
