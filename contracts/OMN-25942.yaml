@@ -1,0 +1,45 @@
+schema_version: 1.0.0
+ticket_id: OMN-25942
+title: "A dev runtime change is handed off only with a branch-deploy receipt at its exact head"
+summary: "A pull request that changes a dev runtime path now fails the lint job of ci.yml unless its body or a hand-off comment carries a Branch-deploy line naming the pull request's exact head and outcome deployed, the line the branch deploy entry prints. The same check runs as a manual pre-commit hook. It delivers no acceptance criterion of the ticket (delivers is empty; the requirement names AC4 only because the hook requires a listed label): AC1 to AC4 concern the omnibase_infra deploy agent."
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn25942-branch-deploy-receipt-gate
+    statement: A dev runtime change is refused at hand-off unless it names a branch-deploy receipt at its exact head.
+    acceptance:
+      - id: AC4
+        statement: "AC4: integrated: the branch is installed on the dev lane through the declared deploy agent path (never a hand restart, never prod) with installed=<host>:<revision> recorded, and one dev deploy job record then reads status success with phase verification success and omninode-runtime running the new image -- falsifier: ssh read of the deploy agent job records on the dev host shows no dev job after the install with status success, or docker inspect omninode-runtime shows an image that is not the installed revision"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn25942-receipt-gate-refuses-and-admits
+    description: The focused test file holds that a runtime change with no receipt, a receipt for another head, an abbreviated head or a deploy that did not land is refused, that the exact head with outcome deployed is admitted, that a change touching no runtime path needs none, and that the hook and the required lint job run the check. It fails at the merge base, where the node does not exist.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_branch_deploy_receipt_check.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn25942-integration-proof
+    description: On a lab host, at the pushed sha, the focused test file runs through the lab work unit (hosted CI holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25942 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_branch_deploy_receipt_check.py -q --no-cov -p no:randomly
+  - id: dod-omn25942-node-declarations-pass-ci-gates
+    description: The node declares an on-demand trigger and an experimental lifecycle, and its command line entry is a runtime module beside the contract, so the trigger declaration check and the node drift gate exit 0 on this tree. Both refuse the node as first pushed (no trigger declared; contract event_bus with no subscribe and publish topics).
+    source: manual
+    checks:
+      - check_type: command
+        check_value: uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev
+        cwd: .
+      - check_type: command
+        check_value: uv run --frozen python scripts/validate_node_drift.py --check-all --check-orphan-nodes --strict
+        cwd: .

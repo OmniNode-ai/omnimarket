@@ -477,6 +477,27 @@ jobs:
         run: uv run --frozen python -m omnimarket.nodes.node_retired_model_reference_check_effect
       - name: Retired model and archive safety negative controls
         run: uv run pytest tests/ci/test_retired_model_references.py tests/nodes/test_file_retention_archive_safety.py -q --no-cov
+      # Operator ruling 2026-12-01T12:12:45Z: a dev runtime fix is deployed from its branch, not after it merges.
+      # A pull request that changes a runtime path must carry a branch-deploy receipt at its exact head in its body
+      # or a hand-off comment. The pull request's head, body and comments come from the event, never from a checkout.
+      - name: Dev runtime change names a branch-deploy receipt at its head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PR_NUMBER" ]; then
+            printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.txt"
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --jq '.[].body' > "$RUNNER_TEMP/pr-comments.txt"
+            git diff --name-only "${BASE_SHA}...${PR_HEAD_SHA}" > "$RUNNER_TEMP/changed-files.txt"
+            uv run --frozen python -m omnimarket.nodes.node_branch_deploy_receipt_check_effect --head-sha "$PR_HEAD_SHA" --changed-files "$RUNNER_TEMP/changed-files.txt" --body-file "$RUNNER_TEMP/pr-body.txt" --comments-file "$RUNNER_TEMP/pr-comments.txt"
+          else
+            uv run --frozen python -m omnimarket.nodes.node_branch_deploy_receipt_check_effect
+          fi
+      - name: Branch-deploy receipt negative controls
+        run: uv run pytest tests/ci/test_branch_deploy_receipt_check.py -q --no-cov
       - name: Fixtures derive event payloads from the producer
         run: uv run --frozen python -m omnimarket.nodes.node_handwritten_event_payload_check_effect.runtime_handwritten_event_payload_check
       - name: Handwritten event-payload negative controls

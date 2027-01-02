@@ -102,6 +102,11 @@ MOVED: Mapping[str, Home] = {
         "lint",
         ("-m omnimarket.nodes.node_retired_model_reference_check_effect",),
     ),
+    "branch-deploy-receipt-check": Home(
+        "ci.yml",
+        "lint",
+        ("-m omnimarket.nodes.node_branch_deploy_receipt_check_effect",),
+    ),
     "deployment-fact-gate": Home(
         "deployment-fact-gate.yml",
         "deployment-fact-gate",
