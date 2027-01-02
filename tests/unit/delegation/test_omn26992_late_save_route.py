@@ -27,7 +27,13 @@ older save's address. Failure modes, each with a test below:
       the older save arrives: it fills the emptied route with its own address,
       and the newer key is used there for good;
   L15 the older save names the route's version: it takes the newer route, or
-      the log blames a version that was right.
+      the log blames a version that was right;
+  L16 the newer key has expired: the late older save takes the route row back
+      (in the Postgres file);
+  L17 the same with a newer key that is bound to one computer;
+  L18 the company has moved on to another provider since: its tasks get no key,
+      although that provider's key is good;
+  L19 the newer key names a workspace and the older one none, or another one.
 
 The local store. The same rule on Postgres, and two events at the same moment:
 ``tests/integration/test_omn26992_late_save_postgres.py``.
@@ -193,7 +199,6 @@ def test_l6_a_higher_revision_elsewhere_does_not_hold_a_route_back(
         _save("other-provider", 9, provider="openai", metadata={}),
         _save("other-slot", 9, key_slot="second-account"),
         _save("other-member", 9, member_id="member-1"),
-        _save("other-workspace", 9, workspace_id="workspace-1"),
         _OLD,
     )
     row = db.query(OVERLAY_TABLE, {"tenant_id": "tenant-a"})[0]
@@ -294,3 +299,47 @@ async def test_l11_a_route_write_that_always_loses_is_an_error() -> None:
             MessageMeta(partition=0, offset=1, fallback_id="l11", topic=topic),
         )
     assert tries == 10
+
+
+def _route(db: SqliteDatabaseAdapter) -> tuple[Any, ...]:
+    row = db.query(OVERLAY_TABLE)[0]
+    return row["secret_ref"], row["endpoint_url"]
+
+
+def test_l17_a_late_older_save_leaves_the_route_of_a_newer_bound_key(
+    db: SqliteDatabaseAdapter,
+) -> None:
+    _apply(db, _save("bound", 2, bound_host="h200"), _OLD)
+    assert _route(db) == ("bound", _NEW_URL)
+    assert _used(db)[0] is None
+
+
+def test_l18_a_late_older_save_does_not_take_the_route_from_another_providers_key(
+    db: SqliteDatabaseAdapter,
+) -> None:
+    _apply(
+        db,
+        _save("bound", 2, bound_host="h200"),
+        _save("other", None, provider="openai", metadata={}),
+    )
+    before = _used(db)
+    assert before[0] == "other"
+    _apply(db, _OLD)
+    assert _used(db) == before
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [(None, "workspace-2"), ("workspace-1", None), ("workspace-1", "workspace-2")],
+)
+def test_l19_a_newer_save_with_a_workspace_keeps_its_route(
+    db: SqliteDatabaseAdapter, older: str | None, newer: str | None
+) -> None:
+    # One current key per company and provider: the workspace belongs to the key.
+    _apply(
+        db,
+        _save("new", 2, workspace_id=newer),
+        _save("old", 1, workspace_id=older),
+    )
+    assert _route(db) == ("new", _NEW_URL)
+    assert _used(db) == ("new", _NEW_URL, "new-model")

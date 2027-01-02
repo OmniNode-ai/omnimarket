@@ -72,7 +72,8 @@ class HandlerCredentialRouteWrite:
         Two saves of one company have no order between their events, so the
         older one can arrive last. The rule is the selector's
         (``tenant_key_selection._newest_revision_per_slot``): revoked keys do
-        not count, expired ones do, the highest revision of
+        not count, expired ones and keys bound to one computer do, the workspace
+        is a property of the key and not of the slot, the highest revision of
         the slot decides, and a key without a revision gives way only to a
         winner that was stored after it, so a writer rolled back to an older
         build still gets its route. An undone save is revoked and holds nothing
@@ -87,11 +88,10 @@ class HandlerCredentialRouteWrite:
             f"EXISTS (SELECT 1 FROM {credentials} mine JOIN {credentials} newest "
             f"ON newest.api_key_ref = (SELECT live.api_key_ref FROM {credentials} live "
             "WHERE live.tenant_id = mine.tenant_id AND live.provider = mine.provider "
-            "AND COALESCE(live.workspace_id, '') = COALESCE(mine.workspace_id, '') "
             "AND COALESCE(live.member_id, '') = COALESCE(mine.member_id, '') "
             "AND COALESCE(live.key_slot, 'provider') = COALESCE(mine.key_slot, 'provider') "
             "AND live.winner_revision IS NOT NULL AND live.revoked_at IS NULL "
-            "AND live.bound_host IS NULL ORDER BY live.winner_revision DESC LIMIT 1) "
+            "ORDER BY live.winner_revision DESC LIMIT 1) "
             f"WHERE mine.api_key_ref = {ref} "
             "AND (mine.winner_revision < newest.winner_revision "
             "OR (mine.winner_revision IS NULL AND mine.created_at <= newest.created_at)) "

@@ -66,6 +66,7 @@ def _row(
     revoked: bool = False,
     expired: bool = False,
     bound: bool = False,
+    workspace: str | None = None,
 ) -> dict[str, Any]:
     return {
         "api_key_ref": ref,
@@ -76,7 +77,7 @@ def _row(
         "revoked_at": _NOW if revoked else None,
         "expires_at": _NOW - timedelta(minutes=5) if expired else None,
         "bound_host": "h200" if bound else None,
-        "workspace_id": None,
+        "workspace_id": workspace,
         "member_id": None,
         "key_slot": slot if revision is not None else None,
         "winner_revision": revision,
@@ -247,3 +248,60 @@ def test_a_bound_key_without_a_revision_holds_nothing_back() -> None:
     assert _chosen([revised]) == {None}
     newer = _row("ref-newer", name="second", hours_ago=0.5, revision=2)
     assert _chosen([revised, newer]) == {"ref-newer"}
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [(None, "ws-2"), ("ws-1", None), ("ws-1", "ws-2")],
+)
+def test_a_newer_key_with_another_workspace_holds_back_the_older_key(
+    older: str | None, newer: str | None
+) -> None:
+    # The key API keeps one current key per company and provider and never looks
+    # at the workspace, which is a property of the key.
+    new = _row("ref-new", name="b", hours_ago=1, revision=2, workspace=newer)
+    for revision in (1, None):
+        old = _row("ref-old", name="a", hours_ago=5, revision=revision, workspace=older)
+        assert _chosen([old, new]) == {"ref-new"}
+        assert _chosen([new, old]) == {"ref-new"}
+
+
+def test_two_workspaces_without_a_revision_both_answer() -> None:
+    # An operator stores both past the key API, on purpose: nothing replaced one.
+    one = _row("ref-1", name="a", hours_ago=5, revision=None, workspace="ws-1")
+    two = _row("ref-2", name="b", hours_ago=1, revision=None, workspace="ws-2")
+    plain = _row("ref-plain", name="c", hours_ago=3, revision=None)
+    assert _chosen([one, two]) == {"ref-1", "ref-2"}
+    assert _chosen([one, two, plain]) == {"ref-1", "ref-2", "ref-plain"}
+
+
+def test_a_key_stored_after_the_newest_save_still_answers_with_another_workspace() -> (
+    None
+):
+    saved = _row("ref-saved", name="a", hours_ago=5, revision=1, workspace="ws-2")
+    later = _row("ref-later", name="b", hours_ago=1, revision=None, workspace="ws-1")
+    assert _chosen([saved, later]) == {"ref-saved", "ref-later"}
+
+
+@pytest.mark.parametrize("newer", [{"bound": True}, {"workspace": "ws-2"}])
+def test_a_route_that_names_exactly_the_replaced_key_gets_no_key(
+    newer: dict[str, Any],
+) -> None:
+    # A provider with its own address takes only the key that the route names.
+    # Looking at that key alone would hide the newer one that replaced it.
+    old = _row("ref-old", name="a", hours_ago=5, revision=1)
+    new = _row("ref-new", name="b", hours_ago=1, revision=2, **newer)
+
+    def exact(*rows: dict[str, Any]) -> str | None:
+        return _select_pool_secret_ref(
+            _Reader(list(rows)),
+            tenant_id=_SLUG,
+            provider=_PROVIDER,
+            overlay_secret_ref="ref-old",
+            selector_key="corr-1",
+            now=_NOW,
+            exact_ref_only=True,
+        )
+
+    assert exact(old) == "ref-old"
+    assert exact(old, new) is None
