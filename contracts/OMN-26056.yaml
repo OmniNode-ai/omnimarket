@@ -5,7 +5,7 @@ ticket_id: OMN-26056
 title: 'The usage writer is granted what it writes, apart from the fenced row-level security step'
 summary: 'The dashboard''s usage-by-model breakdown was empty because tenant_projection_writer''s SELECT, INSERT and UPDATE on the two usage tables were issued only by migration 0001, which the forward runners fence, so every write on a fenced database was refused. Migration 0006 issues those grants without touching row-level security. This pull request proves the writer stores a call with 0001 withheld; the vendored omnibase_infra copy, its application to a lane and the dashboard reading rows are later parts of the criterion.'
 delivers:
-  - AC3
+  - AC6
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,7 +15,15 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: integrated: the dashboard URL returns HTTP 200 and each page shows rows from its data sources, not empty tables -- falsifier: `curl -s -o /dev/null -w ''%{http_code}'' <url>` run from the Mac and on the lab host against the running service reads back a code other than 200, or a dashboard page shows zero rows while its source holds rows'
+- id: req-omn26056-a-refused-writer-names-itself
+  statement: A usage writer refused for privilege logs which role and database its own connection is.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: a usage writer refused for table privilege logs one line, read on its own connection, naming current_user, current_database and has_table_privilege for usage_by_model_day_calls and usage_by_model_day, and no connection string -- falsifier: a test on a real database with a role lacking the grant finds that line at the merge base, or finds no such line or a connection string at the head'
 evidence_requirements:
+- kind: tests
+  description: The refusal-line test passes at the pushed head; it needs a configured INTEGRATION_POSTGRES_* database.
+  command: uv run pytest -q tests/test_omn26056_usage_writer_refused.py
 - kind: tests
   description: The grant tests pass at the pushed head; the real-Postgres case needs a configured INTEGRATION_POSTGRES_* database.
   command: uv run pytest -q tests/test_omn26056_usage_writer_grant.py
@@ -24,6 +32,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26056-usage-writer-refusal-line
+  description: 'AC6: on a real database, a writer whose role holds no grant is refused and logs one line with its current_user, current_database and table privileges and no connection string; the test fails at the merge base.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn26056_usage_writer_refused.py
+    cwd: .
 - id: dod-omn26056-usage-writer-grant
   description: 'AC3 (writer part only): a migration other than the fenced 0001 grants the writer SELECT, INSERT, UPDATE and the cursor sequence, and switches no row-level security; the test file fails at the merge base. It does not read a dashboard page.'
   source: manual
@@ -60,6 +77,37 @@ dod_evidence:
           print(r.stdout)
           print(r.stderr)
           assert r.returncode == 0 and "3 passed" in r.stdout
+      finally:
+          subprocess.run([b + "pg_ctl", "-D", d + "/pg", "-m", "fast", "stop"], **quiet)
+      '
+    cwd: .
+- id: dod-omn26056-integration-proof-refusal
+  description: 'The refusal-line test run against a throwaway Postgres 16 server on a lab host at the pushed head; a skip fails the check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: |-
+      env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26056-refused --kind test --host "${ONEX_PG_PROOF_HOST:?name a lab host that carries the PostgreSQL 16 server binaries}" -- uv run --frozen python -c '
+      import getpass, os, random, subprocess, sys, tempfile
+      d = tempfile.mkdtemp()
+      b = "/usr/lib/postgresql/16/bin/"
+      p = str(random.randint(41000, 41000 + 1999))
+      quiet = dict(check=True, stdout=subprocess.DEVNULL)
+      subprocess.run([b + "initdb", "-D", d + "/pg", "-U", "postgres", "-A", "trust"], **quiet)
+      opts = "-p " + p + " -c listen_addresses=127.0.0.1 -c unix_socket_directories="
+      subprocess.run([b + "pg_ctl", "-D", d + "/pg", "-o", opts, "-l", d + "/log", "-w", "start"], **quiet)
+      psql = ["psql", "-h", "127.0.0.1", "-p", p, "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt"]
+      def q(*a):
+          return subprocess.run(psql + list(a), check=True, capture_output=True, text=True).stdout.strip()
+      try:
+          q("-c", "create database omnibase_infra")
+          env = dict(os.environ, INTEGRATION_POSTGRES_PASSWORD=getpass.getuser(), INTEGRATION_POSTGRES_HOST="127.0.0.1", INTEGRATION_POSTGRES_PORT=p)
+          cmd = [sys.executable, "-m", "pytest", "tests/test_omn26056_usage_writer_refused.py", "-q", "--no-cov", "-n", "0", "-p", "no:randomly", "-rs"]
+          r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+          print(r.stdout)
+          print(r.stderr)
+          assert r.returncode == 0 and "1 passed" in r.stdout
       finally:
           subprocess.run([b + "pg_ctl", "-D", d + "/pg", "-m", "fast", "stop"], **quiet)
       '

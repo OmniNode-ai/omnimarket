@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -30,6 +31,25 @@ from omnimarket.projection.runner import (
     MessageMeta,
 )
 from omnimarket.projection.tenant_isolation import TENANT_GUC
+
+logger = logging.getLogger(__name__)
+
+# OMN-26056: SQLSTATE insufficient_privilege, matched by code so this module needs no driver import.
+_INSUFFICIENT_PRIVILEGE = "42501"
+
+# Read on the refused connection itself. The tables are found by OID, so a table that is absent
+# gives no row (logged as unknown) instead of an error that would hide the refusal.
+_REFUSED_IDENTITY = """
+    SELECT current_user AS role_name, current_database() AS database_name, t.name AS table_name,
+           has_table_privilege(c.oid, 'SELECT') AS can_select,
+           has_table_privilege(c.oid, 'INSERT') AS can_insert,
+           has_table_privilege(c.oid, 'UPDATE') AS can_update
+    FROM (VALUES ('usage_by_model_day_calls'), ('usage_by_model_day')) AS t(name)
+    LEFT JOIN pg_catalog.pg_class AS c
+      ON c.relname = t.name
+     AND c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'public')
+    ORDER BY t.name DESC
+"""
 
 _INSERT_CALL = """
     INSERT INTO public.usage_by_model_day_calls (
@@ -345,6 +365,38 @@ async def write_usage_call(
     return UsageCallWrite(rows=rows, removed=removed)
 
 
+async def _log_refused_identity(conn: Any) -> None:
+    """Log who the refused connection is and what it holds on the two tables, never how it connected.
+
+    Never raises: the refusal being handled must reach the runtime unchanged.
+    """
+    try:
+        rows = await conn.fetch(_REFUSED_IDENTITY)
+        privileges = "; ".join(
+            f"has_table_privilege(public.{row['table_name']}): "
+            + " ".join(
+                f"{name}={'unknown' if row[column] is None else row[column]}"
+                for name, column in (
+                    ("SELECT", "can_select"),
+                    ("INSERT", "can_insert"),
+                    ("UPDATE", "can_update"),
+                )
+            )
+            for row in rows
+        )
+        logger.error(
+            "usage writer refused for privilege: current_user=%s current_database=%s; %s",
+            rows[0]["role_name"],
+            rows[0]["database_name"],
+            privileges,
+        )
+    except Exception as exc:
+        logger.error(
+            "usage writer refused for privilege; its identity could not be read (%s)",
+            type(exc).__name__,
+        )
+
+
 class UsageByModelDayProjectionWriter(BaseProjectionRunner):
     """Deduplicate calls, recount their key atomically, and publish accepted rows."""
 
@@ -416,25 +468,32 @@ class UsageByModelDayProjectionWriter(BaseProjectionRunner):
         # Keep the insert, recount and shares on ONE connection instead. Lock
         # the tenant's day before inserting: every share of the day moves with
         # each call, so two calls of one day must not share-out stale counts.
-        async with self.db.pool.acquire() as conn, conn.transaction():
-            await conn.execute(
-                "SELECT set_config($1, $2, true)", TENANT_GUC, delta.tenant_id
-            )
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                json.dumps(
-                    [
-                        "usage_by_model_day",
-                        delta.tenant_id,
-                        delta.usage_day,
-                    ]
-                ),
-            )
-            written = await write_usage_call(conn, delta)
-            if written is None:
-                return None
-            day = [_wire_row(dict(r)) for r in written.rows]
-            removed = [_wire_row(dict(r)) for r in written.removed]
+        async with self.db.pool.acquire() as conn:
+            try:
+                async with conn.transaction():
+                    await conn.execute(
+                        "SELECT set_config($1, $2, true)", TENANT_GUC, delta.tenant_id
+                    )
+                    await conn.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                        json.dumps(
+                            [
+                                "usage_by_model_day",
+                                delta.tenant_id,
+                                delta.usage_day,
+                            ]
+                        ),
+                    )
+                    written = await write_usage_call(conn, delta)
+                    if written is None:
+                        return None
+                    day = [_wire_row(dict(r)) for r in written.rows]
+                    removed = [_wire_row(dict(r)) for r in written.removed]
+            except Exception as exc:
+                # The transaction has rolled back, so the connection answers again.
+                if getattr(exc, "sqlstate", None) == _INSUFFICIENT_PRIVILEGE:
+                    await _log_refused_identity(conn)
+                raise
         if self._snapshot_exposure is not None:
             for removed_key in removed:
                 await self.publish_snapshot_delta(
