@@ -113,7 +113,8 @@ def document(
     )
 
 
-ACTIVE = document()
+#: A fixed far expiry: a grant dated from load time runs out in a slow run.
+ACTIVE = document(expires_at=datetime(2100, 1, 1, tzinfo=UTC))
 #: One judgment for each test, stamped as it starts: the command is bound to it.
 JUDGED_AT = datetime.now(UTC)
 JUDGED_ID = uuid4()

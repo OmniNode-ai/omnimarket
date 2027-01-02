@@ -26,6 +26,15 @@ pytestmark = pytest.mark.unit
 
 # The commits the tests make carry the wall clock, so the read time is an hour past it.
 NOW = datetime.now(UTC) + timedelta(hours=1)
+
+
+@pytest.fixture(autouse=True)
+def _times_of_this_test() -> None:
+    """Take the time when the test runs: one taken at load ages past the limit."""
+    global NOW
+    NOW = datetime.now(UTC) + timedelta(hours=1)
+
+
 DERIVED = contract_config()["derived_lines"]
 KEYS = {"nodes_dir": DERIVED["nodes_dir"], "tick_mark": DERIVED["tick_topic_mark"]}
 NODE_FILE = "src/omnimarket/nodes/node_a/handlers/handler_a.py"
