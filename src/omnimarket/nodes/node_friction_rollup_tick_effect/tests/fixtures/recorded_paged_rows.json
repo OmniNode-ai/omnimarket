@@ -1,0 +1,186 @@
+{
+  "recorded_from": "the lab dev lane's work ledger rows query (kinds CORRECTION and TERMINAL, page_size 3)",
+  "scrubbed": "each row keeps its stamp and row type only; cursors are renamed; page boundaries, row counts and matched are as recorded",
+  "pages": [
+    {
+      "lines": [
+        "2026-12-26T20:21:41Z | TERMINAL | lane=recorded-01 | scrubbed row 01",
+        "2026-12-26T20:22:00Z | TERMINAL | lane=recorded-02 | scrubbed row 02",
+        "2026-12-26T20:22:07Z | TERMINAL | lane=recorded-03 | scrubbed row 03"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-01"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:22:34Z | TERMINAL | lane=recorded-04 | scrubbed row 04",
+        "2026-12-26T20:23:18Z | TERMINAL | lane=recorded-05 | scrubbed row 05",
+        "2026-12-26T20:23:45Z | TERMINAL | lane=recorded-06 | scrubbed row 06"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-02"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:27:45Z | TERMINAL | lane=recorded-07 | scrubbed row 07",
+        "2026-12-26T20:28:00Z | TERMINAL | lane=recorded-08 | scrubbed row 08",
+        "2026-12-26T20:28:47Z | TERMINAL | lane=recorded-09 | scrubbed row 09"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-03"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:29:41Z | TERMINAL | lane=recorded-10 | scrubbed row 10",
+        "2026-12-26T20:30:08Z | TERMINAL | lane=recorded-11 | scrubbed row 11",
+        "2026-12-26T20:30:56Z | TERMINAL | lane=recorded-12 | scrubbed row 12"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-04"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:31:00Z | TERMINAL | lane=recorded-13 | scrubbed row 13",
+        "2026-12-26T20:31:03Z | TERMINAL | lane=recorded-14 | scrubbed row 14",
+        "2026-12-26T20:33:00Z | TERMINAL | lane=recorded-15 | scrubbed row 15"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-05"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:34:04Z | TERMINAL | lane=recorded-16 | scrubbed row 16",
+        "2026-12-26T20:35:34Z | TERMINAL | lane=recorded-17 | scrubbed row 17",
+        "2026-12-26T20:35:39Z | TERMINAL | lane=recorded-18 | scrubbed row 18"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-06"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:35:51Z | TERMINAL | lane=recorded-19 | scrubbed row 19",
+        "2026-12-26T20:36:00Z | TERMINAL | lane=recorded-20 | scrubbed row 20",
+        "2026-12-26T20:36:00Z | TERMINAL | lane=recorded-21 | scrubbed row 21"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-07"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:36:04Z | TERMINAL | lane=recorded-22 | scrubbed row 22",
+        "2026-12-26T20:36:17Z | TERMINAL | lane=recorded-23 | scrubbed row 23",
+        "2026-12-26T20:36:22Z | TERMINAL | lane=recorded-24 | scrubbed row 24"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-08"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:37:09Z | TERMINAL | lane=recorded-25 | scrubbed row 25",
+        "2026-12-26T20:39:05Z | TERMINAL | lane=recorded-26 | scrubbed row 26",
+        "2026-12-26T20:41:55Z | TERMINAL | lane=recorded-27 | scrubbed row 27"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-09"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:42:43Z | TERMINAL | lane=recorded-28 | scrubbed row 28",
+        "2026-12-26T20:44:13Z | TERMINAL | lane=recorded-29 | scrubbed row 29",
+        "2026-12-26T20:45:01Z | TERMINAL | lane=recorded-30 | scrubbed row 30"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-10"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:45:02Z | TERMINAL | lane=recorded-31 | scrubbed row 31",
+        "2026-12-26T20:49:00Z | TERMINAL | lane=recorded-32 | scrubbed row 32",
+        "2026-12-26T20:49:29Z | TERMINAL | lane=recorded-33 | scrubbed row 33"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-11"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:49:58Z | TERMINAL | lane=recorded-34 | scrubbed row 34",
+        "2026-12-26T20:50:04Z | TERMINAL | lane=recorded-35 | scrubbed row 35",
+        "2026-12-26T20:50:20Z | TERMINAL | lane=recorded-36 | scrubbed row 36"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-12"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:51:00Z | TERMINAL | lane=recorded-37 | scrubbed row 37",
+        "2026-12-26T20:51:12Z | TERMINAL | lane=recorded-38 | scrubbed row 38",
+        "2026-12-26T20:53:30Z | TERMINAL | lane=recorded-39 | scrubbed row 39"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-13"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:53:32Z | TERMINAL | lane=recorded-40 | scrubbed row 40",
+        "2026-12-26T20:53:45Z | TERMINAL | lane=recorded-41 | scrubbed row 41",
+        "2026-12-26T20:55:40Z | TERMINAL | lane=recorded-42 | scrubbed row 42"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-14"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:56:48Z | TERMINAL | lane=recorded-43 | scrubbed row 43",
+        "2026-12-26T20:57:01Z | TERMINAL | lane=recorded-44 | scrubbed row 44",
+        "2026-12-26T20:57:08Z | TERMINAL | lane=recorded-45 | scrubbed row 45"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-15"
+    },
+    {
+      "lines": [
+        "2026-12-26T20:58:13Z | TERMINAL | lane=recorded-46 | scrubbed row 46",
+        "2026-12-26T20:59:26Z | TERMINAL | lane=recorded-47 | scrubbed row 47",
+        "2026-12-26T21:00:29Z | TERMINAL | lane=recorded-48 | scrubbed row 48"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-16"
+    },
+    {
+      "lines": [
+        "2026-12-26T21:04:00Z | TERMINAL | lane=recorded-49 | scrubbed row 49",
+        "2026-12-26T21:04:04Z | TERMINAL | lane=recorded-50 | scrubbed row 50",
+        "2026-12-26T21:04:30Z | TERMINAL | lane=recorded-51 | scrubbed row 51"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-17"
+    },
+    {
+      "lines": [
+        "2026-12-26T21:04:44Z | TERMINAL | lane=recorded-52 | scrubbed row 52",
+        "2026-12-26T21:05:47Z | TERMINAL | lane=recorded-53 | scrubbed row 53",
+        "2026-12-26T21:07:07Z | TERMINAL | lane=recorded-54 | scrubbed row 54"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-18"
+    },
+    {
+      "lines": [
+        "2026-12-26T21:08:15Z | TERMINAL | lane=recorded-55 | scrubbed row 55",
+        "2026-12-26T21:10:10Z | TERMINAL | lane=recorded-56 | scrubbed row 56",
+        "2026-12-26T21:10:49Z | TERMINAL | lane=recorded-57 | scrubbed row 57"
+      ],
+      "matched": 60,
+      "next_cursor": "recorded-cursor-19"
+    },
+    {
+      "lines": [
+        "2026-12-26T21:11:39Z | TERMINAL | lane=recorded-58 | scrubbed row 58",
+        "2026-12-26T21:13:36Z | TERMINAL | lane=recorded-59 | scrubbed row 59",
+        "2026-12-26T21:14:48Z | TERMINAL | lane=recorded-60 | scrubbed row 60"
+      ],
+      "matched": 60,
+      "next_cursor": null
+    }
+  ]
+}

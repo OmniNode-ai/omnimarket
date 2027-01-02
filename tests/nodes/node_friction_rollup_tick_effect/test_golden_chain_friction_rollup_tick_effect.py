@@ -476,19 +476,6 @@ def test_the_read_asks_the_overlays_kinds_for_the_longest_window_a_page_at_a_tim
     assert [q.cursor for q in friction][:2] == [None, "3"]
 
 
-def test_a_cursor_still_open_after_the_page_limit_is_an_unread_ledger(
-    tmp_path: Path,
-) -> None:
-    ledger = install_ledger(tmp_path)
-    fake = InMemoryBusLedgerAppender()
-    result = tick_handler(ledger, fake, ledger_page_size=1, ledger_max_pages=2).handle(
-        request_for(tmp_path, ledger, NOW)
-    )
-    assert (result.exit_code, result.state) == (2, "REFUSED")
-    assert "2 pages and the cursor is still open" in result.error_message
-    assert fake.rows == []
-
-
 def test_the_spent_time_budget_is_an_unread_ledger(tmp_path: Path) -> None:
     ledger = install_ledger(tmp_path)
     result = tick_handler(ledger, ledger_time_budget_seconds=1).handle(

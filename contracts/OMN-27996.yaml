@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27996"
+title: "The friction rollup tick reads its whole ledger window inside its time budget"
+summary: >-
+  The change delivers AC1. It removes the page cap, so the time budget is the one bound on a read, and it also carries
+  tests named for AC2 and AC3, which the job's delivers list does not name and which are not bound here. AC4, the
+  installed release on its unit, is not delivered here.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27996-ac1-twenty-pages:
+      - label: AC1
+        criterion_hash: "b48ca0f82a732b57b848ff38d66b49507a47a507c446cef3442b867cc4ab1315"
+        proposed_by: lane=q-fw327996-1605
+requirements:
+  - id: "req-omn27996-whole-window"
+    statement: "The tick reads every page of its window inside its time budget."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a regression test built from a recorded paged answer of the ledger read (fixture path under the node's tests, secrets scrubbed) whose cursor is still open after page 12 and closes at page 20 fails on the merge base with LedgerUnreadError and passes on the fix, which returns every row of all 20 pages -- falsifier: uv run pytest src/omnimarket/nodes/node_friction_rollup_tick_effect -q -k cursor_past_twelve_pages"
+evidence_requirements:
+  - kind: "tests"
+    description: "Run the tick's paged ledger read tests."
+    command: "uv run --frozen pytest src/omnimarket/nodes/node_friction_rollup_tick_effect -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27996-ac1-twenty-pages"
+    description: >-
+      A recorded answer of 20 pages is read to its last page and every row is returned, also through the handler. Fails
+      at the merge base. The second check is the deploy-gate evidence: the change adds no topic, migration or image, and
+      the tick's tests run at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest src/omnimarket/nodes/node_friction_rollup_tick_effect -q --no-cov -n 0 -p no:randomly -k cursor_past_twelve_pages"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_friction_rollup_tick_effect -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27996-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the tick's tests run through the lab work unit. It binds no acceptance
+      criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27996 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_friction_rollup_tick_effect tests/nodes/node_friction_rollup_tick_effect -q --no-cov -n 0 -p no:randomly"
+        cwd: "."

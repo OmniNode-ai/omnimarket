@@ -101,12 +101,9 @@ class ModelFrictionRollupTickSettings(BaseModel):
         ge=1,
         description="Rows one page asks for, sized so a page stays under the read node's answer bound.",
     )
-    ledger_max_pages: int = Field(
-        ge=1,
-        description="Pages one read may take; a cursor still open after this many pages is an unread read, never a short one.",
-    )
     ledger_time_budget_seconds: int = Field(
-        ge=1, description="Wall time for every page of every read together."
+        ge=1,
+        description="Wall time for every page of every read together; a cursor still open when it ends is an unread read.",
     )
     ledger_reads: tuple[ModelTickLedgerRead, ...] = Field(min_length=1)
     class_overlay_id: str = Field(min_length=1)

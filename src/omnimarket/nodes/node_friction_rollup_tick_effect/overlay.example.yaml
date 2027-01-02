@@ -37,10 +37,10 @@ appender_timeout_seconds: 120
 # last page is unread and refuses the tick (exit 2); a rollup is never drawn from a short read. The signals block is drawn
 # from the rows read: the STATUS rows without a resolved= cell are not read, so a signal found only in one is not counted.
 # A page costs 1 s to 60 s by the load on the read node (measured on the Mac unit 2026-12-14: 29 s for one row, 48 s for 200 rows), and
-# the day's rows take twelve pages, so the 240 s budget ended the tick at page 3 to 5 of the third read on every run (exit 2, OMN-27528).
+# the day's rows took twelve pages, so the 240 s budget ended the tick at page 3 to 5 of the third read on every run (exit 2, OMN-27528).
+# No page count ends a read: the day's rows outgrew a cap of twelve pages, so the time budget is the one bound.
 ledger_page_timeout_seconds: 90
 ledger_page_size: 200
-ledger_max_pages: 12
 ledger_time_budget_seconds: 720
 ledger_reads:
   - kinds: [FRICTION]
