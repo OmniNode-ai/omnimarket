@@ -132,6 +132,13 @@ def test_the_named_case_by_shape_is_kept_with_the_contract_default(root: Path) -
         "backup-0101",
         "restore-plan",
         "database",
+        ".env",
+        "auth.json",
+        "token",
+        "cookies.txt",
+        ".netrc",
+        ".pgpass",
+        "kubeconfig",
     ],
 )
 def test_the_contract_default_covers_the_consent_classes(root: Path, name: str) -> None:

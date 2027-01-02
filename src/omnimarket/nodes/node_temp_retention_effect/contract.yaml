@@ -70,7 +70,7 @@ retention_bounds:
 sensitive_names:
   default_name_words:
     [login, passw, secret, credential, key, .pem, .p12, .pfx, .kdbx, id_rsa, id_ed25519, database, sqlite, .db,
-     dump, backup, .bak, restore]
+     dump, backup, .bak, restore, .env, token, auth, cookie, netrc, pgpass, htpasswd, kubeconfig]
 schedule:
   # The node's own timer, rendered as a systemd user unit the way the consumer-group guard node renders its own:
   # `python -m omnimarket.nodes.node_temp_retention_effect schedule <verb>`. A first pass at install, then every
