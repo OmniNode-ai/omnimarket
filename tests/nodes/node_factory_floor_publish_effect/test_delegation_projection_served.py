@@ -163,11 +163,35 @@ def test_a_read_window_is_published_with_the_database_time(
 
 def test_an_unread_window_is_not_published(monkeypatch: pytest.MonkeyPatch) -> None:
     sent = _capture(monkeypatch, window_module)
+    _declare_overlay(monkeypatch, window_module)
     unsent = HandlerFactoryFloorPublish._publish_window(
-        load_runtime(), {"status": "unread"}, {}
+        load_runtime(), {**WINDOW, "status": "unread"}, {}
     )
     assert unsent
     assert sent == []
+
+
+def test_the_publish_handler_publishes_the_read_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = _capture(monkeypatch, window_module)
+    _declare_overlay(monkeypatch, window_module)
+
+    class FakeHandlerDelegationReport:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def handle(self, *args: object, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(report=READ_WINDOW)
+
+    monkeypatch.setattr(
+        window_module, "HandlerDelegationReport", FakeHandlerDelegationReport
+    )
+    request = _request(tmp_path).model_copy(update={"refresh_delegation": True})
+    HandlerFactoryFloorPublish(LocalSsh()).handle(request, environ={})
+    assert [(t, e.projection_id) for t, e in sent] == [
+        ("onex.snapshot.projection.floor-delegation-window.v1", "delegation_window")
+    ]
 
 
 def test_the_history_document_is_published_with_its_own_time(
