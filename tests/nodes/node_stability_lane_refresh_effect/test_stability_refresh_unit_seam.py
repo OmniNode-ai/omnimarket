@@ -16,6 +16,10 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_broker_acl_reconcile_effect.handlers.handler_broker_acl_reconcile import (
+    aggregate_declared_grants,
+)
+
 pytestmark = pytest.mark.unit
 
 NODES = Path(__file__).resolve().parents[3] / "src" / "omnimarket" / "nodes"
@@ -67,7 +71,11 @@ def test_the_contract_lists_and_grants_every_topic_the_tick_uses() -> None:
         == topics["stability_refresh_requested"]
     )
     answers = {topics[role] for role in topics if role != "stability_refresh_requested"}
-    assert set(bus["publish_topics"]) == answers
+    # OMN-24070: the request topic is listed for boot provisioning only, and the node never publishes it.
+    request = topics["stability_refresh_requested"]
+    assert set(bus["publish_topics"]) == answers | {request}
+    assert contract["provisioning_only_publish_topics"] == [request]
+    assert request in contract["externally_consumed_topics"]
     rows = contract["broker_acl_grants"][0]["grants"]
     operations = {
         (row["name"], row["operation"])
@@ -77,6 +85,23 @@ def test_the_contract_lists_and_grants_every_topic_the_tick_uses() -> None:
     assert (topics["stability_refresh_requested"], "READ") in operations
     for answer in answers:
         assert (answer, "WRITE") in operations
+
+
+def test_only_the_serve_login_is_declared_a_row_on_the_request_topic() -> None:
+    contract = yaml.safe_load((NODE / "contract.yaml").read_text(encoding="utf-8"))
+    request = contract["topics"]["stability_refresh_requested"]
+    held = {
+        (row["principal"], row["operation"])
+        for row in aggregate_declared_grants(NODES)
+        if row["resource_type"] == "TOPIC"
+        and (
+            row["name"] == request
+            if row["pattern"] == "LITERAL"
+            else request.startswith(row["name"])
+        )
+    }
+    serve = "${ONEX_ACL_STABILITY_REFRESH_SERVE_PRINCIPAL}"
+    assert held == {(serve, operation) for operation in ("DESCRIBE", "READ", "WRITE")}
 
 
 def test_the_overlay_consumer_group_sits_under_the_granted_group_prefix() -> None:

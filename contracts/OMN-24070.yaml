@@ -20,6 +20,7 @@ evidence_requirements:
 - kind: tests
   description: The census test passes at the pushed head.
   command: uv run pytest tests/nodes/test_declared_topics_provisioned.py -q -p no:randomly --no-cov
+delivers: []
 emergency_bypass:
   enabled: false
   justification: ''
@@ -60,6 +61,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/gates/test_contract_publish_parity.py -q -p no:randomly --no-cov -k "provisioning_only or unlisted_publish_topic"
+    cwd: .
+- id: dod-omn24070-stability-request-topic
+  description: 'AC1 and AC2, the part for node_stability_lane_refresh_effect: every topic the node declares is boot provisioned, and its request topic is listed as published and externally consumed, never subscribed; these tests fail with the merge base contract of the node.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/test_declared_topics_provisioned.py -q -p no:randomly --no-cov -k node_stability_lane_refresh_effect
     cwd: .
 - id: dod-omn24070-integration-proof
   description: the census test runs on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

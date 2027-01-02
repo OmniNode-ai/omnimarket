@@ -82,19 +82,22 @@ topics:
 event_bus:
   subscribe_topics: []
   publish_topics:
+    - onex.cmd.omnimarket.stability-refresh-requested.v1
     - onex.evt.omnimarket.stability-refresh-pin-accepted.v1
     - onex.evt.omnimarket.stability-refresh-refused.v1
     - onex.evt.omnimarket.stability-refresh-completed.v1
     - onex.evt.omnimarket.stability-refresh-failed.v1
 
 # The login the serve tick runs under (the host's lane login, filled from the broker_acl_principals overlay): it reads the
-# request topic and its consumer group, and writes the four answers. The requesting login's rows (write the request, read
-# the answers) are a scope overlay of the overlays repository, never this contract.
+# request topic and its consumer group, and writes the four answers. It also holds the request topic's write row, which the
+# provisioning-only publish listing above calls for. The requesting login's rows (write the request, read the answers) are
+# declared by a scope overlay, never by this contract.
 broker_acl_grants:
   - principal: "${ONEX_ACL_STABILITY_REFRESH_SERVE_PRINCIPAL}"
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.stability-refresh-pin-accepted.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.stability-refresh-pin-accepted.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.stability-refresh-refused.v1, operation: WRITE}
@@ -107,10 +110,15 @@ broker_acl_grants:
       - {resource_type: GROUP, pattern: PREFIXED, name: local.omnimarket.node_stability_lane_refresh_effect.consume.v1., operation: DESCRIBE}
 
 externally_consumed_topics:
+  - onex.cmd.omnimarket.stability-refresh-requested.v1
   - onex.evt.omnimarket.stability-refresh-pin-accepted.v1
   - onex.evt.omnimarket.stability-refresh-refused.v1
   - onex.evt.omnimarket.stability-refresh-completed.v1
   - onex.evt.omnimarket.stability-refresh-failed.v1
+
+# OMN-24070: listed in event_bus.publish_topics only so boot provisioning creates the topic; this node's Python does not publish it.
+provisioning_only_publish_topics:
+  - onex.cmd.omnimarket.stability-refresh-requested.v1
 
 overlay:
   node: node_stability_lane_refresh_effect
