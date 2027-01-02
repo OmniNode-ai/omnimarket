@@ -1,0 +1,316 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "D1",
+      "form": "built_then_removed",
+      "wish": "it publishes each unpublished tenant_event_outbox row to its topic, stamps published_at after the bus accepts, counts a refused send in attempts with last_error",
+      "wish_commit": "2ec0e51770597c3eeed746286084857e00b5ab8e",
+      "source": "2ec0e51770597c3eeed746286084857e00b5ab8e",
+      "known_from": "Cause: the pull request added a second outbox flush",
+      "before": "864725a62edfbaf159a98f1d4fe4485321b02406",
+      "landed": "2ec0e51770597c3eeed746286084857e00b5ab8e",
+      "part": {
+        "node": "node_tenant_outbox_flush_effect",
+        "path": "src/omnimarket/nodes/node_tenant_outbox_flush_effect/handlers/handler_tenant_outbox_flush.py",
+        "symbol": "HandlerTenantOutboxFlush"
+      },
+      "duplicate": {
+        "path": "src/omnimarket/nodes/node_tenant_provision_effect",
+        "symbol": "HandlerTenantOutboxFlush"
+      },
+      "why": "Both read the unpublished outbox rows, publish each, mark a row published after the broker accepts it and record a refused send on the row."
+    },
+    {
+      "id": "D2",
+      "form": "built_then_removed",
+      "wish": "Route Codex models by security scope and round",
+      "wish_commit": "88376fdca76054f29941a6b77978a1b6822e55fd",
+      "source": "88376fdca76054f29941a6b77978a1b6822e55fd",
+      "known_from": "earlier branch work superseded by dev's brief-based selection",
+      "before": "dae8ba19e0a03348dc6314d6fc3128fe05dd0529",
+      "landed": "88376fdca76054f29941a6b77978a1b6822e55fd",
+      "part": {
+        "node": "node_codex_model_compute",
+        "path": "src/omnimarket/nodes/node_codex_model_compute/handlers/handler_codex_model.py",
+        "symbol": "_from_brief"
+      },
+      "duplicate": null,
+      "why": "The part already picked the escalation model on security scope or a late round; the change that landed only adds typed fields for the same two facts."
+    },
+    {
+      "id": "D3",
+      "form": "planned_not_built",
+      "wish": "declare the host retention systemd timer",
+      "wish_commit": "4ccb4494357c3685184e0807c619e356babfa1f3",
+      "source": "4ccb4494357c3685184e0807c619e356babfa1f3",
+      "known_from": "The timer unit itself already merged on dev",
+      "before": "a4e3f7d1c18ca97a280c8b34612a436e809ef9a8",
+      "landed": "4ccb4494357c3685184e0807c619e356babfa1f3",
+      "part": {
+        "node": "node_host_installer_registry_units",
+        "path": "src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml",
+        "symbol": "host-retention-uv-cache-systemd"
+      },
+      "duplicate": null,
+      "why": "The registry contract already declared a systemd service and timer for host retention, and the change that set out to declare it added no product code."
+    }
+  ],
+  "nothing_served": [
+    {
+      "id": "N1",
+      "wish": "applies and reads back the lab GPU power caps",
+      "wish_commit": "011a6c2346962de63d92d4a9dc1aa2891c56966b",
+      "before": "92ab2a0e433aa32b93b21cd9b2be119eae392a53",
+      "landed": "011a6c2346962de63d92d4a9dc1aa2891c56966b",
+      "built_node": "node_gpu_power_caps_effect",
+      "built_path": "src/omnimarket/nodes/node_gpu_power_caps_effect",
+      "search": {
+        "pattern": "nvidia-smi|power.?limit|power.?cap|gpu.?power",
+        "paths": [
+          "src",
+          "scripts"
+        ],
+        "hits": {
+          "src/omnimarket/nodes/node_host_thermal_observe_effect/handlers/handler_host_thermal_observe.py": "Reads temperature, utilisation and power draw; sets no limit.",
+          "src/omnimarket/nodes/node_host_thermal_observe_effect/models/model_host_thermal_reading.py": "The reading model of the same observer; holds no cap.",
+          "src/omnimarket/nodes/node_ilo_redfish_effect/handlers/reads.py": "Reads server chassis power capacity over the management controller; no graphics card."
+        }
+      },
+      "limit": "A text search for these words over src and scripts at the earlier commit. A part that does the job in other words, or outside this repository, is not excluded."
+    },
+    {
+      "id": "N2",
+      "wish": "read verbs and approval-gated power, virtual-media and boot-once verbs for the Gen8 and Gen9 lab servers",
+      "wish_commit": "35170a88a3d8a1e8089f07b2466e3adcf40e8583",
+      "before": "b2f7bd731d301535f7d356b11624f4627cc566d2",
+      "landed": "35170a88a3d8a1e8089f07b2466e3adcf40e8583",
+      "built_node": "node_ilo_redfish_effect",
+      "built_path": "src/omnimarket/nodes/node_ilo_redfish_effect",
+      "search": {
+        "pattern": "\\bredfish\\b|\\biLO\\b|\\bIPMI\\b|baseboard",
+        "paths": [
+          "src",
+          "scripts"
+        ],
+        "hits": {}
+      },
+      "limit": "A text search for these words over src and scripts at the earlier commit. A part that does the job in other words, or outside this repository, is not excluded."
+    }
+  ],
+  "collection": {
+    "candidates_read": 53,
+    "rejected": [
+      {
+        "source": "1018ecefa80d78265bfad875815a5979e9d112e9",
+        "reason": "The second copy duplicated an open pull request; no part stood on the landing branch at that time."
+      },
+      {
+        "source": "761ccca239346d32c944ca83e7b00fcc476aa41f",
+        "reason": "The only wish text names the existing part."
+      },
+      {
+        "source": "b691912d418947da151e602a82c9440c18e1a8e0",
+        "reason": "The existing node was extended; no duplicate was built or planned."
+      },
+      {
+        "source": "3947ee54b83e1965a887e0b6f8be5007c04cfa73",
+        "reason": "The part that already did the job is an outside service."
+      },
+      {
+        "source": "691f2deb9df861420f420b2a59959b46152dab12",
+        "reason": "Part and duplicate landed from the same stack; the part did not stand before."
+      },
+      {
+        "source": "f744451c4868792b9a483bd5617af5ecb90f0777",
+        "reason": "The readers that moved are older than the reader node."
+      },
+      {
+        "source": "93d92caabb9afdce307810b4a9c44d04a034e9af",
+        "reason": "The placer with its own values is older than the node that holds the shared ones."
+      },
+      {
+        "source": "e4ec2080178bd5d1b5b54899ec0c0f52e18a3277",
+        "reason": "The existing part is in another repository."
+      },
+      {
+        "source": "f03ed4125d235069cb1e2472b3b5a71684d9b5ed",
+        "reason": "The removed node had no implementation of its own; the work was in another package."
+      },
+      {
+        "source": "5a2e8bf59a0d4f692cc7a4838d432a1bb989941a",
+        "reason": "A copied configuration value in a CI gate, not a part with a wish."
+      },
+      {
+        "source": "23ec1884934202baf5278e8e03f125e4fc94e39b",
+        "reason": "The existing item is a design data file, not a node or a function."
+      },
+      {
+        "source": "332e37b1a3772551f4220698216c1de5565a7051",
+        "reason": "The part that covers the removed check is outside this repository."
+      },
+      {
+        "source": "8b5b0c9e723559d1ec7aa643adfcec761dcb00f2",
+        "reason": "The shared encoder was extracted by the same change."
+      },
+      {
+        "source": "1428f858225b5297671b61814c1c162b4c71fc37",
+        "reason": "Two consumers were put on one resolver; history does not say a part stood before the second."
+      },
+      {
+        "source": "06bc5c06e0552c9c87689b6bc9bbf3227729775c",
+        "reason": "The shared predicate was created by the same change."
+      },
+      {
+        "source": "d448b5f5c406203049133d87dff6f5f38599ceaf",
+        "reason": "Replaced by a new path, not by an earlier part."
+      },
+      {
+        "source": "19d55cba561f065545962c2cfb8973310173fbf9",
+        "reason": "The thing that superseded the node is newer than the node."
+      },
+      {
+        "source": "e0f32368fb5201f353ebea3ffecd07912f278c57",
+        "reason": "Retired as a routing hop; no part is named as doing the same."
+      },
+      {
+        "source": "e825dd15a3ebe6db2925f0aa230e5aa7c3b4f58c",
+        "reason": "Retired as unused; no part is named as doing the same."
+      },
+      {
+        "source": "1c8ba38f44a0cfc58ebf4cf0af0edd30d1948b9d",
+        "reason": "Retired as unused; no part is named as doing the same."
+      },
+      {
+        "source": "24430fb6b273ac431556586d81d8f9970276f6dd",
+        "reason": "Retired as unused; no part is named as doing the same."
+      },
+      {
+        "source": "229040423124471a8357dc93b3adbc5dbca1815a",
+        "reason": "Deleted and moved code; no earlier part is named."
+      },
+      {
+        "source": "9978f18ad53d32e07d122e32d246b6e8c001d1be",
+        "reason": "Removal of a retired review path, not a duplicate."
+      },
+      {
+        "source": "903e33f58741e43db62566e85d48c9a59623625f",
+        "reason": "Removal of dead observers, not a duplicate."
+      },
+      {
+        "source": "7d4e3cb684e9657c49d1a2e4912d0dded3c52ee2",
+        "reason": "Deleted as dead; no existing part is named."
+      },
+      {
+        "source": "b577e255e63a23adc3f14d13be21623f729296dc",
+        "reason": "Removal of a whole pipeline, not a duplicate."
+      },
+      {
+        "source": "b809aeb305b8259e50fc952fcfa74286f8528f4c",
+        "reason": "Reverted to wait for a milestone, not because a part existed."
+      },
+      {
+        "source": "fe764c9cf8fa0032d11296fdddf620fff3a2b5e4",
+        "reason": "The duplicate is older than the readable history."
+      },
+      {
+        "source": "73db2d41612a2867bf6178686b7ea374f05f03f4",
+        "reason": "An obsolete parity node, not a duplicate."
+      },
+      {
+        "source": "d80960c0eba6b6377efff67fe04fa4aa30365017",
+        "reason": "Added a field; the unit it mentions is not what it set out to build."
+      },
+      {
+        "source": "aef25f7d73e0cf747d9d5d3acd67069097224987",
+        "reason": "Built a sender; the unit it mentions is not what it set out to build."
+      },
+      {
+        "source": "7a0fec6a67e3052a80db69561a3ff8398e94d3a3",
+        "reason": "Added tests for a renderer; nothing was built twice."
+      },
+      {
+        "source": "91b44cee6954f1d11b86e40031c5c645a8b02e4c",
+        "reason": "The wish for the half that existed is only written after the part was known."
+      },
+      {
+        "source": "60626cf00bc1efd7b62f6f225dc4c26eb91e40a0",
+        "reason": "Only tests landed; the wish text was written after the earlier fix was known."
+      },
+      {
+        "source": "0f73c486ad4880487ec38aa74bccd1ac40af9bad",
+        "reason": "Evidence for work of the same ticket, not a duplicate."
+      },
+      {
+        "source": "f359a45411b6e6c05192dcfaa3d1522a37718ea0",
+        "reason": "Only tests landed; the wish text was written after the earlier change was known."
+      },
+      {
+        "source": "485fefc3a2643b87f51b6153fa290b0bb77fb9f8",
+        "reason": "The wish text was written after the existing check was known."
+      },
+      {
+        "source": "7b21d0ff35639340e2ee57d331fbe4e42a84ee38",
+        "reason": "No wish for the half that existed stands in public text written before it was known."
+      },
+      {
+        "source": "3413b2df7b9ed98fec3a8ff6237c178f1e818fda",
+        "reason": "The change set out to add the remainder, not the part that existed."
+      },
+      {
+        "source": "a57db45903b81dc94b7b8e98719c1fcf56410df0",
+        "reason": "The wish text was written after the existing change was known."
+      },
+      {
+        "source": "14df4e08c7fcc7dcad9cc4e469606a59f631b13b",
+        "reason": "A file was moved to the owner of the table; nothing was built twice."
+      },
+      {
+        "source": "0b617147951647dee9037ed822018bd5fb399404",
+        "reason": "Reuse chosen while building; no duplicate was built or planned."
+      },
+      {
+        "source": "518ce235db00c46f549e483a8363565b106d625b",
+        "reason": "Reuse chosen while building; no duplicate was built or planned."
+      },
+      {
+        "source": "c8f1a7a94264da20649f08568e45cf6815473fcf",
+        "reason": "The duplicate table is in another repository."
+      },
+      {
+        "source": "2874c1328269d34b263532dc45733e20667a0527",
+        "reason": "The existing part is in another repository."
+      },
+      {
+        "source": "2de8dc3fba00a28b3f6a10118e950100802d2909",
+        "reason": "The copy was a declared port, so the wish was written knowing the part."
+      },
+      {
+        "source": "104c49f63d43e4ced26335bb9e897ecce5f09ef8",
+        "reason": "The private function only wraps the existing one."
+      },
+      {
+        "source": "9b34014c1ea38a9170d27bd9f9a7b3be9f8628a9",
+        "reason": "Small private helpers; no public text states a wish for them, or the two differ in behaviour."
+      }
+    ],
+    "dropped_at_second_reading": [
+      {
+        "source": "659ffa8365ea1e508fa639bdc0d335a9468efcb3",
+        "reason": "History calls the removed node a second arm vocabulary; on reading both, the existing part declares arms but does not select or judge them, so it does not serve the wish."
+      },
+      {
+        "source": "9f421237f6f4324925676f0a8cc19e4e094152b4",
+        "reason": "History says the node was already there; on reading again, the change was the evidence step of the same work and only half of its title was served."
+      }
+    ],
+    "limits": [
+      "Three duplicate cases only; no rate measured on so few is stable.",
+      "Found by commit messages and removals on the landing branch; a duplicate nobody recorded is not in the set.",
+      "Pull requests closed without landing were not read.",
+      "Readable history starts in June 2026.",
+      "D2 and D3 share words with their part; only D1 describes behaviour in words far from a name.",
+      "A wish is a commit message, not the words a person typed before the work began."
+    ]
+  }
+}
