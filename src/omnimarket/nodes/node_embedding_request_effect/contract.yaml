@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_embedding_request_effect
+contract_name: node_embedding_request_effect
+node_name: node_embedding_request_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: 'Send one embedding request for a node that resolves it from its container.'
+input_model:
+  name: ModelLlmEmbeddingRequest
+  module: omnibase_infra.nodes.node_llm_embedding_effect
+  description: One embedding request.
+output_model:
+  name: ModelLlmEmbeddingResponse
+  module: omnibase_infra.nodes.node_llm_embedding_effect
+  description: The vectors returned.
+handler:
+  module: omnimarket.nodes.node_embedding_request_effect.handlers.handler_embedding_request_effect
+  class: HandlerEmbeddingRequestEffect
+  input_model: omnibase_infra.nodes.node_llm_embedding_effect.ModelLlmEmbeddingRequest
+  output_model: omnibase_infra.nodes.node_llm_embedding_effect.ModelLlmEmbeddingResponse
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_embedding_request_effect.handlers.handler_embedding_request_effect:HandlerEmbeddingRequestEffect
+  handlers:
+    - operation: embedding_request_send
+      handler:
+        name: HandlerEmbeddingRequestEffect
+        module: omnimarket.nodes.node_embedding_request_effect.handlers.handler_embedding_request_effect
+      input_model: omnibase_infra.nodes.node_llm_embedding_effect.ModelLlmEmbeddingRequest
+      output_model: omnibase_infra.nodes.node_llm_embedding_effect.ModelLlmEmbeddingResponse
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  runtime_profiles: []
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Called in process by the code embedding and antipattern match effects through the container; no bus topic reaches it.
+  external_trigger: An effect node asks for the vector of one text.
+  on_demand:
+    command: uv run onex node node_embedding_request_effect --input <request.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+replay:
+  deterministic: false
+metadata:
+  description: One embedding request through the embedding effect handler.
+  author: OmniNode Team
+  license: MIT
+  created: '2026-12-31'
+  transport_type: local
+  tags:
+    - effect
+    - embedding

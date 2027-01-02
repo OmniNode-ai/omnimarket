@@ -6,7 +6,7 @@ node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
   Calls an LLM endpoint and returns measured token usage + response.
-  Supports openai_compatible and anthropic protocols.
+  Supports the openai_compatible protocol.
 
 handler_routing:
   routing_strategy: operation_match
@@ -42,6 +42,12 @@ descriptor:
   timeout_ms: 120000
   runtime_profiles:
     - effects
+
+# What starts this node.
+runtime_dispatch:
+  on_demand:
+    command: node_ab_compare_orchestrator publishes this command per model; nothing schedules it
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics:

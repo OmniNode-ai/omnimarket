@@ -34,3 +34,11 @@ run_margin_s: 5
 #   poll_timeout_s: 2
 #   max_requests: 20
 #   ledger_path: $OMNIBASE_PATH/.onex_state/landing-tick/rerun-ledger.jsonl
+# OMN-23757: each controller tick is compared once on this host. Absent, the ledger is compared-controller-ticks.jsonl
+# beside emission_journal.
+# compared_ticks_journal: $OMNIBASE_PATH/.onex_state/landing-tick-compared/compared-controller-ticks.jsonl
+# OMN-23757: names each controller tick never compared, on the pass line. Absent, no audit runs.
+# controller_tick_audit:
+#   controller_ticks_path: $HOME/.local/state/omni/landing/ticks.jsonl
+#   tail_bytes: 4194304
+#   grace_seconds: 600

@@ -87,6 +87,9 @@ unit:
   header: "# Written by node_host_installer_serve_units ({ticket}). Re-run it; do not hand-edit.\n"
   unit_directory: .config/systemd/user
   work_directory: lab-run
+  # OMN-28167: under a serve's work root, one file per unit it holds, with the serve process id in it (held_mark of
+  # node_lab_work_unit_effect). A serve with one is busy although no process of the unit runs just then.
+  held_directory: held
   sync_engine: omniclaude/plugins/onex/hooks/lib/canonical_clone_sync.py
   path: "{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
   serve_python: omnimarket/.venv/bin/python

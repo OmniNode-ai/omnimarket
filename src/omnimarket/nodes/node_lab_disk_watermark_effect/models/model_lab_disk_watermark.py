@@ -260,7 +260,7 @@ class ModelDiskAlarmDeclaration(_Frozen):
     min_span_minutes: int = Field(gt=0)
     #: A volume that reaches its page mark within these hours at that growth alarms before it is full.
     horizon_hours: float = Field(gt=0)
-    #: A fault that clears and returns within these hours writes no second row.
+    #: A fault that clears and returns within these hours writes no second row; a sudden drop has no such hours.
     quiet_hours: float = Field(gt=0)
     owner: NonEmptyStr
     lane: NonEmptyStr

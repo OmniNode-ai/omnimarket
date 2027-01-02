@@ -22,9 +22,7 @@ from omnimarket.delegation.rung_eval.models import (
     ModelRungSpec,
 )
 from omnimarket.delegation.rung_eval.runner import (
-    OpenAIChatTransport,
     PinnedDelegateTransport,
-    RungTransport,
     RungUnresolvedError,
     run_night,
 )
@@ -131,13 +129,30 @@ def test_the_row_names_the_tenant_and_credential_reference() -> None:
     assert rows[0].status in {EnumRungEvalStatus.PASSED, EnumRungEvalStatus.FAILED}
 
 
-def test_the_router_sends_a_pinned_rung_to_the_delegate_and_others_to_chat() -> None:
-    delegate = _Delegate(_answer())
-    router = RungTransport(_transport(delegate), OpenAIChatTransport())
-    router.complete(_rung(), "p")
-    assert delegate.argv
-    local = ModelRungSpec(
-        rung_id="lab-x", kind="local", base_url_env="NOPE_URL", model_env="NOPE_MODEL"
+def test_a_local_rung_without_tenant_returns_response_and_model_id() -> None:
+    delegate = _Delegate(
+        {
+            "response": "local answer",
+            "model_name": "served-model",
+            "metrics": {"latency_ms": 42},
+        }
     )
-    with pytest.raises(RungUnresolvedError, match="NOPE_URL"):
-        router.complete(local, "p")
+    local = ModelRungSpec(rung_id="rung-a", kind="local", backend_id_env="LAB_BACKEND")
+    result = PinnedDelegateTransport(
+        run=delegate, environ={"LAB_BACKEND": "backend-a"}
+    ).complete(local, "p")
+    assert delegate.argv[delegate.argv.index("--backend-id") + 1] == "backend-a"
+    assert "ONEX_TENANT_ID" not in delegate.env
+    assert result.text == "local answer"
+    assert result.model_id == "served-model"
+    assert result.latency_ms == 42
+    assert result.tenant_id is None
+    assert result.credential_ref is None
+
+
+def test_a_local_rung_with_unset_backend_is_unresolved() -> None:
+    local = ModelRungSpec(rung_id="rung-a", kind="local", backend_id_env="LAB_BACKEND")
+    with pytest.raises(RungUnresolvedError, match="LAB_BACKEND"):
+        PinnedDelegateTransport(run=_Delegate(_answer()), environ={}).complete(
+            local, "p"
+        )
