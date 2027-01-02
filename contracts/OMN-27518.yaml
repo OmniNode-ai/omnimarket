@@ -43,3 +43,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path \"${OMNI_HOME:?}\" --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27518 --kind test -- uv run --frozen pytest tests/unit/scripts/ci/test_check_sprint_closer_temporal_wired.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27518-staged-freeze"
+    description: >-
+      With diverged Git histories, the hook rejects a staged feature and a retained
+      branch finding, but accepts a staged removal. CI still rejects the committed
+      feature. Unstaged changes to code and the worker declaration cannot hide it.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/scripts/ci/test_check_sprint_closer_temporal_wired.py -k test_staged_ -q -n 0 --no-cov -p no:randomly --refuse-skips"
+        cwd: "."

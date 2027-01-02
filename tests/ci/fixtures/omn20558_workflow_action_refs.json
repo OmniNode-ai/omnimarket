@@ -25,7 +25,7 @@
   ["ci-bus-overlay-parity.yml", 103, "actions/checkout", "9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"],
   ["ci-bus-overlay-parity.yml", 143, "astral-sh/setup-uv", "d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86"],
   ["ci.yml", 115, "OmniNode-ai/omnimarket/.github/workflows/route-runner-reusable.yml", "dev-20261016123308-0a385ce46cdf"],
-  ["ci.yml", 235, "OmniNode-ai/omnibase_core/.github/workflows/zone-filter.yml", "dev-20261018024445-b6ee996befa1"],
+  ["ci.yml", 235, "OmniNode-ai/omnibase_core/.github/workflows/zone-filter.yml", "dev-20261119015828-f3468bcd7fd1"],
   ["ci.yml", 287, "actions/checkout", "11d5960a326750d5838078e36cf38b85af677262"],
   ["ci.yml", 291, "OmniNode-ai/omnibase_core/.github/workflows/full-suite-reuse.yml", "dev-20261018024445-b6ee996befa1"],
   ["ci.yml", 297, "astral-sh/setup-uv", "38f3f104447c67c051c4a08e39b64a148898af3a"],
