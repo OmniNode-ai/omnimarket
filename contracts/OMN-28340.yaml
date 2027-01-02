@@ -28,16 +28,10 @@ requirements:
     statement: 'AC5: every number that the factory''s nodes write under a limit''s name is named in one committed list, a new one is refused, one that left the tree must leave the list, and the list cannot grow past the merge base'
   - id: AC8
     statement: 'AC8: isolated: the integration publisher sends the next full copy when the seconds held by the store record `integration_publish_limits` have passed since the last one, and while that record is unread each pass sends a full copy of every row it retains and writes a line naming the record'
+  - id: AC10
+    statement: 'AC10: isolated: the brief the landing controller gives a per-PR worker and a shared-cause worker says that a landing worker never makes ready a change that merges, closes, verifies tickets or handles a login'
   - id: AC11
     statement: 'AC11: isolated: a change that a lane opens through the scm node is a draft whatever the lane asked, and pr-ready and pr-edit --no-draft of a lane without the declared right are refused by name, while a release or version change of an automation opens as before'
-- id: req-omn28340-record-key-read
-  statement: The state of the two ledger record keys is answered by a declared read. This criterion was added with the pull
-    request that builds the read (omnimarket#9657); the ticket text lists AC1 to AC9 and does not yet carry it.
-  acceptance:
-  - id: AC10
-    statement: 'AC10: isolated: the database sweep, asked for record_keys, answers for each of the two declared ledger record
-      keys whether its unique index is present and valid and how many rows have an empty second key, on a read-only session
-      and with no row value in the answer'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
@@ -145,17 +139,6 @@ dod_evidence:
     check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/model_repo_write_io.py?ref=$(git
       rev-parse HEAD) --jq .content | base64 -d | grep 'ready_not_allowed' > /dev/null
     cwd: .
-- id: dod-omn28340-record-key-read
-  description: The record key read answers present, valid and the empty second key count, unit and real PostgreSQL.
-  source: manual
-  execution_scope: hosted_and_local
-  binds_ac:
-  - AC10
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_database_sweep/test_record_keys_omn28340.py tests/integration/node_database_sweep/test_record_keys_real_postgres_omn28340.py
-      -q --no-cov -n 0 -p no:randomly
-    cwd: .
 - id: dod-omn28340-record-key-integration-proof
   description: Run the record key read tests at the pushed revision on a lab worker. It binds no criterion.
   source: manual
@@ -166,4 +149,21 @@ dod_evidence:
       "$(git rev-parse HEAD)" --lane dod-integration-proof-28340-record-key --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
       run --frozen pytest tests/nodes/node_database_sweep/test_record_keys_omn28340.py tests/integration/node_database_sweep/test_record_keys_real_postgres_omn28340.py
       -q --no-cov -n 0 -p no:randomly
+- id: dod-omn28340-landing-ready-rule
+  description: The dispatched per-PR and shared-cause briefs carry the landing worker's draft rule.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_ready_rule_omn28340.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28340-deploy-ready-rule
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the draft rule in the brief.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_decision_compute/models/model_landing_decision.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'READY_RULE' > /dev/null
     cwd: .

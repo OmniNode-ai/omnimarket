@@ -123,7 +123,7 @@
       }
      ],
      "prior_attempts": [],
-     "push_rule": "Fix once at the source, in one pull request in the source repository. Never push to a member PR's branch; list the members that need their own change in the fix PR's body instead.",
+     "push_rule": "Fix once at the source, in one pull request in the source repository. Never push to a member PR's branch; list the members that need their own change in the fix PR's body instead. A landing worker NEVER makes ready a change that merges, closes, verifies tickets or handles a login: leave that pull request a draft.",
      "repo": "OmniNode-ai/omnimarket",
      "result_rule": "Write exactly one result file, with exactly one of: cause_fix_submitted{fix_ref, fix_head} naming the one fix PR and its head; cause_not_shared{reason} when the members only share an annotation by coincidence; external_blocker{kind, ref} with kind one of operator_decision, operator_approval, operator_credential (only when the fix needs a decision, an approval or a credential that only the operator can give), production_gate, hold_row, collaborator, upstream_open. Any other result is invalid and spends the attempt. Do not write the ledger and do not choose other work."
     },

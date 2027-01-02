@@ -63,13 +63,18 @@ VALID_RESULT_KINDS: Final[tuple[EnumLandingResultKind, ...]] = (
     EnumLandingResultKind.EXTERNAL_BLOCKER,
 )
 
+READY_RULE: Final[str] = (
+    "A landing worker NEVER makes ready a change that merges, closes, verifies "
+    "tickets or handles a login: leave that pull request a draft."
+)
+
 PUSH_RULE: Final[str] = (
     "Push only with a plain fast-forward push, or with "
     "--force-with-lease=<ref>:<expected_old_head> naming the old head explicitly. "
     "Never push with a bare --force. Report every push in push_evidence, in order, "
     "as {ref, expected_old_head, new_head, mode}; the first expected_old_head is "
     "the head you were dispatched on or a head you last saw, and the last new_head "
-    "is the head you report."
+    f"is the head you report. {READY_RULE}"
 )
 
 RESULT_RULE: Final[str] = (
@@ -91,7 +96,7 @@ CAUSE_RESULT_KINDS: Final[tuple[EnumLandingResultKind, ...]] = (
 CAUSE_PUSH_RULE: Final[str] = (
     "Fix once at the source, in one pull request in the source repository. Never "
     "push to a member PR's branch; list the members that need their own change "
-    "in the fix PR's body instead."
+    f"in the fix PR's body instead. {READY_RULE}"
 )
 
 CAUSE_RESULT_RULE: Final[str] = (
@@ -548,6 +553,7 @@ __all__: list[str] = [
     "CAUSE_RESULT_KINDS",
     "CAUSE_RESULT_RULE",
     "PUSH_RULE",
+    "READY_RULE",
     "RESULT_RULE",
     "VALID_RESULT_KINDS",
     "ModelLandingAction",
