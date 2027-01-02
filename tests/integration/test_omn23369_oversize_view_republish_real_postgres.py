@@ -32,7 +32,10 @@ from tests.test_omn21970_daily_and_cursor_real_postgres import postgres as postg
 
 _TENANT = UUID("0af28cd0-0654-42e0-a050-358ee8240940")
 _WEEKLY = "onex.snapshot.projection.delegation.quality-weekly.v1"
-# 52 weeks by 120 task type and model pairs: a weekly row over 1 MiB.
+# 52 weeks by 120 task type and model pairs: the largest aggregate row is the
+# weekly one. Its view bounds it below the producer's limit, so this test sets a
+# limit that only the weekly row is over.
+_LIMIT_BYTES = 150_000
 _PLANT = """
 INSERT INTO delegation_events
     (correlation_id, tenant_id, task_type, delegated_to, model_name,
@@ -77,7 +80,7 @@ class _Db:
 async def test_a_planted_large_table_reads_each_view_once(
     postgres: _Postgres, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("KAFKA_MAX_REQUEST_SIZE", raising=False)
+    monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", str(_LIMIT_BYTES))
     async with _provisioned(postgres) as (admin, _schema):
         await admin.execute(_PLANT, _TENANT)
         size = await admin.fetchval(
@@ -85,7 +88,7 @@ async def test_a_planted_large_table_reads_each_view_once(
             "projection_delegation_quality_weekly WHERE tenant_id = $1",
             _TENANT,
         )
-        assert size > 1_048_576, f"the planted weekly row is only {size:,} bytes"
+        assert size > _LIMIT_BYTES, f"the planted weekly row is only {size:,} bytes"
 
         runner: Any = DelegationProjectionWriter.runner_type(publish_fn=AsyncMock())
         runner._db = db = _Db(admin)
