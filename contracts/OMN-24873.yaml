@@ -6,6 +6,8 @@ summary: 'Measured on 2026-11-16: the floor fill runs on no host (no onex-floor-
   pool-unread:pool-snapshot instead of reading it as zero free slots, adds node_floor_fill_alarm_compute (the alarm rule, IDLE taking its free slots from an independent pool read) and node_floor_fill_alarm_effect
   (the check that reads the runs, the started lanes with their CLAIM rows and the pool, and writes one STATUS row per alarm). The tickets, brake and stop-signal seams of the live profile, the three-tier placement order
   (AC2) and the tick unit install are not in this change.'
+delivers:
+- AC7
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +35,8 @@ requirements:
   - id: AC6
     statement: 'AC6: each draft pull request body carries a Lab: line and the lane does not hand it off -- falsifier: onex scm pr-view of each pull request shows a body line starting Lab: head= and the
       ledger holds no handoff row for it'
+  - id: AC7
+    statement: 'AC7: a queue fill pass takes as its room the open places under the ceiling (the ceiling less the lanes running), at or over the floor too, and a queued line a host refused to start is stored again with no host pin while a refusal of the line''s own brief keeps the pin; this supersedes the at-or-over-floor wording of OMN-28003 AC1 (a pass at or over the floor leases nothing) -- falsifier: uv run --frozen pytest tests/nodes -k ''room_is_the_open_places or stored_with_no_pin or keeps_its_pin'' fails with the merge base''s source and passes at the head'
 evidence_requirements:
 - kind: tests
   description: The measured-cause tick tests, the live binding tests, the floor fill alarm rule tests and the alarm check tests.
@@ -43,6 +47,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24873-ac7-open-places-unpinned
+  description: 'The queue fill pass takes the open places under the ceiling as its room, at or over the floor too; a line a host refused to start is stored again with no host pin, and a refusal of the line''s own brief keeps the pin. Supersedes the at-or-over-floor wording of OMN-28003 AC1 and reads its AC11 (shortfall plus lanes ended) the same way; no criterion line of that contract is edited.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_to_open_places_omn24873.py tests/nodes/node_lab_fill_temporal_effect/test_refused_start_unpinned_omn24873.py -k 'room_is_the_open_places or stored_with_no_pin or keeps_its_pin' -q
+    cwd: .
 - id: dod-omn24873-ac1-cause-comment
   description: The cause comment on the ticket (comment a3691fd6-32c8-45c1-b271-46c8e322fbee) with the host, the timer and unit, the run count and the read commands; the check reads that comment by id and greps only its body, not the whole ticket (whose description holds the same words), and is read by the local Done gate.
   source: manual

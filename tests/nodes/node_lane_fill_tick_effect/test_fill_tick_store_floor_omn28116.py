@@ -43,6 +43,7 @@ def _running(count: int) -> tuple[ModelOpenClaim, ...]:
         ({"min_lanes": 36}, 36, 40, "store", "command-line"),
         ({"max_lanes": 35}, 30, 35, "command-line", "store"),
         ({"min_lanes": 38, "max_lanes": 39}, 38, 39, "store", "store"),
+        ({"max_lanes": 34}, 30, 34, "command-line", "store"),
     ],
 )
 def test_the_store_holds_the_floor_and_ceiling(
@@ -60,7 +61,9 @@ def test_the_store_holds_the_floor_and_ceiling(
     first = capsys.readouterr().out.splitlines()[0]
     assert f" floor={floor} ceiling={ceiling} " in first
     assert f"floor-source={floor_source} ceiling-source={ceiling_source}" in first
-    assert bool(lab.sent) is (floor > 34), "a pass places only under the floor in force"
+    assert bool(lab.sent) is (ceiling > 34), (
+        "a pass places only under the ceiling in force"
+    )
 
 
 def test_a_stored_running_limit_under_the_command_line_ceiling_is_named_store(

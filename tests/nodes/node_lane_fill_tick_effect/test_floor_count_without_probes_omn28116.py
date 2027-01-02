@@ -36,7 +36,7 @@ def test_install_probes_do_not_fill_the_floor(
 ) -> None:
     lab = _Rows(tmp_path)
     lab.live = ("a", "b", *PROBES)
-    kept = lab.tick(T0, floor=3)
+    kept = lab.tick(T0, floor=3, ceiling=5)
     assert (kept["running"], kept["not_workers"], kept["room"], kept["placed"]) == (
         2,
         2,

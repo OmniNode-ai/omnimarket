@@ -79,6 +79,8 @@ class _Claimed(_Lab):
 class _ClaimedUnderFloor(_FloorLab):
     """A pass under the floor with nothing queued, one remote CLAIM five minutes old and a snapshot to derive from."""
 
+    max_lanes = "30"
+
     def _read_lanes(self, since: datetime, until: datetime, /) -> ModelLaneRows:
         claim = ModelOpenClaim(
             lane="sent-0",

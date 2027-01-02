@@ -160,6 +160,9 @@ class _Lab:
             raise ValueError("no channel overlay")
         return _delivered(request)
 
+    #: The ceiling of the pass; a test that wants no more places than the floor sets it to the floor.
+    max_lanes = "40"
+
     def run(self, floor: int = 30, *flags: str, deliver: bool = True) -> int:
         extra: dict[str, Any] = {"deliver_alarm": self._deliver} if deliver else {}
         return main(
@@ -171,7 +174,7 @@ class _Lab:
                 "--min-lanes",
                 str(floor),
                 "--max-lanes",
-                "40",
+                self.max_lanes,
                 *flags,
             ],
             store=self.store,

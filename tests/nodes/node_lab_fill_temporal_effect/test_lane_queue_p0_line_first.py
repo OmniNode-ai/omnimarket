@@ -221,7 +221,7 @@ class _Pass:
         self._running = running
         self._unreadable = unreadable
 
-    def run(self) -> int:
+    def run(self, ceiling: int = 40) -> int:
         def lanes(since: datetime, until: datetime, /) -> ModelLaneRows:
             if self._unreadable:
                 raise LaneQueueInputError("lane-rows: exit=1 refused")
@@ -243,7 +243,7 @@ class _Pass:
                 "--min-lanes",
                 "30",
                 "--max-lanes",
-                "40",
+                str(ceiling),
             ],
             store=self.store,
             environ={},
@@ -260,14 +260,14 @@ def test_the_pass_line_names_a_marked_line_it_left_unplaced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # One placement at a time. With more, a second line may start while the first is still in
-    # flight and pass the floor's room, so whether it stays unplaced hangs on thread timing.
+    # flight and pass the room, so whether it stays unplaced hangs on thread timing.
     monkeypatch.setattr(
         runtime_lane_queue_fill,
         "read_queue_limits",
         lambda *_args, **_kwargs: ModelLaneQueueLimits(max_parallel=1),
     )
     run = _Pass(tmp_path, running=29)
-    assert run.run() == 0
+    assert run.run(ceiling=30) == 0
     out = capsys.readouterr().out
     assert "lanes=q-urgent" in out
     # The pass leases past its room, so the second marked line is taken and given back once the room is placed.

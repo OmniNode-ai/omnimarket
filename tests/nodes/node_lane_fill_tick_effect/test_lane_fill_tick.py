@@ -125,7 +125,7 @@ class _Lab:
 
         return place
 
-    def run(self, floor: int = 30, ceiling: int = 40) -> int:
+    def run(self, floor: int = 30, ceiling: int = 30) -> int:
         return main(
             [
                 "--state-dir",
@@ -172,7 +172,7 @@ def test_one_queued_lane_is_sent_end_to_end_and_settled(
     spare = lab.queue.row("q-2") or {}
     assert (spare["state"], spare["attempts"]) == ("released", 0)
     assert capsys.readouterr().out.startswith(
-        "FILL running=29 floor=30 ceiling=40 room=1 leased=3 placed=1 pending=3"
+        "FILL running=29 floor=30 ceiling=30 room=1 leased=3 placed=1 pending=3"
     )
     kept = lab.kept()
     assert (kept["running"], kept["room"], kept["placed"]) == (29, 1, 1)
@@ -303,7 +303,7 @@ def test_a_dry_run_reads_every_input_and_leases_nothing(
             "--min-lanes",
             "30",
             "--max-lanes",
-            "40",
+            "30",
             "--dry-run",
         ],
         store=lab.store,
@@ -317,7 +317,7 @@ def test_a_dry_run_reads_every_input_and_leases_nothing(
     assert lab.sent == []
     assert lab.queue.row("q-1") is None
     assert capsys.readouterr().out.startswith(
-        "FILL DRY-RUN running=29 floor=30 ceiling=40 room=1 leased=0 placed=0 pending=0"
+        "FILL DRY-RUN running=29 floor=30 ceiling=30 room=1 leased=0 placed=0 pending=0"
     )
     assert lab.kept()["dry_run"] is True
 
@@ -335,7 +335,7 @@ def test_a_dry_run_without_the_runner_still_refuses(
             "--min-lanes",
             "30",
             "--max-lanes",
-            "40",
+            "30",
             "--dry-run",
         ],
         store=lab.store,
@@ -519,7 +519,7 @@ def test_lines_are_tried_side_by_side_up_to_the_ceilings_room(
 
     # One lane under the floor of 30.
     lab = _Together(tmp_path, settings=_settings(ceiling=ceiling), running=29)
-    assert lab.run() == 0
+    assert lab.run(ceiling=ceiling) == 0
     assert len(met) >= side_by_side
 
 
