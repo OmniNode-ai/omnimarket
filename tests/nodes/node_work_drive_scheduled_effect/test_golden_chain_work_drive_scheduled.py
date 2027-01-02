@@ -19,6 +19,9 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
 from omnimarket.models.lane_settlement import ModelHostRuns, ModelLaneHost
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
@@ -179,10 +182,12 @@ def node(
     ledger: InMemoryLedger,
     seen: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
     workers: tuple[ModelHostRuns, ...] = (ModelHostRuns(host="h1"),),
+    declaration: ModelWorkDriveScheduleOverlay | None = None,
 ) -> HandlerWorkDriveScheduled:
     return HandlerWorkDriveScheduled(
         gate=ScheduleGate(
-            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+            "node_work_drive_scheduled_effect",
+            declaration=declaration or overlay_declaration(),
         ),
         row_source=lambda _route, _environ: ledger,
         page_source=lambda _client: Source(seen),
@@ -1071,6 +1076,22 @@ def test_work_drive_next_step_only_an_end_row_counts_as_a_refusal() -> None:
     assert [s.refusals for s in steps.changes] == [0]
 
 
+class RecordingBus:
+    """A bus that keeps what was published, opened as the hand pass opens one."""
+
+    def __init__(self) -> None:
+        self.published: list[tuple[str, bytes]] = []
+
+    async def __aenter__(self) -> RecordingBus:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    async def publish(self, topic: str, _key: bytes | None, value: bytes) -> None:
+        self.published.append((topic, value))
+
+
 class Recorded:
     """A queue node that keeps what it was handed."""
 
@@ -1095,7 +1116,7 @@ class Recorded:
     [
         ([], 0, ["alpha#7", "alpha#8"]),
         (["--due-only"], 0, ["alpha#7"]),
-        (["--place"], 1, ["alpha#7", "alpha#8"]),
+        (["--place", "--bus-lane", "dev"], 1, ["alpha#7", "alpha#8"]),
     ],
 )
 def test_work_drive_places_once_a_hand_pass_places_only_when_asked(
@@ -1115,6 +1136,9 @@ def test_work_drive_places_once_a_hand_pass_places_only_when_asked(
     queue_node = Recorded()
     monkeypatch.setattr(HandlerWorkDriveScheduled, "handle", lambda *_args: made)
     monkeypatch.setattr(handler_work_drive_scheduled, "QUEUE_NODE", lambda: queue_node)
+    monkeypatch.setattr(
+        handler_work_drive_scheduled, "OPEN_BUS", lambda _lane: RecordingBus()
+    )
     assert handler_work_drive_scheduled._run_by_hand(argv) == 0
     printed = capsys.readouterr().out.splitlines()
     assert [text.split()[0] for text in printed if text.startswith("alpha#")] == listed
@@ -1150,7 +1174,7 @@ def test_work_drive_places_once_oldest_due_change_gets_the_only_slot(
     by_name = tuple(sorted(steps.changes, key=lambda step: step.repository))
     result = place(queue(), steps.model_copy(update={"changes": by_name}))
 
-    assert [(line.repository, line.number) for line in result.stored] == [
+    assert [(line.repository, line.number) for line in result.sent] == [
         ("example-org/beta", 8)
     ]
     assert result.skipped == {"pass_limit": 1}
@@ -1177,8 +1201,42 @@ def test_work_drive_places_once_unrelated_waiting_lane_leaves_a_slot(
     )
     result = place(held, steps)
     assert result.skipped == {}
-    assert [line.number for line in result.stored] == [7]
-    assert set(held.pending()) == {"other", result.stored[0].lane}
+    assert [line.number for line in result.sent] == [7]
+    assert set(held.pending()) == {"other"}
+
+
+def test_work_drive_places_once_a_hand_pass_publishes_each_delegation_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    made = run(node(InMemoryLedger([end("alpha#7")]), page(change_row(7))))
+    request = ModelDelegateSkillRequest(
+        prompt="job", task_type="code_review", source="claude-code", wait=False
+    )
+
+    class Sends:
+        def handle(self, steps: ModelWorkDriveSteps) -> tuple[object, ...]:
+            return (request, steps)
+
+    bus = RecordingBus()
+    monkeypatch.setattr(HandlerWorkDriveScheduled, "handle", lambda *_args: made)
+    monkeypatch.setattr(handler_work_drive_scheduled, "QUEUE_NODE", Sends)
+    monkeypatch.setattr(handler_work_drive_scheduled, "OPEN_BUS", lambda _lane: bus)
+    argv = ["--place", "--bus-lane", "dev"]
+    assert handler_work_drive_scheduled._run_by_hand(argv) == 0
+    ((topic, value),) = bus.published
+    assert topic == "onex.cmd.omnimarket.delegate-skill.v1"
+    assert json.loads(value)["payload"]["task_type"] == "code_review"
+
+
+def test_work_drive_places_once_a_hand_pass_with_no_bus_lane_places_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def never() -> None:
+        raise AssertionError("the queue node was built with no bus to publish on")
+
+    monkeypatch.setattr(handler_work_drive_scheduled, "QUEUE_NODE", never)
+    assert handler_work_drive_scheduled._run_by_hand(["--place"]) == 1
+    assert "--bus-lane" in capsys.readouterr().out
 
 
 def claim(stamp: str, lane: str, *cells: str) -> str:
@@ -1696,3 +1754,16 @@ def test_work_drive_unread_is_named_unreadable_host_table_still_lists_the_change
     )
     steps = run(handler)[1]
     assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
+
+
+def test_work_drive_places_once_the_record_s_last_try_backend_reaches_the_steps() -> (
+    None
+):
+    named = overlay_declaration().model_copy(
+        update={"last_try_backend_id": "example-pin-only-backend"}
+    )
+    handler = node(
+        InMemoryLedger([end("alpha#7")]), page(change_row(7)), declaration=named
+    )
+    _, steps = run(handler)
+    assert steps.last_try_backend_id == "example-pin-only-backend"

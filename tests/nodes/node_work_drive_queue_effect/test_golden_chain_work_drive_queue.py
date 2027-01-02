@@ -1,16 +1,27 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Cases of node_work_drive_queue_effect: a due step becomes one queue line, once, only while the switch is on."""
+"""Cases of node_work_drive_queue_effect: a due step becomes one delegation request, once, only while the switch is on."""
 
 from __future__ import annotations
 
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from omnibase_core.enums.enum_delegation_routing_order_refusal import (
+    EnumDelegationRoutingOrderRefusal,
+)
+from omnibase_core.models.delegation.model_delegation_routing_order_answer import (
+    ModelDelegationRoutingOrderAnswer,
+)
 
+from omnimarket.handlers.chain_scenarios import support
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
 from omnimarket.models.work_drive.model_work_drive_steps import (
     ModelWorkDriveStep,
     ModelWorkDriveSteps,
@@ -20,9 +31,6 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
-    ModelLineRefusal,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
     _line,
@@ -36,6 +44,9 @@ from omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_q
 from omnimarket.nodes.node_work_drive_queue_effect.models.model_work_drive_queued import (
     ModelWorkDriveCriteria,
     ModelWorkDriveQueued,
+)
+from omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles import (
+    routed,
 )
 
 pytestmark = pytest.mark.unit
@@ -78,6 +89,7 @@ def steps(
         changes=changes,
         placing=placing,
         max_lines_per_pass=limit,
+        last_try_backend_id="example-pin-only-backend",
     )
 
 
@@ -90,53 +102,145 @@ def delivers(labels: tuple[str, ...] = ("AC1",)) -> Any:
     return lambda: lambda _pr, _ticket, _head: found
 
 
+def declared(backend_id: str) -> tuple[str, ...] | None:
+    """A routing record that declares one pin-only backend."""
+    served = ("code_review", "code_generation")
+    return served if backend_id == "example-pin-only-backend" else None
+
+
+class Passed:
+    """One pass: its answer and the delegation requests it returned."""
+
+    def __init__(self, out: Any) -> None:
+        parts = out if isinstance(out, tuple) else (out,)
+        self.result: ModelWorkDriveQueued = parts[-1]
+        self.requests: tuple[ModelDelegateSkillRequest, ...] = parts[:-1]
+        self.sent = self.result.sent
+        self.skipped = self.result.skipped
+        self.exceptions = self.result.exceptions
+        self.unread = self.result.unread
+
+
 def place(
     held: HandlerFloorFillWorkQueue,
     request: ModelWorkDriveSteps,
     umbrella: tuple[str, ...] = ("OMN-1",),
     at: datetime = NOW,
-) -> ModelWorkDriveQueued:
-    return HandlerWorkDriveQueue(
-        open_queue=lambda: held,
-        umbrella_tickets=lambda: umbrella,
-        open_criteria=delivers(),
-        clock=lambda: at,
-    ).handle(request)
+    route: Any = routed,
+    labels: tuple[str, ...] = ("AC1",),
+    backend: Any = None,
+) -> Passed:
+    return Passed(
+        HandlerWorkDriveQueue(
+            open_queue=lambda: held,
+            umbrella_tickets=lambda: umbrella,
+            open_criteria=delivers(labels),
+            read_route=route,
+            read_backend=backend or declared,
+            clock=lambda: at,
+        ).handle(request)
+    )
 
 
-def test_work_drive_places_once_one_line_for_a_due_reader() -> None:
+def test_work_drive_places_once_one_delegation_request_for_a_due_reader() -> None:
     held = queue()
     result = place(held, steps(step()))
-    (line,) = result.stored
-    assert line.lane == "reading2-alpha-7-a1b2c3d4-v"
-    assert held.documents()[line.lane].split("\t")[:5] == [
-        line.lane,
-        "OMN-7",
-        "alpha",
-        "lab",
-        "alpha#7",
-    ]
-    assert list(held.pending()) == [line.lane]
+    (job,) = result.sent
+    (request,) = result.requests
+    assert job.lane == "reading2-alpha-7-a1b2c3d4-v"
+    assert (request.task_type, request.correlation_id) == (
+        "code_review",
+        job.correlation_id,
+    )
+    assert (request.backend_id, request.model, request.wait) == (None, None, False)
+    assert (request.max_tokens, request.requested_timeout_seconds) == (8192, 300)
+    assert request.metadata["kind_of_work"] == "second_reading"
+    assert request.metadata["change"] == "alpha#7"
+    assert request.metadata["head"] == HEAD
+    assert request.metadata["done_test"].startswith("A verdict")
+    assert request.metadata["limits"] == "max_tokens=8192 timeout_seconds=300"
+    for part in ("Kind of work:", "Inputs:", "Done test:", "Limits:", "> AC1:"):
+        assert part in request.prompt
+    assert held.documents() == {}
+    assert list(held.pending()) == []
 
 
-def test_work_drive_places_once_the_same_key_gives_no_second_line() -> None:
+def test_work_drive_places_once_the_same_job_is_never_sent_again() -> None:
+    held = queue()
+    first = place(held, steps(step()))
+    again = place(held, steps(step()))
+    assert (again.requests, again.skipped) == ((), {"already_sent": 1})
+    assert len(first.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        (EnumDelegationRoutingOrderRefusal.CHAIN_MISSING, "route_chain_missing"),
+        (EnumDelegationRoutingOrderRefusal.OVERLAY_UNBOUND, "route_overlay_unbound"),
+    ],
+)
+def test_work_drive_places_once_a_missing_route_is_a_named_refusal_with_no_worker(
+    refusal: EnumDelegationRoutingOrderRefusal, reason: str
+) -> None:
+    def no_route(task_class: str) -> ModelDelegationRoutingOrderAnswer:
+        return ModelDelegationRoutingOrderAnswer(
+            ok=False, task_class=task_class, rungs=(), refusal=refusal, detail="none"
+        )
+
+    held = queue()
+    result = place(held, steps(step()), route=no_route)
+    assert (result.requests, result.sent) == ((), ())
+    assert [e.reason for e in result.exceptions] == [reason]
+    assert (held.documents(), list(held.pending()), held.rows()) == ({}, [], {})
+    assert held.row("reading2-alpha-7-a1b2c3d4-v") is None
+
+
+def test_work_drive_places_once_a_chain_that_does_not_open_on_the_lab_is_a_route() -> (
+    None
+):
+    def harness_first(task_class: str) -> ModelDelegationRoutingOrderAnswer:
+        return ModelDelegationRoutingOrderAnswer(
+            ok=False,
+            task_class=task_class,
+            rungs=(),
+            refusal=EnumDelegationRoutingOrderRefusal.NOT_LAB_FIRST,
+            detail="the chain opens on a harness rung",
+        )
+
+    result = place(queue(), steps(step()), route=harness_first)
+    assert [r.task_type for r in result.requests] == ["code_review"]
+
+
+def test_work_drive_places_once_an_unread_route_is_a_named_refusal() -> None:
+    def unread(_task_class: str) -> ModelDelegationRoutingOrderAnswer:
+        raise ValueError("bus_unavailable")
+
+    held = queue()
+    result = place(held, steps(step()), route=unread)
+    assert result.requests == ()
+    assert [e.reason for e in result.exceptions] == ["route_unread"]
+    assert held.documents() == {}
+
+
+def test_work_drive_places_once_a_reason_with_no_job_kind_is_refused() -> None:
+    held = queue()
+    result = place(held, steps(step(reason="something_new")))
+    assert result.requests == ()
+    assert [e.reason for e in result.exceptions] == ["no_job_kind"]
+
+
+def test_work_drive_places_once_a_send_is_never_seen_by_a_placer() -> None:
     held = queue()
     place(held, steps(step()))
-    again = place(held, steps(step()))
-    assert (again.stored, again.skipped) == ((), {"already_stored": 1})
-    assert len(held.documents()) == 1
+    assert (held.rows(), list(held.pending())) == ({}, [])
 
 
 class BlindQueue(HandlerFloorFillWorkQueue):
-    """A queue whose reads show nothing, as two passes see it before either has written."""
+    """A queue whose record reads show nothing, as two passes see it before either has written."""
 
-    blind = True
-
-    def documents(self) -> dict[str, str]:
-        return {} if self.blind else super().documents()
-
-    def rows(self) -> dict[str, Any]:
-        return {} if self.blind else super().rows()
+    def row(self, item: str) -> dict[str, Any] | None:
+        return None
 
 
 def test_work_drive_places_once_two_passes_at_the_same_moment() -> None:
@@ -145,55 +249,62 @@ def test_work_drive_places_once_two_passes_at_the_same_moment() -> None:
         BlindQueue(store=store, now=lambda: NOW, lease_ttl_seconds=600)
         for _ in range(2)
     )
-    place(first, steps(step()))
-    place(second, steps(step()))
-    first.blind = False
-    assert list(first.pending()) == ["reading2-alpha-7-a1b2c3d4-v"]
+    one = place(first, steps(step()))
+    two = place(second, steps(step()))
+    assert (len(one.requests), len(two.requests)) == (1, 0)
 
 
 def test_work_drive_places_once_a_reader_takes_the_name_the_lane_queue_uses() -> None:
     theirs = _line("alpha#7", HEAD, "OMN-7", ("AC1",), "2026-12-30T21:00:00Z", "lab")
-    (ours,) = place(queue(), steps(step())).stored
+    (ours,) = place(queue(), steps(step())).sent
     assert ours.lane == theirs.lane
 
 
-def test_work_drive_places_once_nothing_is_stored_with_the_switch_off() -> None:
+def test_work_drive_places_once_nothing_is_sent_with_the_switch_off() -> None:
     def never() -> HandlerFloorFillWorkQueue:
         raise AssertionError("the queue was opened with the switch off")
 
     result = HandlerWorkDriveQueue(
         open_queue=never, umbrella_tickets=lambda: (), clock=lambda: NOW
     ).handle(steps(step(), placing=False))
-    assert (result.stored, result.skipped) == ((), {"switch_off": 1})
+    assert isinstance(result, ModelWorkDriveQueued)
+    assert (result.sent, result.skipped) == ((), {"switch_off": 1})
 
 
 @pytest.mark.parametrize(
-    ("reason", "name"),
-    [("refused", "Problem: a second reader refused"), ("check_red", "lint")],
+    ("reason", "kind", "text"),
+    [
+        ("refused", "repair_after_refusal", "A second reader refused"),
+        ("check_red", "repair_red_check", "Failing: lint"),
+    ],
 )
-def test_work_drive_places_once_a_writer_line_passes_the_queue_intake(
-    reason: str, name: str
+def test_work_drive_places_once_a_writer_job_is_a_code_request(
+    reason: str, kind: str, text: str
 ) -> None:
-    held = queue()
     writer = step(reason=reason, owner="writer", red_contexts=("lint",))
-    (line,) = place(held, steps(writer)).stored
-    assert line.lane == "writer2-alpha-7-a1b2c3d4"
-    assert name in held.documents()[line.lane]
+    result = place(queue(), steps(writer))
+    (request,) = result.requests
+    assert result.sent[0].lane == "writer2-alpha-7-a1b2c3d4"
+    assert (request.task_type, request.metadata["kind_of_work"]) == (
+        "code_generation",
+        kind,
+    )
+    assert text in request.prompt
 
 
-def test_work_drive_places_once_a_change_already_waiting_gets_no_second_line() -> None:
+def test_work_drive_places_once_a_change_already_waiting_gets_no_request() -> None:
     held = queue()
     held.enqueue_documents(
         {"other": "other\tOMN-9\talpha\tlab\talpha#7\tbrief\tsonnet"}
     )
     result = place(held, steps(step()))
-    assert (result.stored, result.skipped) == ((), {"change_already_queued": 1})
+    assert (result.requests, result.skipped) == ((), {"change_already_queued": 1})
 
 
 def test_work_drive_places_once_the_pass_limit_holds() -> None:
     held = queue()
     result = place(held, steps(step(7), step(8), limit=1))
-    assert [s.number for s in result.stored] == [7]
+    assert [s.number for s in result.sent] == [7]
     assert result.skipped == {"pass_limit": 1}
 
 
@@ -215,95 +326,189 @@ def test_work_drive_places_once_what_no_rule_places_is_an_exception(
 ) -> None:
     held = queue()
     result = place(held, steps(step(**changes)))
-    assert result.stored == ()
+    assert result.requests == ()
     assert [e.reason for e in result.exceptions] == [reason]
     assert held.documents() == {}
 
 
 def test_work_drive_places_once_a_change_no_row_names_is_never_placed() -> None:
     result = place(queue(), steps(step(named_in_rows=False)))
-    assert (result.stored, result.exceptions) == ((), ())
+    assert (result.requests, result.exceptions) == ((), ())
 
 
-def test_work_drive_places_once_a_closed_line_still_due_is_raised() -> None:
+def hours(count: int) -> datetime:
+    return NOW + timedelta(hours=count)
+
+
+def test_work_drive_places_once_only_the_last_of_three_tries_pins_the_backend() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    tries: list[ModelDelegateSkillRequest] = []
+    for hour in (0, 2, 4):
+        clock[0] = hours(hour)
+        (request,) = place(held, steps(step()), at=clock[0]).requests
+        tries.append(request)
+    assert [r.backend_id for r in tries] == [None, None, "example-pin-only-backend"]
+    assert [r.metadata["attempt"] for r in tries] == ["1", "2", "3"]
+    assert [r.metadata["last_rung"] for r in tries] == ["false", "false", "true"]
+    assert len({r.correlation_id for r in tries}) == 3
+    done = place(held, steps(step()), at=hours(6))
+    assert done.requests == ()
+    assert [e.reason for e in done.exceptions] == ["ended_without_result"]
+
+
+def test_work_drive_places_once_a_try_still_in_its_bound_is_not_repeated() -> None:
     held = queue()
-    (line,) = place(held, steps(step())).stored
-    assert held.lease(line.lane, "placer")
-    assert held.complete(line.lane, "placer")
+    place(held, steps(step()))
     soon = place(held, steps(step()), at=NOW + timedelta(minutes=5))
-    late = place(held, steps(step()), at=NOW + timedelta(hours=2))
-    assert (soon.exceptions, soon.stored) == ((), ())
-    assert [e.reason for e in late.exceptions] == ["ended_without_result"]
+    assert (soon.exceptions, soon.requests) == ((), ())
 
 
-def test_work_drive_unread_is_named_unread_queue_stores_nothing() -> None:
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [("harness-unknown", "route_pin_unresolved"), ("", "no_last_try_route")],
+)
+def test_work_drive_places_once_an_unresolved_last_try_backend_is_a_named_refusal(
+    name: str, reason: str
+) -> None:
+    clock = [NOW]
+    held = queue(clock)
+    for hour in (0, 2):
+        clock[0] = hours(hour)
+        place(held, steps(step()), at=clock[0])
+    clock[0] = hours(4)
+    named = steps(step()).model_copy(update={"last_try_backend_id": name})
+    result = place(held, named, at=clock[0])
+    assert result.requests == ()
+    assert [e.reason for e in result.exceptions] == [reason]
+    assert held.row("reading2-alpha-7-a1b2c3d4-v#3") is None
+
+
+def last_try_due(backend: Any) -> tuple[HandlerFloorFillWorkQueue, Passed]:
+    """The third pass of one job, its first two tries sent and ended."""
+    clock = [NOW]
+    held = queue(clock)
+    for hour in (0, 2):
+        clock[0] = hours(hour)
+        place(held, steps(step()), at=clock[0])
+    clock[0] = hours(4)
+    return held, place(held, steps(step()), at=clock[0], backend=backend)
+
+
+def test_work_drive_places_once_an_unread_backend_record_is_a_named_refusal() -> None:
+    def unread(_backend_id: str) -> tuple[str, ...]:
+        raise ValueError("record_unread")
+
+    held, result = last_try_due(unread)
+    assert (result.requests, result.sent) == ((), ())
+    assert [e.reason for e in result.exceptions] == ["route_unread"]
+    assert held.row("reading2-alpha-7-a1b2c3d4-v#3") is None
+
+
+def test_work_drive_places_once_a_backend_of_another_class_is_refused() -> None:
+    def writes_code_only(_backend_id: str) -> tuple[str, ...]:
+        return ("code_generation",)
+
+    held, result = last_try_due(writes_code_only)
+    assert (result.requests, result.sent) == ((), ())
+    assert [e.reason for e in result.exceptions] == ["route_pin_unresolved"]
+    assert held.row("reading2-alpha-7-a1b2c3d4-v#3") is None
+
+
+@pytest.mark.parametrize(
+    ("name", "pinned", "reasons"),
+    [
+        ("example-declared-backend", ["example-declared-backend"], []),
+        ("example-unknown-backend", [], ["route_pin_unresolved"]),
+    ],
+)
+def test_work_drive_places_once_the_default_reader_knows_declared_backends_only(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    pinned: list[str],
+    reasons: list[str],
+) -> None:
+    served = SimpleNamespace(capabilities=("code_review",))
+    record = SimpleNamespace(backend_by_id=lambda: {"example-declared-backend": served})
+    monkeypatch.setattr(
+        handler_work_drive_queue.routing_tiers_path,
+        "load_delegation_routing_overlay",
+        lambda: record,
+    )
+    clock = [NOW]
+    held = queue(clock)
+
+    def one_pass(hour: int) -> Passed:
+        clock[0] = hours(hour)
+        request = steps(step()).model_copy(update={"last_try_backend_id": name})
+        handler = HandlerWorkDriveQueue(
+            open_queue=lambda: held,
+            umbrella_tickets=lambda: (),
+            open_criteria=delivers(),
+            read_route=routed,
+            clock=lambda: clock[0],
+        )
+        return Passed(handler.handle(request))
+
+    one_pass(0)
+    one_pass(2)
+    result = one_pass(4)
+    assert [r.backend_id for r in result.requests] == pinned
+    assert [e.reason for e in result.exceptions] == reasons
+
+
+def test_work_drive_places_once_a_try_left_leased_is_taken_again() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    lane = "reading2-alpha-7-a1b2c3d4-v"
+    # The pass that took the lease ended before it completed it, so nothing was sent.
+    assert held.lease(lane, "node_work_drive_queue_effect")
+    clock[0] = hours(2)
+    result = place(held, steps(step()), at=clock[0])
+    assert [(job.lane, job.attempt) for job in result.sent] == [(lane, 1)]
+    assert [r.metadata["attempt"] for r in result.requests] == ["1"]
+    assert held.row(f"{lane}#2") is None
+
+
+def test_work_drive_unread_is_named_unread_queue_sends_nothing() -> None:
     def broken() -> HandlerFloorFillWorkQueue:
         raise ValueError("store-dsn-unset")
 
     result = HandlerWorkDriveQueue(
         open_queue=broken, umbrella_tickets=lambda: (), clock=lambda: NOW
     ).handle(steps(step()))
-    assert (result.stored, result.unread) == ((), "unread: ValueError")
+    assert isinstance(result, ModelWorkDriveQueued)
+    assert (result.sent, result.unread) == ((), "unread: ValueError")
 
 
 def test_work_drive_places_once_no_delivered_criterion_is_an_exception() -> None:
     held = queue()
-    result = HandlerWorkDriveQueue(
-        open_queue=lambda: held,
-        umbrella_tickets=lambda: (),
-        open_criteria=delivers(()),
-        clock=lambda: NOW,
-    ).handle(steps(step()))
+    result = place(held, steps(step()), labels=())
     assert [e.reason for e in result.exceptions] == ["no_delivered_criterion"]
-    assert held.documents() == {}
+    assert result.requests == ()
 
 
-@pytest.mark.parametrize("closed_as", ["done", "refused"])
-def test_work_drive_places_once_a_closed_line_is_not_waiting(closed_as: str) -> None:
+def test_work_drive_places_once_a_new_head_is_a_new_job() -> None:
     held = queue()
-    (first,) = place(held, steps(step())).stored
-    assert held.lease(first.lane, "placer")
-    if closed_as == "done":
-        assert held.complete(first.lane, "placer")
-    else:
-        assert held.refuse(first.lane, "placer", "no host")
+    place(held, steps(step()))
     result = place(held, steps(step(head="b" * 40)))
-    assert [line.head for line in result.stored] == ["b" * 40]
+    assert [job.head for job in result.sent] == ["b" * 40]
     assert result.skipped == {}
 
 
 def test_work_drive_places_once_a_refused_line_still_due_is_raised_at_once() -> None:
     held = queue()
-    (line,) = place(held, steps(step())).stored
-    assert held.lease(line.lane, "placer")
-    assert held.refuse(line.lane, "placer", "no host")
+    lane = "reading2-alpha-7-a1b2c3d4-v"
+    assert held.lease(lane, "placer")
+    assert held.refuse(lane, "placer", "no host")
     result = place(held, steps(step()))
-    assert result.stored == ()
+    assert result.requests == ()
     assert [e.reason for e in result.exceptions] == ["ended_without_result"]
 
 
-def test_work_drive_places_once_a_line_the_intake_refuses_is_raised(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    refusal = ModelLineRefusal(lane="lane", ticket="OMN-7", reason="no Read at line")
-    monkeypatch.setattr(
-        handler_work_drive_queue,
-        "SPLIT_LINES",
-        lambda _text, **_kwargs: ({}, (refusal,)),
-    )
-    held = queue()
-    result = place(held, steps(step()))
-    assert result.stored == ()
-    assert [(e.reason, e.detail) for e in result.exceptions] == [
-        ("intake_refused", "no Read at line")
-    ]
-    assert held.documents() == {}
-
-
-def test_work_drive_places_once_two_due_steps_of_one_change_give_one_line() -> None:
-    held = queue()
-    result = place(held, steps(step(), step(head="b" * 40)))
-    assert [line.head for line in result.stored] == [HEAD]
+def test_work_drive_places_once_two_due_steps_of_one_change_give_one_request() -> None:
+    result = place(queue(), steps(step(), step(head="b" * 40)))
+    assert [job.head for job in result.sent] == [HEAD]
     assert result.skipped == {"change_already_queued": 1}
 
 
@@ -313,33 +518,14 @@ def test_work_drive_places_once_a_due_step_with_no_head_is_raised(
 ) -> None:
     held = queue()
     result = place(held, steps(step(**missing)))
-    assert result.stored == ()
+    assert result.requests == ()
     assert [e.reason for e in result.exceptions] == ["no_head"]
     assert held.documents() == {}
 
 
 def test_work_drive_places_once_refusals_do_not_stop_a_reader() -> None:
-    (line,) = place(queue(), steps(step(refusals=5))).stored
-    assert line.lane.startswith("reading2-")
-
-
-class ReopenedQueue(HandlerFloorFillWorkQueue):
-    """A queue whose line was placed once and is waiting again."""
-
-    def rows(self) -> dict[str, Any]:
-        return {
-            lane: {"state": "held", "placed_at": NOW.isoformat()}
-            for lane in self.documents()
-        }
-
-
-def test_work_drive_places_once_a_line_waiting_again_is_not_ended() -> None:
-    held = ReopenedQueue(
-        store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
-    )
-    place(held, steps(step()))
-    late = place(held, steps(step()), at=NOW + timedelta(hours=2))
-    assert (late.exceptions, late.skipped) == ((), {"already_stored": 1})
+    (job,) = place(queue(), steps(step(refusals=5))).sent
+    assert job.lane.startswith("reading2-")
 
 
 CONTRACT_TEXT = """\
@@ -438,44 +624,78 @@ def test_work_drive_unread_is_named_contract_that_names_no_criterion(
     assert (result.labels, result.unread) == ((), unread)
 
 
+async def published_by_one_pass(placing: bool) -> list[str]:
+    """The topics the runtime adapter publishes on the bus for one pass of the declared golden case."""
+    contract = Path(handler_work_drive_queue.__file__).parents[1] / "contract.yaml"
+    node = support.load_node(contract)
+    (case,) = (c for c in node.scenario.cases if c.case_name.startswith("golden_"))
+    payload = {**case.input.payload, "placing": placing}
+    sent = case.input.model_copy(update={"payload": payload})
+    run = await node.run(case.model_copy(update={"input": sent}))
+    assert (run.handler_error, run.timed_out) == (None, False)
+    return [event.topic for event in run.events]
+
+
+async def test_work_drive_places_once_a_pass_publishes_the_command_then_its_answer() -> (
+    None
+):
+    assert await published_by_one_pass(placing=True) == [
+        "onex.cmd.omnimarket.delegate-skill.v1",
+        "onex.evt.omnimarket.work-drive-queued.v1",
+    ]
+
+
+async def test_work_drive_places_once_a_pass_with_the_switch_off_publishes_no_command() -> (
+    None
+):
+    assert await published_by_one_pass(placing=False) == [
+        "onex.evt.omnimarket.work-drive-queued.v1"
+    ]
+
+
 def test_work_drive_places_once_jobs_alive_are_held_to_the_limit() -> None:
     request = steps(step(7), step(8), step(9)).model_copy(
         update={"max_jobs_alive": 3, "live_job_lanes": ("reading2-alpha-1-abc-v",)}
     )
     answered = place(queue(), request)
-    assert [line.number for line in answered.stored] == [7, 8]
+    assert [job.number for job in answered.sent] == [7, 8]
     assert answered.skipped == {"alive_limit": 1}
 
 
-def test_work_drive_places_once_a_waiting_line_counts_as_a_job_alive() -> None:
+def test_work_drive_places_once_a_sent_job_still_due_counts_as_a_job_alive() -> None:
     held = queue()
     limit = {"max_jobs_alive": 1}
     first = place(held, steps(step(7)).model_copy(update=limit))
-    again = place(held, steps(step(8)).model_copy(update=limit))
-    assert [line.number for line in first.stored] == [7]
-    assert again.stored == ()
-    assert again.skipped == {"alive_limit": 1}
+    # The new step comes first in the pass, so the sent job counts before it is met.
+    older = step(8, since="2026-12-30T20:00:00Z")
+    again = place(held, steps(step(7), older).model_copy(update=limit))
+    assert [job.number for job in first.sent] == [7]
+    assert again.sent == ()
+    assert again.skipped == {"alive_limit": 1, "already_sent": 1}
 
 
-def test_work_drive_places_once_a_jobs_alive_limit_of_zero_stores_nothing() -> None:
+def test_work_drive_places_once_a_jobs_alive_limit_of_zero_sends_nothing() -> None:
     held = queue()
     result = place(held, steps(step()).model_copy(update={"max_jobs_alive": 0}))
-    assert result.stored == ()
+    assert result.sent == ()
     assert result.skipped == {"alive_limit": 1}
     assert held.documents() == {}
 
 
-@pytest.mark.parametrize("closed_as", ["done", "refused"])
-def test_work_drive_places_once_a_closed_line_is_not_a_job_alive(
-    closed_as: str,
+@pytest.mark.parametrize(
+    ("closed_as", "sent"), [(None, []), ("done", [8]), ("refused", [8])]
+)
+def test_work_drive_places_once_only_a_waiting_line_is_a_job_alive(
+    closed_as: str | None, sent: list[int]
 ) -> None:
     held = queue()
-    (first,) = place(held, steps(step(7))).stored
-    assert held.lease(first.lane, "placer")
-    if closed_as == "done":
-        assert held.complete(first.lane, "placer")
-    else:
-        assert held.refuse(first.lane, "placer", "no host")
+    lane = "reading2-alpha-1-abc-v"
+    held.enqueue_documents({lane: f"{lane}\tOMN-9\talpha\tlab\talpha#1\tbrief\tsonnet"})
+    if closed_as is not None:
+        assert held.lease(lane, "placer")
+        if closed_as == "done":
+            assert held.complete(lane, "placer")
+        else:
+            assert held.refuse(lane, "placer", "no host")
     result = place(held, steps(step(8)).model_copy(update={"max_jobs_alive": 1}))
-    assert [line.number for line in result.stored] == [8]
-    assert result.skipped == {}
+    assert [job.number for job in result.sent] == sent

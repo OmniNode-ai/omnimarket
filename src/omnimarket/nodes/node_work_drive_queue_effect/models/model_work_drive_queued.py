@@ -1,16 +1,30 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""What one pass stored on the queue, what it left and what it hands to the orchestrator."""
+"""What one pass sent to delegation, what it left and what it hands to the orchestrator."""
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ModelWorkDriveStoredLine(BaseModel):
-    """One queue line the pass stored."""
+class ModelWorkDriveJobKind(BaseModel):
+    """One kind of work of the planner, as the contract declares it: its task class, done test and limits."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind_of_work: str = Field(min_length=1)
+    task_type: Literal["code_review", "code_generation"]
+    done_test: str = Field(min_length=1)
+    max_tokens: int = Field(gt=0)
+    timeout_seconds: int = Field(gt=0)
+
+
+class ModelWorkDriveSentJob(BaseModel):
+    """One delegation request the pass sent."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -21,6 +35,11 @@ class ModelWorkDriveStoredLine(BaseModel):
     reason: str
     ticket: str
     obligation_id: str
+    task_type: str
+    correlation_id: UUID
+    attempt: int = Field(ge=1)
+    #: The backend the try pins; empty when the routing record picks.
+    backend_id: str = ""
 
 
 class ModelWorkDriveException(BaseModel):
@@ -42,10 +61,10 @@ class ModelWorkDriveQueued(BaseModel):
 
     made_at: datetime
     placing: bool
-    stored: tuple[ModelWorkDriveStoredLine, ...] = ()
+    sent: tuple[ModelWorkDriveSentJob, ...] = ()
     skipped: dict[str, int] = {}
     exceptions: tuple[ModelWorkDriveException, ...] = ()
-    #: Why nothing could be stored, when the queue or a list it needs was unread.
+    #: Why nothing could be sent, when the queue or a list it needs was unread.
     unread: str = ""
 
 
@@ -65,5 +84,6 @@ class ModelWorkDriveQueueBounds(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ended_after_seconds: int = Field(gt=0)
+    max_tries: int = Field(ge=1)
     refusal_limit: int = Field(gt=0)
     git_timeout_seconds: int = Field(gt=0)

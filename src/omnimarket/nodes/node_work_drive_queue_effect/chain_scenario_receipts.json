@@ -3,29 +3,29 @@
   "node": "node_work_drive_queue_effect",
   "receipts": [
     {
-      "case_name": "golden_a_due_reader_is_stored_as_one_line",
-      "case_hash": "55af554091467838ae91540eb9f518bac20b278bebc6906339f69a01db9ba469",
+      "case_name": "golden_a_due_reader_is_sent_as_one_delegation_request",
+      "case_hash": "b77c2dfd33eae5027d98149f6881c004e2e99e9c9e41d1cad65267a114f60841",
       "injected_break": "DROP_TERMINAL_PUBLISH",
       "outcome": "red",
-      "failed_assertion": "SILENCE"
+      "failed_assertion": "EVENT_ORDER"
     },
     {
-      "case_name": "golden_a_due_reader_is_stored_as_one_line",
-      "case_hash": "55af554091467838ae91540eb9f518bac20b278bebc6906339f69a01db9ba469",
+      "case_name": "golden_a_due_reader_is_sent_as_one_delegation_request",
+      "case_hash": "b77c2dfd33eae5027d98149f6881c004e2e99e9c9e41d1cad65267a114f60841",
       "injected_break": "WRONG_CORRELATION_ID",
       "outcome": "red",
-      "failed_assertion": "CORRELATION"
+      "failed_assertion": "EVENT_FIELDS"
     },
     {
       "case_name": "error_the_queue_cannot_be_read",
-      "case_hash": "1fc0793c7c260cfb93d307d932d36da5474f469d2b9f31947cd74753760a4ac4",
+      "case_hash": "bff277fa0ab1605990c9c396897235e1adc989e3b3f98b3c54f9707f54b9ebee",
       "injected_break": "DROP_TERMINAL_PUBLISH",
       "outcome": "red",
       "failed_assertion": "SILENCE"
     },
     {
       "case_name": "error_the_queue_cannot_be_read",
-      "case_hash": "1fc0793c7c260cfb93d307d932d36da5474f469d2b9f31947cd74753760a4ac4",
+      "case_hash": "bff277fa0ab1605990c9c396897235e1adc989e3b3f98b3c54f9707f54b9ebee",
       "injected_break": "WRONG_CORRELATION_ID",
       "outcome": "red",
       "failed_assertion": "CORRELATION"

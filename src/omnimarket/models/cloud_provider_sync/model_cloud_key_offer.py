@@ -9,10 +9,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
+from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
     EnumCloudSyncWhy,
 )
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync import (
+from omnimarket.models.cloud_provider_sync.model_cloud_provider_sync import (
     ModelCloudProviderListResult,
 )
 
@@ -80,6 +80,11 @@ class ModelCloudProviderPlace(_Frozen):
     provider: str
     label: str
     place: str
+    here: bool
+    #: None when the cloud's list was not read.
+    in_cloud: bool | None
+    #: Said when the models here are others, or in another order.
+    differs: str = ""
 
 
 class ModelCloudProviderPlaces(_Frozen):
@@ -88,3 +93,8 @@ class ModelCloudProviderPlaces(_Frozen):
     title: str = ""
     places: tuple[ModelCloudProviderPlace, ...] = ()
     note: str = ""
+    #: False when the cloud does not say whose cloud key this is: no key can go there then,
+    #: and no model order.
+    account_told: bool = True
+    #: The command that shows this list, for the environment it is from.
+    command: str = ""

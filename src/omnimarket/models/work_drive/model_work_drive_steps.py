@@ -55,3 +55,5 @@ class ModelWorkDriveSteps(BaseModel):
     max_jobs_alive: int | None = Field(default=None, ge=0)
     #: The lanes of this work drive whose CLAIM row is open and whose run is not seen dead.
     live_job_lanes: tuple[str, ...] = ()
+    #: The delegation backend a job's last try pins, as the settings record names it; empty refuses the last try.
+    last_try_backend_id: str = ""

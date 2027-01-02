@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import shlex
-import sys
 import uuid
 from pathlib import Path
 
@@ -19,7 +18,6 @@ from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
 
-from omnimarket.delegated_code_edit.loop_ports import resolve_delegate_pin
 from omnimarket.handlers.code_edit_contract_checks import (
     declared_checks_from_contract,
 )
@@ -29,21 +27,7 @@ from omnimarket.handlers.code_edit_loop_overlay import (
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     ModelDeclaredCheck,
     ModelDelegatedCodeEditRequest,
-    ModelDelegatePin,
 )
-
-
-def announced_delegate_pin(backend_id: str | None) -> ModelDelegatePin | None:
-    """The pin for ``backend_id`` (``None`` for no pin), printed to stderr."""
-    if backend_id is None:
-        return None
-    pin = resolve_delegate_pin(backend_id)
-    sys.stderr.write(
-        f"delegate pin: backend_id={pin.backend_id} host={pin.host} "
-        f"endpoint={pin.endpoint_url} model={pin.model_name or '?'}\n"
-    )
-    sys.stderr.flush()
-    return pin
 
 
 def request_from_receipt(

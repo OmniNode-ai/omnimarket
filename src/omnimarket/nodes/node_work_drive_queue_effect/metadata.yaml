@@ -1,6 +1,6 @@
 name: node_work_drive_queue_effect
 version: "0.1.0"
-description: "Stores one work queue line for each due step of a change while the placing switch is on"
+description: "Sends one delegation request for each due step of a change while the placing switch is on"
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 entry_points:
   onex.nodes:

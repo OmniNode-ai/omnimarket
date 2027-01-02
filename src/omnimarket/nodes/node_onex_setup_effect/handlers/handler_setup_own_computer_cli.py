@@ -3,7 +3,8 @@
 """Connect this computer from the Local Provider and OpenAI-Compatible rows of /config (OMN-28703).
 
 It runs the functions of ``onex cloud connect`` and ``onex cloud disconnect``. The state is their
-file, read again every second while the page is open, so another onex window counts as well.
+file, read again every second while the page is open and no window lies over it, so another onex
+window counts as well.
 """
 
 from __future__ import annotations
@@ -444,11 +445,17 @@ class HandlerSetupOwnComputer:
 
     def refusal(self, document: Mapping[str, object], line: str) -> str:
         """Why a cloud task failed: ``line``, or the sentence of the onex CLI when the task needed
-        this person's computer. No other advice of the cloud is shown."""
+        this person's computer. What that computer had to do with it stands after the cause. No
+        other advice of the cloud is shown."""
         note = _own_note(document.get("remediation"))
         run = str(document.get("workflow_id") or "")[:8]
         ended = f" {say('cloud_failed_run', run=run)}" if run else ""
-        return f"{note}{ended}" if note else line
+        said = f"{note}{ended}" if note else line
+        away = _own_note(document.get("own_computer_away"))
+        # Ended well but without a text: that sentence would say that an answer came.
+        if away is None or document.get("status") == "completed":
+            return said
+        return f"{said} {away}"
 
     def with_end(self, words: str, own_computer: str) -> str:
         """The sentence about a sign-out, and after it what became of this computer's connection."""
@@ -524,7 +531,7 @@ class OwnComputerApp(OnexApp):
         self.toast(said, "error")
 
     def _say_away(self, document: Mapping[str, object]) -> None:
-        """Another model answered, as this person's computer was away."""
+        """What this person's own computer had to do with a cloud task that was answered."""
         if note := _own_note(document.get("own_computer_away")):
             self._write(Text(note, style=style("warning")))
 

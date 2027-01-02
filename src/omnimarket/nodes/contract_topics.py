@@ -183,7 +183,7 @@ def lab_alarm_delivery_requested_topic() -> str:
 
 
 def code_job_topic(role: str) -> str:
-    """Return the code job ``planned`` or ``ended`` topic from its node's contract."""
+    """Return the code job ``planned``, ``ended`` or ``traced`` topic from its node's contract."""
     contract = _NODES / "node_delegated_code_edit_orchestrator" / "contract.yaml"
     return contract_topic(contract, "publish_topics", f".code-job-{role}.v1")
 

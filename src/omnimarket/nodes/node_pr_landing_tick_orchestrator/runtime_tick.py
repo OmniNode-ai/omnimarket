@@ -12,6 +12,10 @@ tick on the contract's topics, and one chain per tick in the floor's emission jo
 runtime never writes: whatever the overlay says it runs observe mode and never constructs a
 writer, and an overlay that enables act mode is refused outright.
 
+Each controller tick is compared once on this host (compared_ticks_journal); a repeated record is
+listed under skipped with duplicate_controller_tick. With a controller_tick_audit section the line
+also names each controller tick never compared (OMN-23757).
+
 Exit 0: every snapshot compared, or none arrived. Exit 1: any snapshot ended in the typed failed
 event. Exit 3: the overlay could not be read, act mode was enabled, or the source could not be
 read; nothing was compared.
@@ -22,10 +26,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 
 from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
     write_tick_heartbeat,
+)
+from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_controller_tick_ledger import (
+    HandlerControllerTickLedger,
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.handler_pr_landing_tick_orchestrator import (
     HandlerPrLandingTickOrchestrator,
@@ -52,7 +60,6 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_sources im
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_orchestrator import (
     EnumTickMode,
-    EnumTickStatus,
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_overlay import (
     ModelTickOrchestratorOverlay,
@@ -110,6 +117,8 @@ def run_once(
         rerun_ledger=build_rerun_ledger(overlay),
         liveness_reader=liveness_reader if liveness is not None else None,
         max_liveness_reads=liveness.max_reads_per_pass if liveness else 0,
+        tick_ledger=HandlerControllerTickLedger(),
+        overlay=overlay,
     )
     try:
         results = run_snapshots(handler, source, EnumTickMode.OBSERVE, rerun_source)
@@ -119,40 +128,13 @@ def run_once(
             "detail": type(exc).__name__,
             "reason": str(exc)[:200],
         }
-    failed = sum(result.status is EnumTickStatus.FAILED for result in results)
-    line: dict[str, object] = {
-        "status": ("no_records" if not results else "failed" if failed else "compared"),
-        "mode": "observe",
-        "records": len(results),
-        "compared": sum(result.status is EnumTickStatus.COMPARED for result in results),
-        "failed": failed,
-        "equal": sum(result.equal for result in results),
-        "ticks": [result.tick for result in results],
-        "compared_prs": sum(len(result.compared_prs) for result in results),
-        "agreed_prs": sum(len(result.agreed_prs) for result in results),
-        "controller_ticks": sorted(
-            {
-                result.controller_tick
-                for result in results
-                if result.controller_tick is not None
-            }
-        ),
-        "divergent": sorted(
-            {d.subject for result in results for d in result.divergences}
-        ),
-        "skipped": [row.model_dump(mode="json") for row in source.skipped()],
-    }
-    if rerun_source is not None:
-        answers = [a for result in results for a in result.rerun_answers]
-        line["rerun_requests"] = {
-            "answered": len(answers),
-            "verdicts": sorted({a.verdict.value for a in answers}),
-            "skipped": [row.model_dump(mode="json") for row in rerun_source.skipped()],
-        }
-    if liveness is not None:
-        reads = [read for result in results for read in result.liveness_reads]
-        line["liveness_reads"] = [read.model_dump(mode="json") for read in reads]
-    return (1 if failed else 0), line
+    line = handler.pass_line(
+        results,
+        source.skipped(),
+        None if rerun_source is None else rerun_source.skipped(),
+        datetime.now(UTC),
+    )
+    return (1 if line["failed"] else 0), line
 
 
 def _parser() -> argparse.ArgumentParser:

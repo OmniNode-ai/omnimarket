@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import re
 import sys
@@ -24,10 +25,15 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal, cast
 
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.delegated_test_loop.lab_run_bus import (
+    ProtocolLabRunBus,
+    event_type_for,
+)
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -39,6 +45,10 @@ from omnimarket.handlers.overlay_store.overlay_errors import (
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
+from omnimarket.handlers.scm.scm_cli import _open_bus
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
 from omnimarket.models.lane_settlement import (
     ModelHostRuns,
     ModelLaneHost,
@@ -698,6 +708,7 @@ class HandlerWorkDriveScheduled:
             max_lines_per_pass=overlay.max_lines_per_pass,
             max_jobs_alive=overlay.max_jobs_alive,
             live_job_lanes=_live_job_lanes(rows, running, answered),
+            last_try_backend_id=overlay.last_try_backend_id,
         )
         detail = " ".join(
             (
@@ -723,18 +734,76 @@ class HandlerWorkDriveScheduled:
         return await asyncio.to_thread(self.handle, request)
 
 
+def _open_lane_bus(
+    bus_lane: str,
+) -> contextlib.AbstractAsyncContextManager[ProtocolLabRunBus]:
+    """The kafka bus of ``bus_lane``, opened the way ``onex delegate`` publishes."""
+    return _open_bus(
+        {
+            "bus": "kafka",
+            "bus_lane": bus_lane,
+            "kafka_bootstrap": None,
+            "omnibase_path": None,
+        }
+    )
+
+
+OPEN_BUS: Final = _open_lane_bus
+
+
+def delegation_command_topic() -> str:
+    """The delegation command topic, as the queue node's contract declares it."""
+    published = cast(
+        "list[dict[str, str]]",
+        CONTRACT_SECTION("node_work_drive_queue_effect", "published_events"),
+    )
+    return next(
+        str(entry["topic"])
+        for entry in published
+        if entry["event_type"] == "ModelPlannerDelegationRequest"
+    )
+
+
+async def _place_by_hand(steps: ModelWorkDriveSteps, bus_lane: str) -> str:
+    """Send the due jobs of a hand pass; the bus is opened first, so a bus that cannot be opened records no job."""
+    async with OPEN_BUS(bus_lane) as bus:
+        answered = await asyncio.to_thread(QUEUE_NODE().handle, steps)
+        parts = answered if isinstance(answered, tuple) else (answered,)
+        topic = delegation_command_topic()
+        for request in parts:
+            if not isinstance(request, ModelDelegateSkillRequest):
+                continue
+            envelope = ModelEventEnvelope[dict[str, object]](
+                payload=request.model_dump(mode="json"),
+                correlation_id=request.correlation_id,
+                event_type=event_type_for(topic),
+            )
+            await bus.publish(
+                topic,
+                str(request.correlation_id).encode("utf-8"),
+                envelope.model_dump_json().encode("utf-8"),
+            )
+    return str(parts[-1].model_dump_json())
+
+
 def _run_by_hand(argv: Sequence[str]) -> int:
     """One pass by hand: print every change with its next step and why. Reads only, unless ``--place`` is given.
 
-    ``--place`` hands the list to node_work_drive_queue_effect, which stores queue lines only while the record's
-    placing switch is on. Without ``--overlay`` the schedule's record in the settings store is read.
+    ``--place`` hands the list to node_work_drive_queue_effect, which sends delegation requests only while the
+    record's placing switch is on; ``--bus-lane`` names the bus they are published on. Without ``--overlay`` the schedule's record in the settings store is read.
     """
     parser = argparse.ArgumentParser(description="One work drive pass by hand.")
     parser.add_argument("--overlay", type=Path, help="The schedule record as JSON.")
     parser.add_argument("--projection-url", help="Read change state from this address.")
     parser.add_argument("--due-only", action="store_true", help="Print due steps only.")
-    parser.add_argument("--place", action="store_true", help="Store the due lines.")
+    parser.add_argument("--place", action="store_true", help="Send the due jobs.")
+    parser.add_argument("--bus-lane", help="The bus lane the sent jobs go out on.")
     args = parser.parse_args(argv)
+    if args.place and not args.bus_lane:
+        sys.stdout.write(
+            "not placed: --place needs --bus-lane to publish its jobs on\n"
+        )
+        return 1
 
     declaration = (
         ModelWorkDriveScheduleOverlay.model_validate(
@@ -781,8 +850,7 @@ def _run_by_hand(argv: Sequence[str]) -> int:
         if step.due or not args.due_only
     ]
     if args.place:
-        queue_node = QUEUE_NODE()
-        out.append(queue_node.handle(steps).model_dump_json())
+        out.append(asyncio.run(_place_by_hand(steps, args.bus_lane)))
     sys.stdout.write("\n".join(out) + "\n")
     return 0
 

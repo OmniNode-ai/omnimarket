@@ -153,7 +153,7 @@ class ModelLabHostRow(_ModelOverlayBase):
     fallback_proxy_jump: SshJump | None = None
     fallback_ssh_identity: SshIdentity | None = None
     local: bool = False
-    codex: bool = False
+    codex: bool = Field(default=False, strict=True)
     # The host is admitted as a Tart VM host of the clean-VM walk (OMN-23204): its admission receipt names the tart version,
     # the image digest and the probe results. Omitted means not admitted. Independent of ``roles``, whose declaration makes the
     # table require one desired-publisher.
@@ -197,7 +197,7 @@ class ModelLabHostRow(_ModelOverlayBase):
     # The cores of the host (OMN-24489): when declared, a ``cap`` above it is refused, so a cap set through the store stays within the hardware.
     cores: int | None = Field(default=None, ge=1, strict=True)
     # The units the host's lab-work serve process runs at once (``serve --max-units``); omitted: the serve default.
-    unit_slots: int | None = Field(default=None, ge=1, le=64)
+    unit_slots: int | None = Field(default=None, ge=1, le=64, strict=True)
     reserve: int | None = Field(default=None, ge=0)
     unit_cores: float | None = Field(default=None, gt=0)
     penalty: float = Field(default=0.0, ge=0)
