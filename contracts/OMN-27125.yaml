@@ -5,6 +5,14 @@ summary: The CRITERIA-FIT refusal of the queue intake now quotes a proves line t
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27125-ac4-unreadable-proves:
+    - label: "AC4"
+      criterion_hash: "8ca36715811769f3e35ed4d8c239e96800d04d4e4ce641264fb35d88b3e72c17"
+      proposed_by: "lane=q-5wprovesline-1705"
+      accepted_by: "lane=q-rsd-provesread-2139"
+      accepted_at: "2027-01-02T03:16:14Z"
 requirements:
 - id: req-omn27125-proves-line
   statement: A writer learns the form of a proves line from the refusal, and can check a queue file without loading it.
