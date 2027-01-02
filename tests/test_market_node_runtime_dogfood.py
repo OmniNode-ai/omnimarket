@@ -630,6 +630,29 @@ def test_local_transport_does_not_excuse_a_malformed_invocation(
     assert error
 
 
+def test_local_invocation_may_publish_projection_snapshots_only() -> None:
+    """OMN-23391: a locally run node may publish the projection it builds."""
+    snapshot = "onex.snapshot.projection.example.v1"
+    contract = _local_contract()
+    contract["event_bus"] = {"subscribe_topics": [], "publish_topics": [snapshot]}
+    assert _local_invocation_check(contract) == (True, "")
+    for event_bus in (
+        {"subscribe_topics": [snapshot], "publish_topics": [snapshot]},
+        {
+            "subscribe_topics": [],
+            "publish_topics": [snapshot, "onex.evt.omnimarket.example.v1"],
+        },
+        {"subscribe_topics": [], "publish_topics": ["onex.cmd.omnimarket.x.v1"]},
+        {"subscribe_topics": [], "publish_topics": [snapshot], "extra": []},
+        {"publish_topics": [snapshot]},
+        {"subscribe_topics": [], "publish_topics": None},
+    ):
+        contract["event_bus"] = event_bus
+        claimed, error = _local_invocation_check(contract)
+        assert claimed, event_bus
+        assert error, event_bus
+
+
 def test_inventory_accounts_for_local_invocation_and_refuses_broken_handler(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

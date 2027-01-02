@@ -93,4 +93,4 @@ runtime:
   readings_keep_days: 14
 
 metadata:
-  transport_type: kafka
+  transport_type: local
