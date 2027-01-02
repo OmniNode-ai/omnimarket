@@ -37,6 +37,12 @@ context:
         proposed_by: lane=q-rsd-guardlast-0500
         accepted_by: lane=q-rsd-guardlastreader-0900r2
         accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-unguarded-kinds-compared:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-bi4tests-1955r3
+        accepted_by: lane=q-rsd-bi4read-1115r3
+        accepted_at: "2026-12-30T11:47:35Z"
 requirements:
   - id: req-omn28608-guarded-done
     statement: A guarded Done is written only for what it was judged on, and at most once.
@@ -87,6 +93,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "table_of_answers or whole_answer or target_state_changed or state_answer or rate_limit_at_the_last_read"
+        cwd: .
+  - id: dod-omn28608-unguarded-kinds-compared
+    description: Each further request kind without judged fields, a repeat and two overlapping ones are sent and answered as before the guarded Done.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[read]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[read_batch]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[read_first_text]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[search]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[list_comments]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[append_criteria]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[replace_criterion]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[remove_criterion]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[failure]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[retry]' 'tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py::test_every_request_a_present_caller_sends_is_sent_and_answered_as_before[overlap]'
+          -q --no-cov -n 0
         cwd: .
   - id: dod-omn28608-integration-proof
     description: Run the ticket node and ticket write tests at the pushed revision on a lab worker. It binds no criterion.
