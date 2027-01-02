@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-26492
 title: Every environment name or secret key an overlay names for a node is checked as set on each host that runs the node, and a host that lacks one is taken out of placement with one alarm
 summary: 'A host installer probe node, node_host_installer_overlay_env_probe, reads every environment name and secret key that the overlays of the nodes assigned to a host declare (through the shared overlay reader, the declaring keys named in its contract) and records one row per host, node and name as set or unset, never a value. A host with an unset name for a node it runs is returned ineligible for that node in the lab placement verdicts, and one alarm names host, node and name.'
+delivers:
+- AC1
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -50,6 +53,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_installer_overlay_env_probe -q -n 0 --no-cov -p no:cacheprovider -k "real_r8"
+    cwd: .
+- id: dod-omn26492-ac2-pool-placement
+  description: 'AC2 in the pool placement: the probe record of a host reaches its capacity advertisement, the host is not chosen for a unit whose need names the node, is still chosen for another node, and one alarm line names host, node and name.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_placement_compute/test_pool_place_unset_env_omn26492.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26492-integration-proof
   description: the probe tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

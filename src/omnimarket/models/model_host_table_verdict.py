@@ -6,6 +6,12 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+#: A placement need that starts with this names a node the unit runs (OMN-26492).
+NODE_NEED_PREFIX = "node_"
+#: A capacity advertisement's pseudo-tool ``node-env-unset:<node>:<NAME>,<NAME>``: the names that node declares and
+#: this host's overlay env probe read as unset. Names only, never a value.
+NODE_ENV_UNSET_TOOL_PREFIX = "node-env-unset:"
+
 
 class ModelHostTableVerdict(BaseModel):
     """Whether the host table lets one host take the unit, and the host's own memory bar."""
