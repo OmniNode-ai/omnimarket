@@ -166,7 +166,12 @@ class _Log:
         return self._records(since)
 
 
-def _bounded_read(log: _Log, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _bounded_read(
+    log: _Log,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    projections: dict[str, Any] | None = None,
+) -> list[str]:
     """The producers a read through the node's own source gives, with the overlay's 900 s bound on the topic."""
 
     @contextlib.asynccontextmanager
@@ -180,7 +185,11 @@ def _bounded_read(log: _Log, monkeypatch: pytest.MonkeyPatch) -> list[str]:
             "bus": "kafka",
             "kafka_bootstrap": "broker.invalid:9092",
             "read_window_s": 5.0,
-            "projections": {"overlay_store_fleet": {"topic": TOPIC, "max_age_s": 900}},
+            "projections": (
+                projections
+                if projections is not None
+                else {"overlay_store_fleet": {"topic": TOPIC, "max_age_s": 900}}
+            ),
         }
     )
     source = position_read.HandlerFloorProjectionSnapshotRead(
@@ -205,6 +214,29 @@ def test_a_read_starts_at_the_projections_own_bound_not_at_the_topics_start(
     )
 
     assert _bounded_read(log, monkeypatch) == ["recent"]
+    assert log.whole_reads == 0
+
+
+def test_a_read_takes_the_bound_of_the_projection_that_names_the_asked_topic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bound comes from the projection naming the asked topic, not the first listed."""
+    old, recent = NOW - timedelta(hours=1), NOW - timedelta(seconds=300)
+    log = _Log(
+        [
+            (old, b"old", _envelope("old", old)),
+            (recent, b"recent", _envelope("recent", recent)),
+        ]
+    )
+    projections = {
+        "owner_map": {
+            "topic": "onex.snapshot.projection.floor-owner-map.v1",
+            "max_age_s": 60,
+        },
+        "overlay_store_fleet": {"topic": TOPIC, "max_age_s": 900},
+    }
+
+    assert _bounded_read(log, monkeypatch, projections=projections) == ["recent"]
     assert log.whole_reads == 0
 
 
