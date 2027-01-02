@@ -210,7 +210,8 @@ def test_start_look_record_can_start_from_nothing_in_one_command(
     for name in ("max_look_milliseconds", "max_rows_file_bytes"):
         document = {**document, name: document[name] + 1}
         revision = read()["revision"]
-        assert write(name, document[name], revision).exit_code == 0
+        result = write(name, document[name], revision)
+        assert result.exit_code == 0, result.output
         assert read() == {"revision": revision + 1, "value": document}
     first = read()
     changed = {**document, "max_text_bytes": document["max_text_bytes"] + 1}

@@ -4,8 +4,7 @@
 
 from __future__ import annotations
 
-import re
-from re import _parser
+from re import _parser, search
 from typing import Any
 
 from omnimarket.nodes.node_factory_floor_publish_effect.runtime_cost_setting import (
@@ -82,7 +81,7 @@ def _shortest(tree: Any) -> str:
 def _fits(schema: Schema, value: str) -> bool:
     longest = schema.get("maxLength", len(value))
     return schema.get("minLength", 1) <= len(value) <= longest and bool(
-        re.search(schema.get("pattern", ""), value)
+        search(schema.get("pattern", ""), value)
     )
 
 
@@ -235,7 +234,9 @@ def example(root: Schema, path: str | None = None) -> Any:
         if segment.startswith("["):
             field = schema["items"]
         elif segment.startswith("{") or "properties" not in schema:
-            field = schema["additionalProperties"]
+            field = schema.get("additionalProperties") or next(
+                iter(schema["patternProperties"].values())
+            )
         elif segment in schema["properties"]:
             field = schema["properties"][segment]
         elif schema.get("additionalProperties") is True:
