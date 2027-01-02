@@ -23,6 +23,10 @@ handler:
 # The handler is run by `onex scm merge|pr-merge|enqueue` on the caller's own clone, so the node has no
 # handler_routing and no topics.
 
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/handlers/scm/scm_cli.py
+
 descriptor:
   node_archetype: effect
   runtime_profiles: []
