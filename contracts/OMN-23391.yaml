@@ -3,7 +3,6 @@ schema_version: "1.0.0"
 ticket_id: "OMN-23391"
 title: "The factory floor takes its overlay store input from a bus projection with its own freshness, and every input it reads is inventoried with the node and topic that replace each file"
 summary: "The floor publish read the overlay store's fleet from a file that one reader on the operator's Mac kept; when that reader stalled the file froze and every host row read wrong. Each host's reader now publishes its view of the fleet on a snapshot topic stamped with the time it stood by it, a new publish step (node_floor_projection_read_effect) reads the topic and writes the projections with their own times, and the simple floor judges the overlay store against that time and the projection's own bound: a projection older than its bound reads unknown. The same pull request carries the inventory of every input the publish reads, held to the publish contract by a test."
-delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
