@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,13 +17,21 @@ PAGE = (
     / "page/reports/decision-map/index.html"
 )
 
+REPORTS_INDEX = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_factory_floor_publish_effect"
+    / "page/reports/index.html"
+)
+
 HARNESS = """
 const src = require("fs").readFileSync(process.argv[1], "utf8");
-const fn = src.match(/function snapshotNotice\\([^]*?\\n}/);
-if (!fn) { console.error("no snapshotNotice function"); process.exit(1); }
-const make = new Function("dayLong", "esc", fn[0] + "; return snapshotNotice;");
+const fnAge = src.match(/function ageText\\([^]*?\\n}/);
+if (!fnAge) { console.error("no ageText function"); process.exit(1); }
+const fnNotice = src.match(/function snapshotNotice\\([^]*?\\n}/);
+if (!fnNotice) { console.error("no snapshotNotice function"); process.exit(1); }
+const make = new Function("dayLong", "esc", fnAge[0] + "\\n" + fnNotice[0] + "; return snapshotNotice;");
 const notice = make(s => "DAY " + s, s => String(s));
-process.stdout.write(notice({asof: process.argv[2], window: "W"}, Date.parse(process.argv[3])));
+process.stdout.write(notice(process.argv[2], "W", Date.parse(process.argv[3])));
 """
 
 
@@ -43,15 +52,15 @@ def _notice(asof: str, now: str) -> str:
 @pytest.mark.parametrize(
     ("now", "age"),
     [
-        ("2027-01-02T09:00:00Z", "64 days old"),
+        ("2027-01-02T13:00:00Z", "65 days old"),
         ("2026-11-01T00:00:00Z", "2 days old"),
-        ("2026-10-31T23:59:00Z", "1 day old"),
-        ("2026-10-30T12:00:00Z", "less than a day old"),
+        ("2026-10-31T23:59:00Z", "48 hours old"),
+        ("2026-10-30T12:00:00Z", "12 hours old"),
     ],
 )
 def test_decision_map_age_is_stated(now: str, age: str) -> None:
     text = _notice("2026-10-30T00:00:00Z", now)
-    assert f"This data is <b>{age}</b>." in text
+    assert f"Age of this data: <b>{age}</b>." in text
     assert "DAY 2026-10-30T00:00:00Z" in text
     assert "No node refreshes this data yet" in text
 
@@ -64,4 +73,13 @@ def test_decision_map_age_of_an_unreadable_date_is_unknown() -> None:
 
 def test_decision_map_page_draws_the_notice_from_the_function() -> None:
     page = PAGE.read_text(encoding="utf-8")
-    assert ".innerHTML=snapshotNotice(D,Date.now());" in page.replace(" = ", "=")
+    assert "snapshotNotice(D.asof, D.window, Date.now())" in page
+
+
+def test_age_text_is_identical_in_both_pages() -> None:
+    pattern = re.compile(r"function ageText\(.*?\n\}", re.DOTALL)
+    map_match = pattern.search(PAGE.read_text(encoding="utf-8"))
+    index_match = pattern.search(REPORTS_INDEX.read_text(encoding="utf-8"))
+    assert map_match is not None, "ageText not found in decision map page"
+    assert index_match is not None, "ageText not found in reports index page"
+    assert map_match.group(0) == index_match.group(0)

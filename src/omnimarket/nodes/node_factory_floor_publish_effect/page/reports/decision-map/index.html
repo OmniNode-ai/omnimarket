@@ -226,14 +226,23 @@ function runLayout(){
     cy.batch(()=>nodes.forEach(n=>{const p=pos[n.id()];if(p)n.position(p)}));cy.fit(undefined,20)}).catch(e=>{console.error(e);fallback()});
 }
 
-function snapshotNotice(data,nowMs){
-  const t=Date.parse(data.asof);
-  const age=isNaN(t)?"The age of this data is <b>unknown</b>." : (Math.floor((nowMs-t)/86400000)<1?"This data is <b>less than a day old</b>." : Math.floor((nowMs-t)/86400000)===1?"This data is <b>1 day old</b>." : "This data is <b>"+Math.floor((nowMs-t)/86400000)+" days old</b>.");
-  return "Snapshot of the work log as of <b>"+dayLong(data.asof)+"</b> ("+esc(data.window)+"). "+age+" No node refreshes this data yet; the reports index shows the same age and says so.";
+function ageText(ms){
+  const m = Math.max(0, Math.round(ms/60000));
+  if (m < 2) return "just now";
+  if (m < 120) return m + " minutes old";
+  const h = m/60;
+  if (h < 48) return (h < 10 ? h.toFixed(1) : Math.round(h)) + " hours old";
+  return Math.round(h/24) + " days old";
+}
+
+function snapshotNotice(asof, span, nowMs){
+  const t=Date.parse(asof);
+  const age=isNaN(t)?"The age of this data is <b>unknown</b>.":"Age of this data: <b>"+ageText(nowMs - t)+"</b>.";
+  return "Snapshot of the work log as of <b>"+dayLong(asof)+"</b> ("+esc(span)+"). "+age+" No node refreshes this data yet; the reports index shows the same age and says so.";
 }
 
 function init(){
-  document.getElementById("snap").innerHTML=snapshotNotice(D,Date.now());
+  document.getElementById("snap").innerHTML=snapshotNotice(D.asof, D.window, Date.now());
   D.records.forEach(r=>R[r.id]=r); D.problems.forEach(p=>P[p.id]=p);
   const linked=new Set(D.plinks.map(l=>l.p));
   const sc=D.smeta.counts,cnt=k=>sc[k]||0,strong=D.plinks.filter(l=>!l.b.startsWith("inferred")).length;
