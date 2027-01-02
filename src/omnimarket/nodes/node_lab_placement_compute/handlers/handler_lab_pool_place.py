@@ -60,6 +60,18 @@ def newest_per_host(
 
 
 _GIB = 1024**3
+#: A serve process advertises this beside its page mark when no marked volume holds a folder its units write (OMN-28167);
+#: the value names the needs and kinds that stay refused.
+_SPARE_TOOL_PREFIX = "disk-watermark-spare:"
+
+
+def _spares(ad: ModelHostCapacityAdvertisement, wants: frozenset[str]) -> bool:
+    """Whether a host past its page mark still takes a unit that wants ``wants`` (its needs and its kind)."""
+    return any(
+        tool.startswith(_SPARE_TOOL_PREFIX)
+        and not wants & set(tool[len(_SPARE_TOOL_PREFIX) :].split(","))
+        for tool in ad.tools
+    )
 
 
 def _shared_load_refusal(
@@ -260,7 +272,8 @@ class HandlerLabPoolPlace:
                         )
                     )
                 elif disk_watermark_paged(ad.tools) and not (
-                    request.read_only and only_host == ad.host_name
+                    (request.read_only and only_host == ad.host_name)
+                    or _spares(ad, need | {request.kind})
                 ):
                     reason = disk_watermark_reason(ad.tools)
                 elif run_root_writable_from_tools(ad.tools) is False:
@@ -373,6 +386,7 @@ class HandlerLabPoolPlace:
                     mem_available_gb=round(ad.mem_available_bytes / 1024**3, 1),
                     age_seconds=round(age, 1),
                     cause=gate_causes.get(ad.host_name),
+                    reading=ad.slot_cap_record if reason else "",
                 )
             )
         for host in sorted(down - {ad.host_name for ad in request.advertisements}):
@@ -445,11 +459,15 @@ class HandlerLabPoolPlace:
             refusal = EnumRefusalReason.MISSING_TOOLS
         else:
             refusal = EnumRefusalReason.HOST_TABLE
+        # OMN-27592: the refusal keeps each refused host's reading, printed with it.
+        readings = [
+            f"reading {v.host_name}: {v.reading}" for v in verdicts if v.reading
+        ]
         return ModelPlacement(
             decision=EnumPlacementDecision.REFUSED,
             refusal=refusal,
             verdicts=verdicts,
-            detail=detail,
+            detail="\n".join(p for p in (detail, *readings) if p),
             replaced_from=replaced_from,
         )
 

@@ -55,7 +55,8 @@ import pytest
 
 from omnimarket.nodes.node_hook_delegate_effect.container import build_prompt_handler
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
-    HISTORY_CHARS,
+    OUTPUT_BORDER,
+    HandlerPromptDelegate,
 )
 from omnimarket.nodes.node_hook_delegate_effect.models import (
     DECLINE_TOKEN,
@@ -123,6 +124,14 @@ def _ask(cli: _Cli, prompt: str, **fields: Any) -> ModelPromptDelegateResult:
         prompt=prompt, session_id=str(fields.pop("session_id", "ac33")), **fields
     )
     return build_prompt_handler(cli).handle(request)
+
+
+def _told(cli: _Cli, prompt: str, **fields: Any) -> ModelPromptDelegateResult:
+    """One prompt whose output was written out, so what it handed over is consumed."""
+    result = _ask(cli, prompt, **fields)
+    if result.receipt is not None:
+        assert HandlerPromptDelegate.acknowledge(result.receipt)
+    return result
 
 
 def _arg(argv: list[str], flag: str) -> str:
@@ -515,7 +524,10 @@ def test_a_correction_receives_delegated_history_once_without_another_model_call
         "Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
     )
     correction = "@claude beta crital i removed it's not needed"
-    first = _ask(cli, correction)
+    unwritten = _ask(cli, correction)
+    first = _told(cli, correction)
+    # Preparing alone leaves the history waiting.
+    assert unwritten.hook_output == first.hook_output
     assert first.outcome is EnumPromptDelegateOutcome.SKIPPED
     output = json.loads(first.hook_output)
     assert "decision" not in output
@@ -537,7 +549,7 @@ def test_claude_is_told_once_what_delegation_answered_while_blocked() -> None:
         cli,
         "Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
     )
-    first = _ask(cli, "@claude now edit my file")
+    first = _told(cli, "@claude now edit my file")
     assert first.outcome is EnumPromptDelegateOutcome.SKIPPED
     out = json.loads(first.hook_output)
     assert out["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
@@ -564,9 +576,10 @@ def test_the_same_run_is_kept_once_and_sessions_do_not_mix() -> None:
         cli,
         "Explain this text: TCP delivers an ordered byte stream, and UDP sends datagrams without a connection.",
     )
+    assert len(cli.calls) == 2  # both delegations ran; one was kept
     # A different session must neither receive nor consume pending history.
     assert _ask(_Cli(), "@claude edit my file", session_id="other").hook_output == ""
-    context = _ask(_Cli(), "@claude edit my file").hook_output
+    context = _told(_Cli(), "@claude edit my file").hook_output
     assert (
         json.loads(context)["hookSpecificOutput"]["additionalContext"].count("r-same")
         == 1
@@ -575,12 +588,21 @@ def test_the_same_run_is_kept_once_and_sessions_do_not_mix() -> None:
 
 
 def test_the_history_given_to_claude_is_bounded() -> None:
-    """P7: many long delegated answers never produce unbounded context."""
+    """P7, OMN-28671: long answers never produce unbounded context; once more
+    than one hand-over waits, a further prompt is not delegated, and nothing
+    that waits is dropped."""
     cli = _Cli(*[_doc("x" * 5000, f"r-{i}") for i in range(10)])
-    for i in range(10):
+    results = [
         _ask(cli, f'Translate "this is question number {i}" into French')
-    out = json.loads(_ask(_Cli(), "@claude now edit my file").hook_output)
-    context = out["hookSpecificOutput"]["additionalContext"]
-    assert 0 < len(context) <= HISTORY_CHARS
-    assert "question number 9" in context  # the newest exchange is kept
-    assert "question number 0" not in context
+        for i in range(10)
+    ]
+    held = [r for r in results if r.outcome is EnumPromptDelegateOutcome.HELD]
+    assert len(cli.calls) == 10 - len(held) == 2
+    assert {r.rule for r in held} == {"history_full"}
+    contexts = []
+    while out := _told(_Cli(), "@claude now edit my file").hook_output:
+        contexts.append(json.loads(out)["hookSpecificOutput"]["additionalContext"])
+    assert all(0 < len(context) <= OUTPUT_BORDER for context in contexts)
+    told = "".join(contexts)
+    assert "question number 0" in told
+    assert "question number 1" in told

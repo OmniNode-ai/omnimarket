@@ -10,8 +10,15 @@ declared writable paths, runs only declared checks, and ends accepted when
 every check passes.
 """
 
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_code_job_close import (
+    HandlerCodeJobClose,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
     HandlerDelegateAnswer,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_pin import (
+    HandlerDelegatePin,
+    announced_delegate_pin,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegated_code_edit_orchestrator import (
     HandlerDelegatedCodeEditOrchestrator,
@@ -42,7 +49,10 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
     bound_error,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
+    DelegateCallLostError,
+    DelegatePinUnresolvedError,
     DelegatePinViolationError,
+    DiffReadError,
     LoopReceiptExistsError,
     ProtocolDelegatedCodeEditPorts,
     ResumeRefusedError,
@@ -58,10 +68,15 @@ __all__ = [
     "MAX_ERROR_CHARS",
     "RESPONSE_CONTRACT",
     "TOOL_SCHEMAS",
+    "DelegateCallLostError",
+    "DelegatePinUnresolvedError",
     "DelegatePinViolationError",
+    "DiffReadError",
     "EnumCodeEditStatus",
     "EnumCodeEditTool",
+    "HandlerCodeJobClose",
     "HandlerDelegateAnswer",
+    "HandlerDelegatePin",
     "HandlerDelegatedCodeEditOrchestrator",
     "HistoryAction",
     "HistoryTurn",
@@ -78,6 +93,7 @@ __all__ = [
     "ProtocolDelegatedCodeEditPorts",
     "ResumeRefusedError",
     "WorkspacePathError",
+    "announced_delegate_pin",
     "bound_error",
     "build_turn_prompt",
     "normalise_path",

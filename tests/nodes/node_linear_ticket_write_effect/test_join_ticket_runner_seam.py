@@ -107,6 +107,9 @@ REQUEST_KEYS: Final = frozenset(
         "since",
         "criterion_label",
         "requesting_principal",
+        # OMN-28608: a transition to Done only; left off the wire when unset.
+        "expected",
+        "judging",
         "criterion_line",
         "replacement_line",
         "project",
@@ -507,7 +510,11 @@ def test_the_pinned_wire_is_what_the_models_declare() -> None:
     assert set(ModelTicketWriteRequest.model_fields) == REQUEST_KEYS
     assert set(ModelTicketWriteCompleted.model_fields) == COMPLETED_KEYS
     # OMN-27938: retry_at is on the wire only for a rate-limit refusal that names a time.
-    assert set(ModelTicketWriteFailed.model_fields) == FAILED_KEYS | {"retry_at"}
+    # OMN-28608: guarded_answer is on the wire only for a request that carried expected.
+    assert set(ModelTicketWriteFailed.model_fields) == FAILED_KEYS | {
+        "retry_at",
+        "guarded_answer",
+    }
     assert set(ModelCreateTicketResult.model_fields) >= RESULT_READ_KEYS
 
 

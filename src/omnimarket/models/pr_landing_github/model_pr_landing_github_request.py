@@ -59,6 +59,9 @@ from omnimarket.github_landing.model_github_http_exchange import (
 from omnimarket.models.pr_landing_github.landing_job_requests import (
     rerun_job_request,
 )
+from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    ModelPrLandingGoalBinding,
+)
 
 _REPO_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -147,6 +150,31 @@ class ModelPrLandingGithubRequest(BaseModel):
         ),
     )
 
+    window_number: int | None = Field(
+        default=None,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "arm_auto_merge only: the number of the one-target window this command "
+            "belongs to. Set with dispatch_id; such a command always takes the window road."
+        ),
+    )
+    dispatch_id: str | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda value: value is None,
+        description="arm_auto_merge only: the identity of the window's dispatch.",
+    )
+    grant_revision: int | None = Field(
+        default=None,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "arm_auto_merge only: the revision of the landing_window document the "
+            "grant was read at. Set with window_number."
+        ),
+    )
+
     comment_body: str | None = Field(
         default=None,
         min_length=1,
@@ -159,6 +187,12 @@ class ModelPrLandingGithubRequest(BaseModel):
         default=None,
         gt=0,
         description="rerun_cancelled_job and rerun_summary_job only: the job to re-run.",
+    )
+    goal_binding: ModelPrLandingGoalBinding | None = Field(
+        default=None,
+        # Left out, not written as null: a reader from before refuses the field.
+        exclude_if=lambda value: value is None,
+        description="The goal judgment this command was made from; absent is unbound.",
     )
 
     @field_validator("repository")
@@ -184,6 +218,12 @@ class ModelPrLandingGithubRequest(BaseModel):
         ):
             raise ValueError(f"{op.value} requires head_sha")
         self._ghops_fields_fit(op)
+        if (binding := self.goal_binding) is not None and (
+            binding.repository,
+            binding.pr_number,
+            binding.head_sha,
+        ) != (self.repository, self.pr_number, self.head_sha):
+            raise ValueError("goal_binding names another subject than the command")
         if op is EnumPrLandingGithubOperation.RERUN_CHECK_COPY:
             if len(self.run_ids) != 1 or self.run_ids[0] <= 0:
                 raise ValueError("rerun_check_copy requires exactly one run id")
@@ -222,6 +262,16 @@ class ModelPrLandingGithubRequest(BaseModel):
             raise ValueError(
                 f"frozen_base_ref and frozen_base_sha are not used by {op.value}"
             )
+        window_fields = (self.window_number, self.dispatch_id, self.grant_revision)
+        if len({value is None for value in window_fields}) != 1:
+            raise ValueError(
+                "window_number, dispatch_id and grant_revision are set together"
+            )
+        if self.window_number is not None and (
+            op is not EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+            or self.merge_method != "SQUASH"
+        ):
+            raise ValueError("a window command is one squash arm_auto_merge")
         if self.etag is not None and op not in _CONDITIONAL_READS:
             raise ValueError(
                 f"etag is only valid on read_head_checks and read_pr_state, not {op.value}"

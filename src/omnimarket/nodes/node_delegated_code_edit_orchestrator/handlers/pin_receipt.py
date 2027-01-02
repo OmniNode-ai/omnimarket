@@ -214,7 +214,8 @@ def pin_violation(receipt_path: Path, pin: ModelDelegatePin, snapshot: str) -> s
         attempt_host = attempt.get("host")
         if attempt_backend and attempt_backend != pin.backend_id:
             problems.append(f"an attempt on backend {attempt_backend!r}")
-        if attempt_host and attempt_host != pin.host:
+        # A harness pin names no host: a harness runs on whichever host signed it in.
+        if pin.host and attempt_host and attempt_host != pin.host:
             problems.append(f"an attempt on host {attempt_host}")
     return "; ".join(dict.fromkeys(problems))
 
@@ -231,9 +232,11 @@ def _served_then_vetoed(receipt: dict[str, object], pin: ModelDelegatePin) -> bo
 
 def _receipt_attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
     attempts = receipt.get("attempts")
-    if not isinstance(attempts, list):
-        return []
-    return [a for a in attempts if isinstance(a, dict)]
+    return (
+        [a for a in attempts if isinstance(a, dict)]
+        if isinstance(attempts, list)
+        else []
+    )
 
 
 def delegate_terminal(result: dict[str, object]) -> dict[str, object]:
@@ -256,6 +259,6 @@ def delegate_terminal(result: dict[str, object]) -> dict[str, object]:
 def _attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
     inner = receipt.get("receipt")
     result = inner.get("result") if isinstance(inner, dict) else None
-    if not isinstance(result, dict):
-        return []
-    return _receipt_attempts(delegate_terminal(result))
+    return (
+        _receipt_attempts(delegate_terminal(result)) if isinstance(result, dict) else []
+    )

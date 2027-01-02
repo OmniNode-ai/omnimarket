@@ -25,6 +25,9 @@ from omnimarket.models.goal_scope_admission import (
 from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
     HandlerGoalScopeAdmission,
 )
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
     LiveGoalAdmissionSource,
 )
@@ -121,6 +124,7 @@ def _run(logins: frozenset[str]) -> tuple[ModelWatcherFactsResult, set[str]]:
         sink=sink,
         now=lambda: NOW,
         goal_admission=_Goal(logins),
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=RUN))
     return result, {p.pr.rpartition("#")[2] for p in sink.written[0].prs}
 
@@ -173,6 +177,7 @@ def test_writer_goal_rule_nothing_readable_writes_no_facts() -> None:
         sink=sink,
         now=lambda: NOW,
         goal_admission=_live(rule=None),
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=RUN))
     assert result.failure_reason is EnumWatcherFactsFailureReason.GOAL_UNREADABLE
     assert sink.written == []

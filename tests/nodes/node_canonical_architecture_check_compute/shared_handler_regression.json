@@ -1,0 +1,322 @@
+{
+  "file-named-test-in-handlers": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/test_helper.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "file-named-conftest-in-services": [
+    {
+      "path": "src/pkg/services/conftest_rows.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "fixtures-folder-in-a-node": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/fixtures/calc.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "examples-folder": [
+    {
+      "path": "src/pkg/examples/calc.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "docs-folder": [
+    {
+      "path": "src/pkg/docs/calc.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "helper-in-a-nodes-tests-folder": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/tests/calc.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "tests-folder-below-scripts": [
+    {
+      "path": "scripts/tests/calc.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "python-without-an-ending": [
+    {
+      "path": "scripts/pick-rows",
+      "line": 3,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "pyw-file": [
+    {
+      "path": "scripts/pick.pyw",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "shell-script": [
+    {
+      "path": "scripts/pick.sh",
+      "line": 2,
+      "rule": "shell-script",
+      "name": "script",
+      "logic_size": 15,
+      "allowed_size": 0
+    }
+  ],
+  "python-inside-yaml": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/steps.yaml",
+      "line": 2,
+      "rule": "embedded-python",
+      "name": "python block",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "declared-class-with-an-empty-handle": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/handler_util.py",
+      "line": 1,
+      "rule": "handler-not-in-contract",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "class-named-like-a-tag": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/handler_util.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "class-named-like-the-input-model": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/handler_util.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "empty-class-named-like-the-handler": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/handler_util.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "working-class-named-like-the-handler-in-another-file": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/handler_util.py",
+      "line": 1,
+      "rule": "handler-not-in-contract",
+      "name": "pick",
+      "logic_size": 42,
+      "allowed_size": 0
+    }
+  ],
+  "handler-name-in-another-folder": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/services/handler_calc.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "growth-inside-one-line": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/old_helper.py",
+      "line": 2,
+      "rule": "helper-module",
+      "name": "one",
+      "logic_size": 48,
+      "allowed_size": 33
+    }
+  ],
+  "handler-renamed-to-a-helper": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/util.py",
+      "line": 5,
+      "rule": "helper-module",
+      "name": "HandlerA.handle",
+      "logic_size": 13,
+      "allowed_size": 0
+    }
+  ],
+  "handler-moved-out-of-its-node": [
+    {
+      "path": "src/pkg/services/picker.py",
+      "line": 5,
+      "rule": "logic-outside-nodes",
+      "name": "HandlerA.handle",
+      "logic_size": 13,
+      "allowed_size": 0
+    }
+  ],
+  "function-in-except-importerror": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/handlers/util.py",
+      "line": 1,
+      "rule": "helper-module",
+      "name": "try",
+      "logic_size": 34,
+      "allowed_size": 0
+    }
+  ],
+  "function-in-else-of-an-import": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "try",
+      "logic_size": 37,
+      "allowed_size": 0
+    }
+  ],
+  "function-in-finally-of-an-import": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "try",
+      "logic_size": 32,
+      "allowed_size": 0
+    }
+  ],
+  "lambda-handed-to-a-call": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 3,
+      "rule": "logic-outside-nodes",
+      "name": "statement",
+      "logic_size": 17,
+      "allowed_size": 0
+    }
+  ],
+  "module-level-work": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 3,
+      "rule": "logic-outside-nodes",
+      "name": "statement",
+      "logic_size": 17,
+      "allowed_size": 0
+    }
+  ],
+  "exec-of-a-string": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "statement",
+      "logic_size": 4,
+      "allowed_size": 0
+    }
+  ],
+  "validator-that-starts-a-process": [
+    {
+      "path": "src/pkg/nodes/node_a_compute/models/model_b.py",
+      "line": 10,
+      "rule": "logic-in-data-shape",
+      "name": "ModelB.pick",
+      "logic_size": 22,
+      "allowed_size": 0
+    }
+  ],
+  "validator-name-on-a-module-function": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 5,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 30,
+      "allowed_size": 0
+    }
+  ],
+  "name-guard-that-is-not-the-main-guard": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "if",
+      "logic_size": 13,
+      "allowed_size": 0
+    }
+  ],
+  "link-to-a-file-with-logic": [
+    {
+      "path": "src/pkg/services/x.py",
+      "line": 1,
+      "rule": "logic-outside-nodes",
+      "name": "pick",
+      "logic_size": 29,
+      "allowed_size": 0
+    }
+  ],
+  "new-handler-named-by-class": [],
+  "new-handler-named-by-module-and-class": [],
+  "handler-that-inherits-its-handle": [],
+  "handler-that-inherits-from-a-shared-runner": [],
+  "handler-grown": [],
+  "handler-renamed-with-its-contract": [],
+  "helper-becomes-a-declared-handler": [],
+  "logic-moves-into-the-handler": [],
+  "contract-only": [],
+  "model-with-a-field-rule": [],
+  "dataclass-that-checks-its-own-fields": [],
+  "top-tests-folder": [],
+  "a-nodes-own-test": [],
+  "helper-shrinks": [],
+  "helper-repaired-at-its-size": [],
+  "helper-gains-types-and-comments": [],
+  "helper-moved-unchanged": [],
+  "helper-deleted": [],
+  "guarded-import": [],
+  "workflow-without-python": []
+}

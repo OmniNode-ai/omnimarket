@@ -26,7 +26,7 @@ def say(name: str, **values: object) -> str:
         tui_design,
     )
 
-    return str(tui_design().words[name]).format(**values)
+    return tui_design().words[name].format(**values)
 
 
 def shown_path(path: Path) -> str:
@@ -47,15 +47,15 @@ def log_detail(command: str, detail: str, *, log_name: str = LOG_NAME) -> None:
         redact,
     )
 
-    path = Path.home() / ".onex" / "logs" / log_name
     try:
+        path = Path.home() / ".onex" / "logs" / log_name
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
+        with path.open("a", encoding="utf-8", errors="backslashreplace") as handle:
             handle.write(
                 f"{datetime.now(UTC).isoformat()} {command}\n{redact(detail)}\n"
             )
-    except OSError:
-        return
+    except Exception:  # no home folder, a file in the way, a full disk: nothing is kept
+        pass
 
 
 def fail(name: str, *, command: str, detail: str = "", **values: object) -> NoReturn:

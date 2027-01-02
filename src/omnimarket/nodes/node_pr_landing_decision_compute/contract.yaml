@@ -58,6 +58,13 @@
 # <root>/node_pr_landing_decision_compute/overlay.yaml (kind and name), then
 # the exhaustion_owner declared below. The pure tick reads no overlay.
 #
+# 0.5.1 (OMN-27211): the caller leaves its gate for running checks off a PR
+# under a lease. When a lease ends on a tick and a required context of a red
+# head has neither passed, failed nor been cancelled, that tick sends the head
+# no worker, rerun or update and puts it in no shared cause; the next tick's
+# facts, gathered without the lease, carry the caller's gate. An unread
+# required set holds nothing.
+#
 # The landing controller calls it in process, so it has no event_bus; it is
 # addressable through runtime_dispatch like the other directly-invoked compute
 # nodes. Experimental until the controller runs it (observe-only first).
@@ -69,11 +76,11 @@ node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
   minor: 5
-  patch: 0
+  patch: 1
 node_version:
   major: 0
   minor: 5
-  patch: 0
+  patch: 1
 description: >
   Pure definition-B decision of one landing-controller tick. Reads one
   consistent snapshot (GitHub truth, the process-table probe of every lease,

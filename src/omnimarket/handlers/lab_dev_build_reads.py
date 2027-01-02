@@ -5,7 +5,7 @@
 The head is read with git protocol v2 ``ls-refs`` through the smart HTTP endpoint (read-only, anonymous, no clone and
 no runner). The registry is read over its plain v2 API. Each build of ours records, in its own image labels, the dev
 head, the pinned commits and the infra base it was made from, so the registry is the only state and a lost pod loses
-nothing. The decision itself is ``omnimarket.handlers.lab_dev_build_decision``.
+nothing. The decision is made by ``HandlerLabDevBuildDecision``.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from omnimarket.handlers.lab_dev_build_decision import (
     LabDevBuildError,
     extras_fingerprint,
 )
+from omnimarket.handlers.lab_rollout_decision import parse_build_tag
 from omnimarket.models.lab_dev_build import (
     ModelDevBuild,
     ModelLabDevBuildDecisionResult,
@@ -43,8 +44,6 @@ MANIFEST_ACCEPT = ", ".join(
     )
 )
 
-#: The tag shape the lab rollout decision ranks: a stamp (minutes, optionally seconds), then 8 hex.
-_RANKABLE_TAG = re.compile(r"^(\d{8}T\d{4})(\d{2})?Z-([0-9a-f]{8})$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _FLUSH = 0
 _DELIM = 1
@@ -331,38 +330,36 @@ class HttpImageTagSource:
         return {str(key): str(value) for key, value in labels.items()}
 
 
-def _rank(tag: str) -> tuple[str, str] | None:
-    match = _RANKABLE_TAG.match(tag)
-    if match is None:
-        return None
-    return match.group(1) + (match.group(2) or "00"), match.group(3)
-
-
 def read_registry(
     registry: ProtocolRegistryReader, repository: str
 ) -> ModelRegistryReading:
-    """The base tag and the newest build of ours: walk the rankable tags newest first to a tag that is not ours.
+    """Find the newest base and dev build independently, newest tags first.
 
-    A tag of ours carries the build labels; the first one that does not is the infra runtime base (an overlay is
-    never laid on an overlay, because the overlay copies its source over what is already there).
+    A newly pushed base must not hide the last dev build's timestamp. Only a tag
+    without our build labels can be used as a base.
     """
     ranked = sorted(
-        (tag for tag in registry.tags(repository) if _rank(tag) is not None),
-        key=lambda tag: _rank(tag) or ("", ""),
-        reverse=True,
+        (rank, tag)
+        for tag in registry.tags(repository)
+        if (rank := parse_build_tag(tag)) is not None
     )
+    base: str | None = None
     newest: ModelDevBuild | None = None
-    for tag in ranked:
+    for _, tag in reversed(ranked):
         labels = registry.image_labels(repository, tag)
         if LABEL_HEAD not in labels:
-            return ModelRegistryReading(base_tag=tag, newest_build=newest)
-        if newest is None:
+            base = base or tag
+        elif newest is None:
             newest = ModelDevBuild(
                 tag=tag,
                 head=labels[LABEL_HEAD],
                 extras=labels.get(LABEL_EXTRAS, "-"),
                 base=labels.get(LABEL_BASE, ""),
             )
+        if base is not None and newest is not None:
+            break
+    if base is not None:
+        return ModelRegistryReading(base_tag=base, newest_build=newest)
     msg = (
         f"{repository} lists no base tag (a rankable tag with no build labels of ours)"
     )

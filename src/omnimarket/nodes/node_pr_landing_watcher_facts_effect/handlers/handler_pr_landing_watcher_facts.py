@@ -42,11 +42,14 @@ from omnimarket.models.landing_decision import (
     EnumLandingMergeState,
     EnumLandingPrState,
     EnumLandingSuspension,
+    ModelLandingBlockerRef,
     ModelLandingFacts,
     ModelLandingLabLineFact,
     ModelLandingPrFacts,
 )
-from omnimarket.models.model_lab_line_rule import load_lab_line_rule
+from omnimarket.models.model_lab_line_rule import (
+    ModelLabLineRule,
+)
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
@@ -135,9 +138,13 @@ _LAB_LINE = re.compile(r"^\s*Lab:(?P<rest>.*)$")
 _LAB_HEAD = re.compile(r"\bhead=(?P<sha>[0-9a-f]{40})\b")
 
 
-def _newest_lab_head(texts: Sequence[str]) -> tuple[str | None, bool]:
+def _newest_lab_head(
+    texts: Sequence[str], lab_rule: ModelLabLineRule | None
+) -> tuple[str | None, bool]:
     """(the head the newest Lab line names, whether it records a pass) over texts ordered oldest first."""
-    rule = load_lab_line_rule()
+    if lab_rule is None:
+        # The older rule lacks the check on the head's own words, so there is no fallback to it.
+        raise WatcherFactsSourceError("no lab_rule was handed to the mapping")
     named, passed = None, False
     for text in texts:
         lines = text.splitlines()
@@ -147,12 +154,15 @@ def _newest_lab_head(texts: Sequence[str]) -> tuple[str | None, bool]:
                 continue
             m = _LAB_HEAD.search(lab.group("rest"))
             named = m.group("sha") if m else None
-            passed = rule.passes(rule.records(lines, at))
+            passed = lab_rule.passes(lab_rule.records(lines, at))
     return named, passed
 
 
 def _lab_line_fact(
-    body: object, comments: Sequence[str] | None, head: str
+    body: object,
+    comments: Sequence[str] | None,
+    head: str,
+    lab_rule: ModelLabLineRule | None = None,
 ) -> ModelLandingLabLineFact | None:
     """The newest Lab line as a fact (OMN-26736).
 
@@ -164,11 +174,11 @@ def _lab_line_fact(
     """
     texts = [body] if isinstance(body, str) else []
     if comments is None:
-        named, passed = _newest_lab_head(texts)
+        named, passed = _newest_lab_head(texts, lab_rule)
         if named != head:
             return None
         return ModelLandingLabLineFact(named_head=named if passed else None)
-    named, passed = _newest_lab_head([*texts, *comments])
+    named, passed = _newest_lab_head([*texts, *comments], lab_rule)
     return ModelLandingLabLineFact(named_head=named if passed else None)
 
 
@@ -250,6 +260,7 @@ def goal_verdicts(
     state: object,
     overlay: ModelWatcherFactsOverlay,
     source: ProtocolGoalAdmissionSource,
+    writers: frozenset[str],
 ) -> tuple[dict[str, str | None], bool]:
     """What the goal-scope rule answered for each open pull request (OMN-28008).
 
@@ -264,7 +275,6 @@ def goal_verdicts(
     without a full head is never judged and is held.
     """
     _, table = _table(state)
-    writers = {login_key(x) for x in source.declared_write_logins()} - {""}
     full, not_full, _ = _open_prs(table, overlay)
     candidates: dict[str, ModelGoalCandidate] = {}
     undeclared: dict[str, str] = {}
@@ -341,6 +351,11 @@ def _pr_facts(
     lab_comments: Mapping[str, Sequence[str]] | None = None,
     branches: Mapping[str, object] | None = None,
     settings: Mapping[str, object] | None = None,
+    lab_rule: ModelLabLineRule | None = None,
+    *,
+    operator: str,
+    writers: frozenset[str] | None,
+    stack_tips: Mapping[tuple[str, str, str], list[str]],
 ) -> ModelLandingPrFacts | None:
     facts = entry.get("facts")
     if not isinstance(facts, dict):
@@ -371,12 +386,36 @@ def _pr_facts(
     suspensions = (EnumLandingSuspension.DRAFT,) if facts.get("draft") else ()
     if base_sha is None:
         suspensions = (*suspensions, EnumLandingSuspension.BASE_UNREAD)
+    # A plain user can have the same name as a writer App. Compare the
+    # normalized App name only for a bot or an App-shaped login.
+    author = str(facts.get("author") or "").strip().lower()
+    key = login_key(author)
+    if facts.get("author_is_bot") or key != author:
+        own = bool(key and writers and key in writers)
+    else:
+        own = bool(author and author == operator)
+    # Older recorded inputs to the pure mapper predate both identity fields.
+    # The live handler always supplies a writer set, including an empty one.
+    identity_read = writers is not None or bool(operator) or "author" in facts
+    parents = tuple(
+        parent
+        for parent in stack_tips.get((str(repo), base_ref or "", base_sha or ""), ())
+        if parent != pr_key
+    )
     return ModelLandingPrFacts(
         pr=pr_key,
+        collaborator=identity_read and not own,
+        parents=parents,
+        open_parents=parents,
+        blocker_refs=tuple(
+            ModelLandingBlockerRef(ref=parent, state="OPEN", head_sha=base_sha)
+            for parent in parents
+        ),
         lab_line=_lab_line_fact(
             facts.get("body"),
             None if lab_comments is None else lab_comments.get(pr_key),
             head,
+            lab_rule,
         ),
         head_sha=head,
         base_ref=base_ref,
@@ -404,6 +443,9 @@ def map_watcher_state(
     required: Mapping[str, Sequence[str]] | None = None,
     lab_comments: Mapping[str, Sequence[str]] | None = None,
     held: Mapping[str, str] | None = None,
+    lab_rule: ModelLabLineRule | None = None,
+    *,
+    writers: frozenset[str] | None = None,
 ) -> ModelLandingFacts:
     """The watcher state's open pull requests of the overlay's repositories, as one tick of landing facts.
 
@@ -411,13 +453,26 @@ def map_watcher_state(
     ``required`` maps ``repo:base`` to the contexts that base branch requires, as the snapshot
     reader read them from branch protection and rulesets; a base it does not name is unread.
     ``lab_comments`` maps a PR (``owner/repo#n``) to its comment bodies, oldest first, for the
-    newest Lab line; a PR it does not name has its comments unread.
+    newest Lab line; a PR it does not name has its comments unread. ``lab_rule`` is the rule that reads that line.
     """
     at, table = _table(state)
+    operator = (
+        str(state.get("operator") or "").strip().lower()
+        if isinstance(state, dict)
+        else ""
+    )
     raw = state.get("branches") if isinstance(state, dict) else None
     branches = raw if isinstance(raw, dict) else {}
     raw_settings = state.get("settings") if isinstance(state, dict) else None
     settings = raw_settings if isinstance(raw_settings, dict) else {}
+    # Index before goal filtering. A draft or held PR can still be the
+    # base of another PR. Match the repository, branch and its observed tip.
+    stack_tips: dict[tuple[str, str, str], list[str]] = {}
+    full, _, _ = _open_prs(table, overlay)
+    for key, row in sorted(full.items()):
+        if ref := row.get("head_ref"):
+            tip = (str(row["repo"]), str(ref), str(row["head_sha"]))
+            stack_tips.setdefault(tip, []).append(key)
     prs = [
         pr
         for entry in table.values()
@@ -427,7 +482,18 @@ def map_watcher_state(
         and _usable_number(facts.get("number"))
         and _pr_key(facts, overlay) not in (held or {})
         and (
-            pr := _pr_facts(entry, overlay, required, lab_comments, branches, settings)
+            pr := _pr_facts(
+                entry,
+                overlay,
+                required,
+                lab_comments,
+                branches,
+                settings,
+                lab_rule,
+                operator=operator,
+                writers=writers,
+                stack_tips=stack_tips,
+            )
         )
         is not None
     ]
@@ -517,6 +583,11 @@ def build_watcher_facts_ports(
 _RULE_OFF = GoalRuleOff()
 
 
+def utc_now() -> datetime:
+    """The default clock of one pass."""
+    return datetime.now(UTC)
+
+
 class HandlerPrLandingWatcherFacts:
     """One pass: read the watcher's state, write the overlay's repositories' landing facts."""
 
@@ -526,11 +597,13 @@ class HandlerPrLandingWatcherFacts:
         state_source: ProtocolWatcherStateSource | None = None,
         sink: ProtocolLandingFactsSink | None = None,
         publisher: ProtocolWatcherFactsPublisher | None = None,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        now: Callable[[], datetime] = utc_now,
         required_contexts: Mapping[str, Sequence[str]] | None = None,
         goal_admission: ProtocolGoalAdmissionSource = _RULE_OFF,
+        lab_rule: ModelLabLineRule | None = None,
     ) -> None:
         self._goal = goal_admission
+        self._lab_rule = lab_rule
         self._required = required_contexts
         self._overlay = default_overlay() if overlay is None else overlay
         self._source = state_source or InMemoryWatcherStateSource({})
@@ -558,9 +631,16 @@ class HandlerPrLandingWatcherFacts:
         )
 
     def _write_facts(
-        self, state: object, held: Mapping[str, str]
+        self, state: object, held: Mapping[str, str], writers: frozenset[str]
     ) -> tuple[ModelLandingFacts, str]:
-        facts = map_watcher_state(state, self._overlay, self._required, held=held)
+        facts = map_watcher_state(
+            state,
+            self._overlay,
+            self._required,
+            held=held,
+            lab_rule=self._lab_rule,
+            writers=writers,
+        )
         return facts, self._sink.write(facts)
 
     def _standing_file(self) -> str:
@@ -589,7 +669,14 @@ class HandlerPrLandingWatcherFacts:
                 f"{self._overlay.watcher_max_age_seconds}s",
             )
         try:
-            verdicts, rule_missing = goal_verdicts(state, self._overlay, self._goal)
+            writers = frozenset(
+                key
+                for name in self._goal.declared_write_logins()
+                if (key := login_key(name))
+            )
+            verdicts, rule_missing = goal_verdicts(
+                state, self._overlay, self._goal, writers
+            )
         except WatcherFactsSourceError as exc:
             return self._fail(
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
@@ -609,7 +696,7 @@ class HandlerPrLandingWatcherFacts:
         unwritable: str | None = None
         if rule_missing:
             try:
-                wrote = self._write_facts(state, held)
+                wrote = self._write_facts(state, held, writers)
             except (OSError, WatcherFactsSourceError) as exc:
                 unwritable = f"{type(exc).__name__}: {exc}; {self._standing_file()}"
         # OMN-20866: with a rule the judgments go first. One that is not acknowledged
@@ -634,7 +721,7 @@ class HandlerPrLandingWatcherFacts:
             )
         if wrote is None:
             try:
-                wrote = self._write_facts(state, held)
+                wrote = self._write_facts(state, held, writers)
             except (OSError, WatcherFactsSourceError) as exc:
                 return self._fail(
                     request,

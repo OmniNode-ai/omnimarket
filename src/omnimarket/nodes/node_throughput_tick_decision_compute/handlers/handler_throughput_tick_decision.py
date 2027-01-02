@@ -506,6 +506,7 @@ def check_floors(
         return
     lands_like = {login.strip().lower() for login in request.land_like_operator}
     ours = {login_key(login) for login in request.our_bot_logins}
+    people = {login_key(login) for login in request.our_person_logins} - {""}
     max_minutes = request.watcher_max_minutes
     try:
         if request.watcher_read_error is not None:
@@ -513,11 +514,14 @@ def check_floors(
         data: Any = request.watcher_state
         ts = data["last_tick"]
         operator = str(data["operator"])
+        if people:
+            people.add(login_key(operator))
         age = (now - parse_stamp(ts)).total_seconds() / 60
         merged: dict[str, list[datetime]] = {}
         waiting: dict[str, int] = {}
         report_only: dict[str, int] = {}
         outside_bots: dict[str, list[str]] = {}
+        outside_accounts: dict[str, list[str]] = {}
         for pr in data["prs"].values():
             facts, repo = pr["facts"], pr["facts"].get("repo")
             if not repo:
@@ -533,6 +537,14 @@ def check_floors(
                 login = str(facts.get("author") or "")
                 if facts.get("author_is_bot") and login_key(login) not in ours:
                     outside_bots.setdefault(repo, []).append(login)
+                elif (
+                    people
+                    and login_key(login)
+                    and not facts.get("author_is_bot")
+                    and login_key(login) not in people
+                ):
+                    # The watcher does not flag every outside account as a bot.
+                    outside_accounts.setdefault(repo, []).append(login)
                 elif bool(
                     (operator and login == operator)
                     or bool(facts.get("author_is_bot"))
@@ -587,11 +599,24 @@ def check_floors(
     if outside_bots:
         rep.note(
             "floors do not count bot PRs whose login the landing policy does not declare ours: "
-            + ", ".join(
-                f"{repo} {len(logins)} ({', '.join(sorted(set(logins)))})"
-                for repo, logins in sorted(outside_bots.items())
-            )
+            + _logins_by_repo(outside_bots)
         )
+    if outside_accounts:
+        rep.note(
+            "floors do not count changes of accounts that are not declared ours: "
+            + _logins_by_repo(outside_accounts)
+        )
+    if request.our_person_logins_error:
+        rep.note(
+            f"floors count every person's change: {request.our_person_logins_error}"
+        )
+
+
+def _logins_by_repo(by_repo: dict[str, list[str]]) -> str:
+    return ", ".join(
+        f"{repo} {len(logins)} ({', '.join(sorted(set(logins)))})"
+        for repo, logins in sorted(by_repo.items())
+    )
 
 
 def _bare_repo(text: str) -> str:

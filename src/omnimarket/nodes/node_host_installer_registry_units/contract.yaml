@@ -124,8 +124,12 @@ command_line:
 # (the holder of sweeping_role, else the first such host of the lab host table) compares every unit on every available
 # host without an excluded role, sends one MSG to report_to for each host with a difference or an unread unit, and
 # installs a stale unit only when it may be restarted by itself.
+# A unit's `hosts` list (`every` or a lab host table row name) says where it belongs: a host on it that lacks
+# the unit has it reported as missing, and installed there under the same rules. A unit with no list is never missing.
 # A unit under carries_other_work (cluster agent, containers, model servers, runners, long-running serves) or named in
-# external_installers is never installed by it, only reported.
+# external_installers is never installed by it, only reported. It installs only on the hosts of the stored setting
+# host_units_reach (install_hosts); with no record it installs nothing anywhere. A unit may declare `owner`, named in the
+# alarm of a failed install, else report_to.
 host_units_reconcile:
   sweeping_role: desired-publisher
   report_to: orchestrator
@@ -149,6 +153,24 @@ host_units_reconcile:
       - temporal-worker-systemd
       - agent-message-relay-systemd
       - test-selector-collect-serve-systemd
+    ordered_steps:
+      # Landing and review gate units, on both schedulers: a stale one is reported and never installed (OMN-28581).
+      - landing-bus-tick-pass-systemd
+      - landing-bus-tick-request-systemd
+      - landing-join-j8
+      - landing-join-j8-systemd
+      - landing-ready-limit-systemd
+      - landing-snapshot
+      - landing-snapshot-cutover
+      - landing-snapshot-cutover-systemd
+      - landing-state-mirror
+      - landing-tick-orchestrator
+      - landing-tick-orchestrator-systemd
+      - landing-watcher-facts
+      - landing-watcher-facts-systemd
+      - review-gate-context-probe
+      - review-gate-context-probe-systemd
+      - review-key-credit-probe
   # Installers outside this contract that the reconcile never runs.
   external_installers: [k3s-agent-systemd]
 
@@ -234,6 +256,22 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
+    # OMN-26662: on a Linux lab host the same unit is a systemd user service and timer, so the page is published without the
+    # launching Mac. It is installed on one lab host at a time, by name, with a second named host to take it over; the unit
+    # lists no `hosts`, so the host reconcile never installs a second publisher beside the first.
+    systemd:
+      label: onex-factory-floor-publish
+      template: templates/onex-registry-module-tick.service.tmpl
+      timer_template: templates/onex-registry-module-tick.timer.tmpl
+      schedule:
+        start_interval: 300
+        run_timeout_s: 900
+        run_at_load: true
+        description: every 300 s and at load
+      interpreter_candidates:
+        - /usr/bin/python3.12
+        - /usr/bin/python3.13
+        - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_factory_floor_publish_effect
     entry_file: src/omnimarket/nodes/node_factory_floor_publish_effect/__main__.py
     project_path_override:
@@ -498,6 +536,7 @@ units:
   # The same reader on a Linux pool host (OMN-22878): a systemd user service and timer, so every lab host keeps the
   # host-list projection the lab tools, serve units and host drift read (RULING 2026-11-07T15:59:02Z).
   overlay-store-refresh-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-overlay-store-refresh
@@ -573,6 +612,7 @@ units:
   # ended on it, whichever launcher started them. The paths, ages and branch prefix are the node's overlay, found under
   # ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them. The 240 s limit is under the 300 s interval.
   lane-closeout-sweep-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-lane-closeout-sweep
@@ -866,6 +906,7 @@ units:
   # host reads that overlay from the root its ONEX_SKILL_OVERLAY_ROOTS names, so an install names the overlays directory
   # (path_overrides) the way the other overlay-driven units do.
   lane-ctx-ledger-dedupe:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-lane-ctx-ledger-dedupe
@@ -932,6 +973,7 @@ units:
   # h051, h053, h201 and h202 was 35 days old. The period (120 s), the 100 s run limit and the projection lag (60 s) sum
   # to under the 300 s a ruling may take to reach a host; a test holds that sum. The probe runs the module's help request.
   ledger-host-mirror-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-ledger-host-mirror
@@ -1515,6 +1557,9 @@ units:
         LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
         LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
         LAB_ROLLOUT_RETIRED_DEPLOYMENTS: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+        # Both rows are written before this unit is installed: the reader refuses to start on a row the store lacks.
+        LAB_ROLLOUT_ROLL_WINDOW: LAB_ROLLOUT_ROLL_WINDOW
+        LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
     environment:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_WRITE_VIA: "bus"
@@ -1567,6 +1612,8 @@ units:
         LAB_ROLLOUT_IMAGE_API: LAB_ROLLOUT_IMAGE_API
         LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
         LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+        LAB_ROLLOUT_ROLL_WINDOW: LAB_ROLLOUT_ROLL_WINDOW
+        LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
     environment:
       LAB_ROLLOUT_FOLLOWS: "lab-rollout"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -3957,6 +4004,7 @@ units:
       - /usr/bin/python3.13
       - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_worker
+    serves_workers_of: omnimarket.nodes.node_temporal_health_alarm_effect
     entry_file: src/omnimarket/nodes/node_temporal_health_alarm_effect/runtime_temporal_worker.py
     probe_argv: ["--probe"]
     project_path_override:
@@ -3986,6 +4034,8 @@ units:
       # The closer's Linear read and write nodes resolve the dev bus lane from config/lab/ci_bus_lanes.yaml under this root.
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      # The closer reads projections and makes ticket calls on this bus lane; no default is relied on.
+      ONEX_SPRINT_CLOSER_BUS_LANE: dev
     # The unit names no ledger file (OMN-26329): no worker queue's node reads a ledger path, so the unit asks for none; the
     # steps append through the bus append command above and the closer reads rows through the host's declared reader argv.
     environment_inputs:
@@ -4059,6 +4109,8 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_AGENT_MESSAGE_BUS_LANE: dev
     environment_file: .config/onex/agent-message-relay.env
+    # These are held in the host-owned environment_file.
+    host_file_inputs: [ONEX_AGENT_HUB_URL, ONEX_AGENT_HUB_TOKEN_FILE, ONEX_AGENT_HUB_BUS_TO, ONEX_AGENT_HUB_THREAD]
     evidence_file: .local/state/omni/agent-message-relay/last-run.json
     state_directory: .onex_state/agent-message-relay
   # The machine principal grant audit of the dev lane's issuer (OMN-21622), a systemd timer in place of the never-installed hand unit.
@@ -4892,9 +4944,9 @@ units:
           env: ONEX_ALARM_REMOTE_LANE_RUNNER
           default: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py"
         alarm_host_id: {field: host_name, env: ONEX_LEDGER_HOST_NAME}
-        # The psql invocation on the runtime host that opens the hook-events database. It is host data (the overlay or the
-        # settings store sets it for the installing shell), never a contract literal: where the database runs is the host's.
-        hook_events_psql: {field: hook_events_psql, env: ONEX_ALARM_HOOK_EVENTS_PSQL}
+        # The file that declares where the hook-events database runs, the one the other hook-event readers read it from.
+        # The path is host data, never a contract literal; the address is only ever in that file.
+        hook_events_database_file: {field: hook_events_database_file, env: ONEX_ALARM_HOOK_EVENTS_DATABASE_FILE}
         lab_wide_sender_host: {field: alarm_lab_wide_sender_host, env: ONEX_ALARM_LAB_WIDE_SENDER_HOST}
       # A key listed here is left out of the document when its placeholders have no value. dispatch_command is not one:
       # an install that cannot name a runner is refused, so the alarm is never installed with no lane to send.
@@ -4927,9 +4979,12 @@ units:
           - ConnectTimeout=10
           - "{runtime_ssh_host}"
           - >-
-            {hook_events_psql} -Atc
+            @hook_events_psql@ -Atc
             "SELECT host || chr(124) || max(emitted_at) FROM omninode_internal.claude_hook_events
             WHERE emitted_at > now() - make_interval(days => 1) GROUP BY host"
+        # Where the hook-events database runs (OMN-19513): the alarm fills the command's psql marker from this file at
+        # each tick, so a moved database changes that one file and no installed configuration.
+        hook_events_database_file: "{hook_events_database_file}"
         host_table: "{host_table_path}"
         # Leave out of the quiet-host reading each host the lab host table declares unavailable (OMN-22778); the
         # alarm reads that table through the unit's ONEX_WORKSPACE_CONFIG_ROOT, the way every other consumer does.

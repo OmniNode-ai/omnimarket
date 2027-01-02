@@ -21,6 +21,7 @@ that cannot read this host's files, and a STATUS row records whether the dispatc
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -44,6 +45,7 @@ from omnimarket.models.silent_failure_alarm import (
     ModelDrainerRepair,
     ModelDrainerRequest,
     ModelDrainerResult,
+    ModelFrontPageRequest,
     ModelHostActivity,
     ModelJobExitAlarmRequest,
     ModelJobExitEpisode,
@@ -72,7 +74,6 @@ from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerQuietHostAlarm,
     HandlerThroughputResultsAlarm,
     HandlerTickLivenessAlarm,
-    host_id,
 )
 
 from ..host_table import read_unavailable_hosts
@@ -101,6 +102,9 @@ from .alarm_io import (
     covered_hosts as _covered_hosts,
 )
 from .alarm_io import (
+    entry_hosts as _entry_hosts,
+)
+from .alarm_io import (
     episode_id as _episode_id,
 )
 from .alarm_io import (
@@ -121,6 +125,7 @@ from .command_drainer_watch import CommandDrainerWatchProbe
 from .decision_pin import DECISION_PIN, pin_row, pin_summary, read_decision_pin
 from .drainer_watch import DrainerWatchProbe
 from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
+from .hook_events_database import read_newest_hook_events
 from .host_conditions import (
     DAILY_BACKUP,
     FAILED_UNITS,
@@ -158,6 +163,9 @@ QUIET = "quiet-host"
 RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
+FRONT_PAGE = "front-page-stale"
+# The publisher's own copy of what it served, under the registry home of the host that publishes.
+_PAGE_COPY = ".claude_scratch/factory-floor/published/floor-simple.json"
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
 LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
@@ -451,6 +459,19 @@ class HandlerSilentFailureAlarm:
             else None
         )
         pin_alarm = read_decision_pin(options, warnings)
+        page_copy, page_text = options.registry_root / _PAGE_COPY, None
+        with contextlib.suppress(OSError, ValueError):
+            page_text = page_copy.read_text(encoding="utf-8")
+        page = self._liveness.front_page(
+            ModelFrontPageRequest(
+                name=FRONT_PAGE,
+                now=now,
+                publishes=page_copy.parent.is_dir(),
+                copy_text=page_text,
+                max_age=HOUR / 4,  # an older published page raises
+                ticket=options.alarm_class_tickets.get(FRONT_PAGE, "OMN-26662"),
+            )
+        )
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -469,6 +490,7 @@ class HandlerSilentFailureAlarm:
             if backup_alarm is None
             else backup_alarm.state,
             DECISION_PIN: pin_alarm.state,
+            FRONT_PAGE: page.state,
         }
         raising = (
             (
@@ -536,8 +558,13 @@ class HandlerSilentFailureAlarm:
                 "daily_backup",
             ),
             pin_row(pin_alarm),
+            page.row,
         )
-        alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
+        alarm_hosts = {
+            QUIET: set(quiet.quiet_hosts),
+            DRAINER: {self._drainer_host()},
+            failed_units: set(units or ()),
+        }
         # A condition that ended is resolved only when its own decision reads it healthy; an
         # unknown or skipped read leaves the alarm open.
         healthy = {
@@ -552,6 +579,7 @@ class HandlerSilentFailureAlarm:
             failed_units: units_alarm.state == "LIVE",
             DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
             DECISION_PIN: pin_alarm.state == "CURRENT",
+            FRONT_PAGE: page.state == "FRESH",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -606,7 +634,9 @@ class HandlerSilentFailureAlarm:
                         )
                 continue
             hosts = alarm_hosts.get(name)
-            if hosts is not None:
+            if name == failed_units:
+                in_window = raised.get(name, now - DEDUPE * 2) > now - DEDUPE
+            elif hosts is not None:
                 in_window = hosts <= raised_hosts.get(name, set())
             else:
                 in_window = raised.get(name, now - DEDUPE * 2) > now - DEDUPE
@@ -628,7 +658,11 @@ class HandlerSilentFailureAlarm:
                 if hosts is not None:
                     # A host that read healthy since is no longer covered: it raises a row if it goes
                     # quiet again, whatever the episode's age (OMN-22777).
-                    current["hosts"] = sorted(hosts)
+                    current["hosts"] = sorted(
+                        (hosts | _entry_hosts(current))
+                        if name == failed_units
+                        else hosts
+                    )
                 if (
                     current.get("escalated") is not None
                     or held < ESCALATE_AFTER.total_seconds() / 60
@@ -640,6 +674,12 @@ class HandlerSilentFailureAlarm:
                 escalating = True
                 cells = _escalation_cells(cells)
                 alert = f"ESCALATION, held {held} minutes: {alert}"
+            if name == failed_units and current is not None:
+                new = sorted((hosts or set()) - _entry_hosts(current))
+                if new:
+                    # The finding lists only the first few units; the new ones are named in full.
+                    suffix = f"; not yet named in this episode: {', '.join(new)}"
+                    cells, alert = f"{cells}{suffix}", f"{alert}{suffix}"
             verdicts[name] = {
                 PLACEMENT: "ALARM",
                 LIVENESS: "STALE",
@@ -652,6 +692,7 @@ class HandlerSilentFailureAlarm:
                 failed_units: units_alarm.state,
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
                 DECISION_PIN: pin_alarm.state,
+                FRONT_PAGE: page.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -678,7 +719,10 @@ class HandlerSilentFailureAlarm:
                     "started": current["started"]
                     if current is not None
                     else _stamp(now),
-                    "hosts": sorted(hosts if hosts is not None else set()),
+                    "hosts": sorted(
+                        (hosts or set())
+                        | (_entry_hosts(current) if name == failed_units else set())
+                    ),
                     "escalated": _stamp(now)
                     if escalating
                     else (current or {}).get("escalated"),
@@ -976,6 +1020,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + (f" front_page={verdicts[FRONT_PAGE]}" if page.publishes else "")
             + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
@@ -1456,6 +1501,7 @@ class HandlerSilentFailureAlarm:
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
                         DECISION_PIN,
+                        FRONT_PAGE,
                     )
                     or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT
@@ -1606,37 +1652,12 @@ class HandlerSilentFailureAlarm:
                 {},
                 "ONEX_HOOK_EVENTS_COMMAND is not set; the host timer has no way to read the table",
             )
-        try:
-            done = subprocess.run(
-                list(command),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=self._options.hook_events_timeout_seconds,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return {}, one_line(exc, "the command could not run")
-        if done.returncode != 0:
-            tail = one_line(done.stderr.strip()[-200:], "no stderr")
-            return {}, f"the command exited {done.returncode}: {tail}"
-        newest: dict[str, datetime] = {}
-        for line in done.stdout.splitlines():
-            if not line.strip():
-                continue
-            name, _, text = line.partition("|")
-            try:
-                at = datetime.fromisoformat(text.strip())
-            except ValueError:
-                return {}, f"unparseable line {one_line(line, 'empty')[:80]!r}"
-            if at.tzinfo is None:
-                return (
-                    {},
-                    f"stamp without a zone in line {one_line(line, 'empty')[:80]!r}",
-                )
-            host = host_id(name, self._options.host_aliases)
-            if host is not None:
-                newest[host] = max(newest.get(host, at), at)
-        return newest, ""
+        return read_newest_hook_events(
+            command,
+            self._options.hook_events_database_file,
+            self._options.hook_events_timeout_seconds,
+            self._options.host_aliases,
+        )
 
     @staticmethod
     def _read_controller_decisions(

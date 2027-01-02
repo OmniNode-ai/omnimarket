@@ -92,7 +92,7 @@ def test_dev_redeploy_coalesces_merges_of_one_window_into_one_recreate() -> None
             base=BASE,
         ),
     )
-    assert again.action is EnumDevBuildAction.SKIP
+    assert again.action is EnumDevBuildAction.WAIT
 
     registry = (RUNNING, built.tag)
     assert _rolls_to(registry, RUNNING) == built.tag
@@ -184,7 +184,7 @@ def test_dev_redeploy_coalesces_holds_build_while_base_builds(tmp_path: Path) ->
                 LABEL_BASE: BASE,
             }
 
-    assert actions == ["wait", "build", "skip"]
+    assert actions == ["wait", "build", "wait"]
     built = [tag for tag, labels in registry.runtime.items() if labels]
     assert len(built) == 1
     assert _rolls_to((RUNNING, *built), RUNNING) == built[0]

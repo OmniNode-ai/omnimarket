@@ -44,9 +44,11 @@ from omnimarket.local_deployment.tenant_identity import read_local_tenant_identi
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_terminal_topics import (
+    TERMINAL_TOPICS,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
-    _local_terminal_topic,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
@@ -214,7 +216,7 @@ def test_ac1_a_routing_refusal_leaves_one_failed_row_with_its_cause(
     # failure topic, for this run.
     assert len(publisher.published) == 1, publisher.published
     (published,) = publisher.published
-    assert published["topic"] == _local_terminal_topic(success=False)
+    assert published["topic"] == TERMINAL_TOPICS.handle(success=False)
     assert published["event_type"] == "delegate_skill.failed"
     assert published["correlation_id"] == str(correlation_id)
     terminal = ModelDelegateSkillTerminalProjection.from_payload(published["payload"])

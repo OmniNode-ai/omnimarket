@@ -6,6 +6,17 @@ summary: "Unit N1 of the unenforced-rulings plan. The Event Registry Drift check
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+# This change delivers the ticket's AC5. The pin bump criterion an earlier change labelled AC5
+# here is AC8 now, because the ticket uses AC5 for another criterion.
+delivers: ["AC5"]
+context:
+  ac_binding_provenance:
+    dod-omn20001-pins-step-tests:
+      - label: AC5
+        criterion_hash: "sha256:0b7dc4b7c309293655a933932c8b4022fb8dfac89a1c29dc9482704d4c82a8f0"
+        proposed_by: lane=q-fix9505-1420
+        accepted_by: lane=q-last9505-1920
+        accepted_at: "2026-12-29T15:55:35Z"
 requirements:
   - id: "req-drift-check-pinned-and-guarded"
     statement: |-
@@ -27,16 +38,26 @@ requirements:
     statement: |-
       An omniclaude release reaches omnimarket as a pin bump PR that lands through omnimarket's own checks (ruling 2026-10-01T21:43:10Z (3)), and the bump refuses a release candidate, a backwards version and a split pin.
     acceptance:
-      - id: "AC5"
+      - id: "AC8"
         statement: |-
-          AC5: the pin bump node refuses a planted violation (release candidate, branch name, version not ahead of the pin, disagreeing pins, loose pin, no pin) and moves every omniclaude read otherwise -- falsifier: uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k bump_refuses fails when the forward-only refusal is removed
+          AC8: the pin bump node refuses a planted violation (release candidate, branch name, version not ahead of the pin, disagreeing pins, loose pin, no pin) and moves every omniclaude read otherwise -- falsifier: uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k bump_refuses fails when the forward-only refusal is removed
       - id: "AC6"
         statement: |-
           AC6: the omniclaude-pin-bump workflow runs on the omniclaude-release dispatch, moves the pin through the bump node and opens a PR against dev under the App identity -- falsifier: uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k workflow_receives_notice fails when the trigger or the node call is removed
       - id: "AC7"
         statement: |-
           AC7: the check runs in the required lint job and a pre-commit hook -- falsifier: uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k notice_wired fails when the lint step or the hook is removed
+  - id: "req-pins-step-tests-run-in-runner-image"
+    statement: |-
+      The tests of the sibling pins step start each step with its output file and PATH.
+    acceptance:
+      - id: "AC5"
+        statement: |-
+          AC5: isolated: the tests of the sibling pins step pass in the runner image, where a python3 started without a PATH cannot find its standard library -- falsifier: `uv run pytest tests/ci/test_sibling_pins_omn20001.py -q` in the runner image fails at the merge base and passes on the change
 evidence_requirements:
+  - kind: "tests"
+    description: "The sibling pins step tests pass; run in the runner image they fail at the merge base."
+    command: "uv run pytest tests/ci/test_sibling_pins_omn20001.py -q"
   - kind: "tests"
     description: "The drift check reads omniclaude at the pinned rev; dev moving with the pin unmoved stays green, moving the pin changes the verdict."
     command: "uv run pytest tests/ci/test_omniclaude_pin_drift_omn20001.py -q -p no:randomly --no-cov -k drift_reads_pinned_rev"
@@ -102,7 +123,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k bump_refuses"
         cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC5"]
+    binds_ac: ["AC8"]
   - id: "dod-omn20001-workflow-receives-notice"
     description: "The pin bump workflow runs on the omniclaude-release dispatch and opens the PR through the bump node."
     source: "manual"
@@ -119,6 +140,14 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k notice_wired"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC7"]
+  - id: "dod-omn20001-pins-step-tests"
+    description: "The sibling pins step tests pass. The failure at the merge base shows in the runner image, not on a host whose python3 finds its standard library without PATH."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_pins_omn20001.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
   - id: "dod-omn20001-pin-bump-cli-deploy-probe"
     description: "Run the installed pin-bump CLI in an isolated lab container, without a source mount. Read its JSON verdict and rewritten file: both omniclaude pins advance, the other repository stays pinned, and equal, backwards, release-candidate and split-pin requests exit 1 without rewriting. An image without the node fails at module invocation. This unbound local Done probe does not claim a live repository_dispatch or App grant; hosted CI has no lab container."
     source: "manual"

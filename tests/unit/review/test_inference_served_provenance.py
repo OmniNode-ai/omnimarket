@@ -5,7 +5,10 @@ usage; a field the provider did not report reads ``unknown``."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -33,6 +36,10 @@ from omnimarket.models.model_inference_provenance import (
 from omnimarket.nodes.node_hostile_reviewer_orchestrator.handlers.handler_delegation_review_inference import (
     HandlerDelegationReviewInference,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+    ModelTransportResponse,
+)
 
 _ROUTE = "review_primary"
 
@@ -57,11 +64,26 @@ def _completion(body: dict[str, object]) -> httpx.Response:
     )
 
 
+@contextmanager
+def _reply(response: Any) -> Iterator[None]:
+    """Answer at the delegation node's transport with ``response``'s body."""
+
+    def _post(**_: Any) -> ModelTransportResponse:
+        return ModelTransportResponse(
+            status_code=200, json_body=response.json(), latency_ms=1
+        )
+
+    with (
+        patch.object(transport, "post_chat_completion", _post),
+        patch.object(transport, "get_served_model_ids", return_value=None),
+    ):
+        yield
+
+
 async def _infer_with(
     body: dict[str, object], temperature: float | None = 0.2
 ) -> ModelServedInferenceResult:
-    with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as post:
-        post.return_value = _completion(body)
+    with _reply(_completion(body)):
         return await _bridge().infer_with_provenance(
             model_key=_ROUTE,
             system_prompt="s",
@@ -122,8 +144,7 @@ async def test_partial_usage_reads_unknown_only_for_the_missing_field() -> None:
 
 @pytest.mark.asyncio
 async def test_infer_text_path_is_unchanged() -> None:
-    with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as post:
-        post.return_value = _completion({"choices": [{"message": {"content": "ok"}}]})
+    with _reply(_completion({"choices": [{"message": {"content": "ok"}}]})):
         text = await _bridge().infer(
             model_key=_ROUTE, system_prompt="s", user_prompt="u", timeout_seconds=5.0
         )

@@ -30,9 +30,7 @@ pytestmark = pytest.mark.unit
 
 _WAIT = "unrun_retry_wait_s"
 _TRIES = "unrun_max_tries"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 Read = tuple[str | None, str | None, tuple[ModelCheckResult, ...]]
 
 
@@ -109,7 +107,7 @@ class _Linear:
     def comment(self, ticket_id: str, body: str) -> None:
         return None
 
-    def set_done(self, ticket_id: str) -> None:
+    def set_done(self, ticket_id: str, judged: object = None) -> None:
         self.done.append(ticket_id)
 
 

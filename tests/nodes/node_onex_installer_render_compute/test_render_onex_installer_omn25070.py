@@ -13,10 +13,15 @@ invalid request.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
+import pty
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -223,3 +228,58 @@ def test_a_url_with_a_trailing_newline_is_refused(field: str) -> None:
     data[field] = data[field] + "\n"
     with pytest.raises(ValidationError):
         ModelOnexInstallerRequest.model_validate(data)
+
+
+_AT_A_TERMINAL = """
+import fcntl, os, signal, sys, termios
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("held", "call"), [("dd", "set_typed typed 32"), ("stty", "read_key")]
+)
+def test_ctrl_c_stops_a_menu_at_once(tmp_path: Path, held: str, call: str) -> None:
+    """OMN-26620 AC228. bash can lose a ctrl+c while it waits for a program in the
+    foreground that ends by itself, and a menu starts such programs five times a
+    second. Hold one open and interrupt bash alone: it must stop at once."""
+    request = ModelOnexInstallerRequest.model_validate_json(REQUEST_FILE.read_text())
+    text, called, _ = (
+        HandlerOnexInstallerRender().handle(request).script.rpartition('\nmain "$@"')
+    )
+    assert called
+    started = tmp_path / "started"
+    program = tmp_path / held
+    program.write_text(f'#!/bin/sh\n: >"{started}"\nexec sleep 20\n')
+    program.chmod(0o755)
+    script = tmp_path / "menu.sh"
+    script.write_text(
+        f"{text}\nset_look\nmake_tmp\ntrap cleanup EXIT\ntrap on_interrupt INT TERM HUP\n"
+        f'start_log\nPATH="{tmp_path}:$PATH"\n{call}\n'
+    )
+    screen, inside = pty.openpty()
+    run = subprocess.Popen(
+        [sys.executable, "-c", _AT_A_TERMINAL, "/bin/bash", str(script)],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "TERM": "xterm-256color"},
+        stdin=inside,
+        stdout=inside,
+        stderr=inside,
+        start_new_session=True,
+    )
+    os.close(inside)
+    try:
+        until = time.monotonic() + 15
+        while not started.exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        assert started.exists(), f"{held} was never started"
+        os.kill(run.pid, signal.SIGINT)
+        assert run.wait(timeout=10) == 130
+    finally:
+        # The held program is still there; it shares the group of bash.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(run.pid, signal.SIGKILL)
+        run.wait(5)
+        os.close(screen)

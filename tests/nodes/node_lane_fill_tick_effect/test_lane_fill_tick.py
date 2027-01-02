@@ -42,6 +42,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
     ModelLaneFillTickRequest,
+    ModelLaneFillTickResult,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     Placer,
@@ -586,3 +587,53 @@ def test_the_pass_writes_when_the_pods_wait_on_its_runners_must_end(
     )
     assert code == 0
     assert int(until.read_text()) == started + budget["deadline_s"] - budget["margin_s"]
+
+
+@pytest.mark.parametrize(
+    ("given", "floor", "code"),
+    [({"settings": None}, 30, 69), ({"settings": _settings()}, 50, 78)],
+    ids=["settings-absent", "bad-bounds"],
+)
+def test_a_refusal_before_a_ceiling_is_read_reports_no_ceiling(
+    tmp_path: Path,
+    given: dict[str, Any],
+    floor: int,
+    code: int,
+) -> None:
+    lab = _Lab(tmp_path, running=0, **given)
+    assert lab.run(floor=floor) == code
+    assert lab.kept()["ceiling"] is None
+
+
+def test_a_refusal_after_the_ceiling_is_read_reports_it(tmp_path: Path) -> None:
+    lab = _Lab(tmp_path, settings=_settings(ceiling=12), no_runner=True)
+    assert lab.run() == 69
+    assert lab.kept()["ceiling"] == 12
+
+
+def test_a_result_without_a_ceiling_field_is_refused_by_name() -> None:
+    with pytest.raises(ValueError, match="ceiling"):
+        ModelLaneFillTickResult.model_validate(
+            {
+                "min_lanes": 30,
+                "running": 0,
+                "room": 0,
+                "leased": 0,
+                "placed": 0,
+                "pending": 0,
+                "refusal": {"kind": "store-unavailable", "detail": "no answer"},
+            }
+        )
+
+
+def test_a_pass_that_was_not_refused_needs_a_ceiling() -> None:
+    with pytest.raises(ValueError, match="ceiling is absent"):
+        ModelLaneFillTickResult(
+            min_lanes=30,
+            ceiling=None,
+            running=0,
+            room=0,
+            leased=0,
+            placed=0,
+            pending=0,
+        )

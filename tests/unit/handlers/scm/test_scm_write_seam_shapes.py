@@ -100,6 +100,7 @@ _REQUEST_FIELDS = frozenset(
         "title",
         "variable_name",
         "workflow",
+        "writer_app_only",
     }
 )
 _COMPLETED_FIELDS = frozenset(
@@ -162,6 +163,7 @@ _FAILED_FIELDS = frozenset(
 )
 _REFUSAL_REASONS = frozenset(
     {
+        "ready_not_allowed",
         "claim_not_held",
         "contract_required",
         "credential_unavailable",

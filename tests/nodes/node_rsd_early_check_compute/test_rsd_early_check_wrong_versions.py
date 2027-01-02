@@ -150,14 +150,10 @@ def test_early_check_rendered_contract_follows_the_existing_rule(
     def _names_ac9(*_: object, **__: object) -> tuple[list[Any], SimpleNamespace]:
         return [], SimpleNamespace(unbound_criteria=("AC9",))
 
-    def _no_base(*_: object) -> None:
-        return None
-
     monkeypatch.setattr(ac_falsifier_checks, "derive_falsifier_items", _names_ac9)
-    monkeypatch.setattr(handover, "git_show", _no_base)
     with pytest.raises(NotReadyError) as refused:
         handover.HandlerRsdHandoverCheck()._static_contract_checks(
-            "OMN-1", SimpleNamespace(root=tmp_path), "c.yaml", "base-1"
+            "OMN-1", SimpleNamespace(root=tmp_path), "c.yaml", None
         )
     assert refused.value.item == "c.yaml:unbound:AC9"
     papers = _papers(rendered_contract=text)

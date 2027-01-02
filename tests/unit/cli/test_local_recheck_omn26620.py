@@ -121,6 +121,9 @@ def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
+    monkeypatch.setattr(
+        cli_tui, "who_and_how", lambda _node: ("person@example.test", "")
+    )
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
 
 
@@ -143,6 +146,9 @@ def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     package version now asks for one (OMN-25070 amendment 8): this machine's own is
     never read, so the page under test opens."""
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
+    monkeypatch.setattr(
+        cli_tui, "who_and_how", lambda _node: ("person@example.test", "")
+    )
 
 
 @pytest.fixture

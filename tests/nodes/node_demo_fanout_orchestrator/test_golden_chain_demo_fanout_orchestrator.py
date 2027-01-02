@@ -189,7 +189,7 @@ class TestHandlerBehavior:
         assert result.results[0].completion_tokens == 3
 
     @pytest.mark.asyncio
-    async def test_live_provider_missing_credentials_preflights(self) -> None:
+    async def test_live_provider_without_backend_preflights(self) -> None:
         # test-literal-ok: OMN-12743 — these are test-fixture values exercising
         # the preflight error path, not runtime defaults. The handler accepts
         # arbitrary caller-supplied model_id / endpoint_url from the request
@@ -217,5 +217,5 @@ class TestHandlerBehavior:
             ],
         )
 
-        with pytest.raises(RuntimeError, match="ONEX_DEMO_TEST_MISSING_KEY"):
+        with pytest.raises(RuntimeError, match="backend_id"):
             await handler.handle(req)

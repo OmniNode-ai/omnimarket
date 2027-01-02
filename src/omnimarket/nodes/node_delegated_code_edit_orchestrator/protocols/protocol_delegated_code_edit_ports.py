@@ -30,8 +30,22 @@ class LoopReceiptExistsError(RuntimeError):
     """A loop receipt already exists for this correlation id: a rerun is refused."""
 
 
+class DelegatePinUnresolvedError(ValueError):
+    """A pinned backend id names no backend a turn can be pinned to (OMN-20514)."""
+
+
 class DelegatePinViolationError(RuntimeError):
     """A turn was answered by a backend or host other than the pinned one (OMN-20514)."""
+
+    #: The call that left the pin, with the one it repeated, so the job's trace keeps both (OMN-28875).
+    reply: ModelTurnReply | None = None
+
+
+class DelegateCallLostError(RuntimeError):
+    """A delegate call was started and ended in an error instead of a reply (OMN-28875)."""
+
+    #: The lost call, with the one it repeated.
+    reply: ModelTurnReply | None = None
 
 
 class ResumeRefusedError(RuntimeError):
@@ -40,6 +54,14 @@ class ResumeRefusedError(RuntimeError):
 
 class WorkspacePathError(ValueError):
     """A path resolves outside the worktree, or names nothing readable."""
+
+
+class DiffReadError(RuntimeError):
+    """A git read behind ``diff`` failed; ``partial`` is what the other reads gave."""
+
+    def __init__(self, detail: str, partial: str) -> None:
+        super().__init__(detail)
+        self.partial = partial
 
 
 class ProtocolCodeJobEventPublisher(Protocol):
@@ -106,7 +128,12 @@ class ProtocolDelegatedCodeEditPorts(Protocol):
         response_contract: dict[str, object],
         turn: int,
     ) -> ModelTurnReply:
-        """One ``onex delegate`` run; the reply's actions are already parsed."""
+        """One ``onex delegate`` run; the reply's actions are already parsed.
+
+        An error after the run was started is raised as ``DelegateCallLostError`` with its reply, a run that
+        left its pin as ``DelegatePinViolationError``, or the job's trace misses that call. Any other error
+        says that no call was started.
+        """
         ...
 
     def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
@@ -123,6 +150,7 @@ class ProtocolDelegatedCodeEditPorts(Protocol):
 
 
 __all__ = [
+    "DelegateCallLostError",
     "DelegatePinViolationError",
     "LoopReceiptExistsError",
     "ProtocolCodeJobEventPublisher",

@@ -59,6 +59,7 @@ from tests.chains.chain_assert import (
     assert_error_chain,
     chain_obligation,
 )
+from tests.chains.delegation import _builders as b
 from tests.chains.delegation.obligations import load_obligations
 
 pytestmark = pytest.mark.unit
@@ -272,3 +273,21 @@ def test_every_chain_obligation_marker_names_a_walker_path() -> None:
 
     assert used_ids
     assert used_ids <= obligation_ids
+
+
+@pytest.mark.usefixtures("stub_provider_quota_reader")
+def test_a_command_delivered_twice_asks_the_model_once() -> None:
+    """The function loop relies on this: its redelivered command carries the same id (OMN-28637)."""
+    handler = HandlerDelegationWorkflow()
+    correlation_id = uuid4()
+    request = b.request(correlation_id)
+    decision = b.routing_decision(correlation_id, tier_name="local")
+
+    out = list(handler.handle_delegation_request(request))
+    out += handler.handle_delegation_request(request)
+    out += handler.handle_routing_decision(decision)
+    out += handler.handle_routing_decision(decision)
+    out += handler.handle_delegation_request(request)
+    out += handler.handle_routing_decision(decision)
+
+    assert [type(e).__name__ for e in out].count("ModelInferenceIntent") == 1

@@ -26,6 +26,9 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     EnumLandingCi,
     EnumLandingMergeState,
@@ -160,6 +163,7 @@ def _handler(
         sink=sink,
         publisher=pub,
         now=lambda: NOW,
+        lab_rule=load_head_lab_line_rule(),
     )
     return handler, sink, pub
 
@@ -205,9 +209,9 @@ def test_golden_open_prs_of_the_named_repository_are_written() -> None:
 
 
 def test_the_same_state_gives_the_same_tick() -> None:
-    assert map_watcher_state(_state(), _overlay()) == map_watcher_state(
-        _state(), _overlay()
-    )
+    assert map_watcher_state(
+        _state(), _overlay(), lab_rule=load_head_lab_line_rule()
+    ) == map_watcher_state(_state(), _overlay(), lab_rule=load_head_lab_line_rule())
 
 
 def test_error_a_stale_state_ends_in_the_failed_event_and_writes_nothing() -> None:

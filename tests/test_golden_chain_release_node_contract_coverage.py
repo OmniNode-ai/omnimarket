@@ -21,7 +21,6 @@ RELEASE_TOUCHED_NODES = (
     "node_contract_registry",
     "node_cross_cli_originator",
     "node_decompose_epic_orchestrator",
-    "node_delegation_ab_runner",
     "node_deployment_evidence_reducer",
     "node_dirty_canonical_sweep",
     "node_dispatch_queue_drainer",

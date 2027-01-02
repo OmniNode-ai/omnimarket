@@ -94,6 +94,18 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     on_daemon_thread,
     stop_and_reap_running,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
+    header_name,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_end import (
+    HandlerSetupCloudEnd,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
+    HandlerSetupSaveModels,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
+    HandlerSetupSettingsPage,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import (
     file_to_explain,
     files_of,
@@ -127,7 +139,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     TestedCatalog,
     ThemeStore,
     _find_attempts,
-    _header_account,
     _hosted,
     _last_json_object,
     _last_line,
@@ -167,6 +178,13 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice impor
 if TYPE_CHECKING:
     from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
     from omnimarket.handlers.update_record import Choice
+    from omnimarket.models.cloud_provider_sync.model_cloud_part import ModelCloudPart
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models import (
+        ModelSetupCloudKey,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_own_computer import (
+        ProtocolSetupOwnComputer,
+    )
     from omnimarket.nodes.node_onex_setup_effect.tui_restart import ModelKeptSession
 
 
@@ -196,6 +214,11 @@ class ProtocolSignIn(Protocol):
 class OnexApp(ToastApp):
     """What the onex TUI knows and does. Its pages know it by this class; ``OnexTui`` adds
     what opens them."""
+
+    settings_page: HandlerSetupSettingsPage
+    save_models: HandlerSetupSaveModels
+    cloud_end: HandlerSetupCloudEnd
+    own_computer: ProtocolSetupOwnComputer
 
     def watch_theme(self, name: str) -> None:
         """A theme change brings that theme's own choice of background."""
@@ -415,8 +438,11 @@ class OnexApp(ToastApp):
         self.desktop_notifications = NotificationStore.load()
         #: What reads and restores a removal; the real CLI's own stores only.
         self.removal_undo = RemovalUndo() if own_runner else None
-        #: The last removal: what was read, until when, what, delegation then.
-        self._undo: tuple[ModelRemovalSnapshot, float, str, bool] | None = None
+        #: The last removal: what was read, until when, what, delegation then, and how
+        #: its cloud part ended.
+        self._undo: (
+            tuple[ModelRemovalSnapshot, float, str, bool, ModelCloudPart] | None
+        ) = None
         #: The bottom line's words after a task: the key that copies its answer, and its
         #: run (OMN-26620 AC219). The task's own line has the model and the cost.
         self._last_run = ""
@@ -549,7 +575,9 @@ class OnexApp(ToastApp):
         """A quit, even during start-up, ends the start-up reads and every onex
         run still in flight, and waits (bounded) until each is reaped, so none
         outlives the app (OMN-26620 AC39). The runs are waited for, not the
-        tasks: a gather ends at its first cancelled read, before the others."""
+        tasks: a gather ends at its first cancelled read, before the others. A connection
+        to the cloud ends with onex (OMN-28703)."""
+        await self.own_computer.close()
         await stop_and_reap_running(
             read for read in (self._warming, self._dashboard_warm) if read is not None
         )
@@ -707,8 +735,17 @@ class OnexApp(ToastApp):
         states["settings"] = SectionState(str(self.theme).removeprefix("onex-"))
         return states
 
+    #: The signed-in name read last.
+    _named: str = ""
+
     def person(self) -> str:
-        return signed_in_name() or ""
+        """The signed-in name, "" when it cannot be read.
+
+        The saved name is of the environment chosen now: after a switch in another
+        window, the name stays with the badge until both change (OMN-27629 AC13)."""
+        if run_environment()[0] == self._environment[0]:
+            self._named = signed_in_name() or ""
+        return self._named
 
     def account_words(self) -> tuple[str, str]:
         """Who is signed in, for the right of the tab row, and its colour;
@@ -1001,6 +1038,7 @@ class OnexApp(ToastApp):
         self,
         snapshot: ModelRemovalSnapshot | None,
         what: str,
+        in_cloud: ModelCloudPart,
     ) -> bool:
         undo = self.removal_undo
         self._undo = None
@@ -1011,8 +1049,13 @@ class OnexApp(ToastApp):
         except Exception:
             _LOG.warning("the removal cannot be undone", exc_info=True)
             return False
-        until = _now() + tui_design().feedback.undo_seconds
-        self._undo = (snapshot, until, what, self.delegation_on)
+        self._undo = (
+            snapshot,
+            _now() + tui_design().feedback.undo_seconds,
+            what,
+            self.delegation_on,
+            in_cloud,
+        )
         return True
 
     def _emit(self, line: str) -> None:
@@ -1280,8 +1323,10 @@ class OnexApp(ToastApp):
             document = _last_json_object(out) or {}
             ok = not code and document.get("status") == "success"
             if ok:
-                done = words.note_started if name == "start" else words.note_stopped
-                self._toast(done, ok=True)
+                self._toast(
+                    words.note_started if name == "start" else words.note_stopped,
+                    ok=True,
+                )
             self._notify_desktop(
                 _say(f"notify_dashboard_{name}"), ok=ok, started=started
             )
@@ -1314,18 +1359,13 @@ class OnexApp(ToastApp):
 
     def _bigmark(self) -> Text:
         """The large wordmark."""
-        text = welcome_renderable(diagram=False)
-        return text
+        return welcome_renderable(diagram=False)
 
     def _who(self) -> Text:
         """The signed-in name at the top right, green; muted words when signed out.
         OMN-27629 C6: DEV or STAGING before it off prod, nothing on prod."""
         tone = "success" if self._status.signed_in else "muted"
-        shown = _header_account(self._status) or ""
-        if self._status.signed_in:
-            shown = signed_in_name() or shown
-        if len(shown) > _NAME_CELLS:
-            shown = _say("name_cut", shown=shown[: _NAME_CELLS - 1])
+        shown = header_name(self._status, self.person, _NAME_CELLS)
         who = Text(shown, style=_style(tone))
         badge = badge_for(self._environment[0])
         if not badge:
@@ -1364,6 +1404,10 @@ class OnexApp(ToastApp):
             running.cancel()
         else:
             self.set_timer(0.01, partial(self.cancel_task, running))
+
+    def kept_by_task(self) -> str | None:
+        """The environment the header names while a task runs; None with no task."""
+        return self._environment[0] if self.busy() else None
 
     def _draw_who(self) -> None:
         """Draw the name, unless the header is not there: starting or leaving."""
@@ -1995,11 +2039,16 @@ class OnexApp(ToastApp):
             return None
         if files:
             names = ", ".join(_printable(file.path) for file in files)
-            said = _say("files_go_along", files=names)
-            self._write(Text(said, style=_style("muted")))
+            self._write(
+                Text(_say("files_go_along", files=names), style=_style("muted"))
+            )
         if context.earlier:
-            said = _say("answers_go_along", count=len(context.earlier))
-            self._write(Text(said, style=_style("muted")))
+            self._write(
+                Text(
+                    _say("answers_go_along", count=len(context.earlier)),
+                    style=_style("muted"),
+                )
+            )
         elif whole.earlier:
             self._write(Text(_say("answer_left_out"), style=_style("warning")))
         return Sending(task, context, talk, follows)
@@ -2164,6 +2213,21 @@ class OnexApp(ToastApp):
         progress: Callable[[str], None] | None = None,
     ) -> Text | str | None:
         """Store each choice's models with `onex models add` (OMN-23413."""
+
+    @abstractmethod
+    async def offer_in_cloud(
+        self,
+        keys: Sequence[ModelSetupCloudKey],
+        progress: Callable[[str], None] | None,
+        on_its_way: Callable[[bool], None] | None = None,
+    ) -> tuple[Text, ...]:
+        """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16);
+        every page that saves one asks through here, and shows the lines it returns.
+        ``on_its_way`` is for an action that Esc may stop until the yes."""
+
+    @abstractmethod
+    async def computer_on_page(self) -> None:
+        """After a change of the providers, before a page closes (OMN-28737 AC10)."""
 
     @abstractmethod
     async def test_provider(self, provider: str, *, every: bool = False) -> Text:

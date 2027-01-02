@@ -39,11 +39,8 @@ class InMemoryHostDiskRows:
             held = self._rows.get(read.host_name)
             if held is not None and read.read_at <= held.read_at:
                 return
-            self._rows[read.host_name] = ModelHostDiskHostReading(
-                host_name=read.host_name,
-                read_at=read.read_at,
-                volumes=read.volumes,
-                classes=read.classes,
+            self._rows[read.host_name] = ModelHostDiskHostReading.model_validate(
+                read, from_attributes=True
             )
             self._rows.move_to_end(read.host_name)
             while len(self._rows) > self._max_hosts:
@@ -60,6 +57,8 @@ class OpenRun:
 
     run: ModelHostDiskRunCompleted
     deadline_at: datetime
+    #: Where a failed pass alarms when the run closes.
+    alarm_channel: str
     outcomes: dict[str, ModelHostDiskCommandOutcome] = field(default_factory=dict)
 
     def waiting_for(self) -> tuple[ModelHostDiskEvictRequested, ...]:

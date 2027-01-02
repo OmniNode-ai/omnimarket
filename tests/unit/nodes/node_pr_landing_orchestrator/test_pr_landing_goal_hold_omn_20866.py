@@ -32,6 +32,9 @@ from omnimarket.models.goal_scope_admission import (
 from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
     HandlerGoalScopeAdmission,
 )
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubOperation,
     ModelGithubCheckRunFact,
@@ -148,6 +151,7 @@ def _produce(
         publisher=publisher,
         now=lambda: tick + timedelta(seconds=1),
         goal_admission=_Goal() if goal is None else goal,
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=uuid4()))
     return [
         event.model_dump(mode="json")
@@ -321,13 +325,13 @@ async def test_enforce_goal_with_no_fact_nothing_is_armed() -> None:
 
 async def test_enforce_goal_a_fact_older_than_its_bound_is_refused() -> None:
     emitted = await _Lander(LISTED).green(_produce(LISTED, minutes=-20))
-    assert "older than" in _assert_withheld(emitted, "goal_unknown")
+    assert "goal_unknown: too_old" in _assert_withheld(emitted, "goal_unknown")
 
 
 async def test_enforce_goal_a_fact_of_another_head_is_refused() -> None:
     (payload,) = _produce(LISTED)
     emitted = await _Lander(LISTED).green([payload | {"head_sha": "9" * 40}])
-    assert "another head" in _assert_withheld(emitted, "goal_unknown")
+    assert "goal_unknown: other_head" in _assert_withheld(emitted, "goal_unknown")
 
 
 @pytest.mark.parametrize(

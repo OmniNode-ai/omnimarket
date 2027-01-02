@@ -158,6 +158,22 @@ DELEGATION_VIEW_REPLACE_STEPS: tuple[tuple[str, tuple[str, str], str], ...] = (
         ),
         "served the third weekly figure, the runs that ended with Claude",
     ),
+    (
+        "omn26688_model_routing_recorded_price",
+        (
+            "projection_delegation_model_routing",
+            "sqlite/delegation_model_routing_view_v9.sql",
+        ),
+        "priced a tier model's run at its stored cost when it recorded where its price came from",
+    ),
+    (
+        "omn26688_model_routing_other_model_answered",
+        (
+            "projection_delegation_model_routing",
+            "sqlite/delegation_model_routing_view_v10.sql",
+        ),
+        "left a tier model's run unpriced when another model than the one asked answered it",
+    ),
 )
 
 # OMN-26623: the weekly delegation-quality view reads these delegation_events columns,
