@@ -9767,6 +9767,7 @@
         "node_criterion_reading_publish_effect",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",
+        "node_delegated_code_edit_orchestrator",
         "node_delegated_test_loop_orchestrator",
         "node_delegation_backend_results_effect",
         "node_delegation_check_probe_effect",
