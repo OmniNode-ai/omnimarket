@@ -187,7 +187,9 @@ def test_a_failed_worker_keeps_its_cause_and_names_the_write(lab: Lab) -> None:
 
 def test_a_worker_ended_by_a_signal_keeps_the_signal(lab: Lab) -> None:
     lab.fenced_host()
-    done, record = lab.guard('echo x > "$OUT/new"; kill -KILL $$')
+    # from a file: a systemd-run that replaces ``$`` words hands the shell ``$`` for ``$$``, as on the hosted runner
+    (lab.run / "case.sh").write_text('echo x > "$OUT/new"; kill -KILL $$\n')
+    done, record = lab.guard("exec sh case.sh")
 
     # The hosted verifier keeps only the first line of a failed assertion: everything read goes on one line.
     cause = record.cause if record is not None else None
