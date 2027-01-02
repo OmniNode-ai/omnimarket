@@ -196,6 +196,25 @@ async def test_an_expired_newer_key_still_holds_the_route(driver: str) -> None:
 
 @pytest.mark.integration
 @_DRIVERS
+@pytest.mark.parametrize(
+    "newer",
+    [{"bound_host": "h200"}, {"workspace_id": "wrkspc_new"}],
+    ids=["l17-bound", "l19-workspace"],
+)
+async def test_a_late_older_save_leaves_a_newer_bound_or_workspace_key_its_route(
+    newer: dict[str, str], driver: str
+) -> None:
+    async with _provisioned_runner() as (runner, conn, schema):
+        send = _sender(runner, schema, driver)
+        await send(TOPIC_REGISTERED, _save("new", 2, **newer))
+        await send(TOPIC_REGISTERED, _OLD)
+        assert await _route(conn) == ("new", _NEW_URL, ["new-model"])
+        # The older key keeps its own models for the case of an undone save.
+        assert await _key(conn, "old") == (1, ["old-model"])
+
+
+@pytest.mark.integration
+@_DRIVERS
 async def test_a_company_without_a_route_gets_the_older_one(driver: str) -> None:
     async with _provisioned_runner() as (runner, conn, schema):
         send = _sender(runner, schema, driver)

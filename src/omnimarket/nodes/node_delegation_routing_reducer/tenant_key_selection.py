@@ -309,14 +309,15 @@ def _newest_per_name(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     return kept
 
 
-def _key_slot(row: dict[str, object]) -> tuple[str, str, str]:
-    """The slot a key fills (OMN-26992 AC16): sub-tenant, member and slot name.
+def _key_slot(row: dict[str, object]) -> tuple[str, str]:
+    """The slot a key fills (OMN-26992 AC16): member and slot name.
 
-    The tenant and provider are already fixed by the catalog read. A row saved
-    before slots existed has none recorded and belongs to the beta slot.
+    The tenant and provider are already fixed by the catalog read. A company has
+    one current key per provider, as in the key API: the workspace is a property
+    of the key, so a newer key with another workspace replaces the older one. A
+    row saved before slots existed has none recorded and belongs to the beta slot.
     """
     return (
-        str(row.get("workspace_id") or ""),
         str(row.get("member_id") or ""),
         str(row.get("key_slot") or BETA_KEY_SLOT),
     )
@@ -356,7 +357,7 @@ def _newest_revision_per_slot(rows: list[dict[str, object]]) -> list[dict[str, o
     in a slot that has one, only those saved after its winner stay, so a writer
     rollback never hides the customer's newest key.
     """
-    winners: dict[tuple[str, str, str], tuple[int, datetime | None]] = {}
+    winners: dict[tuple[str, str], tuple[int, datetime | None]] = {}
     for row in rows:
         revision = _winner_revision(row)
         if revision is None or not row.get("api_key_ref"):
