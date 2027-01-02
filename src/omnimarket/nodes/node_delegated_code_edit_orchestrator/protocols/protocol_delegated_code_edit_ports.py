@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from omnimarket.models.model_code_job_diff_facts import DiffFacts
 from omnimarket.models.model_code_job_event import ModelCodeJobPlanned
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegated_code_edit import (
     ModelCheckResult,
@@ -54,6 +55,12 @@ class ResumeRefusedError(RuntimeError):
 
 class WorkspacePathError(ValueError):
     """A path resolves outside the worktree, or names nothing readable."""
+
+
+class DiffReading(str):
+    """Git diff text with path evidence supplied by the worktree reader."""
+
+    facts: DiffFacts
 
 
 class DiffReadError(RuntimeError):

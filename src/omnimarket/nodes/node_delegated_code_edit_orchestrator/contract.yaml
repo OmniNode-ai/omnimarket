@@ -80,6 +80,14 @@ handler_routing:
       handler:
         name: "HandlerDelegatePin"
         module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_pin"
+    - operation: "read_worktree_diff"
+      handler:
+        name: "HandlerReadWorktreeDiff"
+        module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_read_worktree_diff"
+    - operation: "diff_evidence"
+      handler:
+        name: "HandlerDiffEvidence"
+        module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_diff_evidence"
 descriptor:
   node_archetype: orchestrator
   purity: effectful

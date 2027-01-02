@@ -14,6 +14,7 @@ from typing import Any, cast
 import jsonschema
 import pytest
 
+from omnimarket.models.model_code_job_diff_facts import DiffFacts
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     MAX_ERROR_CHARS,
     RESPONSE_CONTRACT,
@@ -40,6 +41,9 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
     MAX_BULK_FILES,
     MAX_OBSERVATION_BYTES,
     MAX_WRITE_BYTES,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
+    DiffReading,
 )
 
 pytestmark = pytest.mark.unit
@@ -180,7 +184,14 @@ class FakePorts:
         changed = sorted(set(self.writes)) or (
             ["src/m.py"] if self.preexisting_diff else []
         )
-        return "".join(f"--- a/{p}\n+++ b/{p}\n@@\n" for p in changed)
+        reading = DiffReading("".join(f"--- a/{p}\n+++ b/{p}\n@@\n" for p in changed))
+        reading.facts = DiffFacts(
+            tracked_paths=tuple(changed),
+            added_paths=(),
+            reads_complete=True,
+            bytes_omitted=False,
+        )
+        return reading
 
     def score(
         self, request: ModelDelegatedCodeEditRequest, transcript: dict[str, object]
