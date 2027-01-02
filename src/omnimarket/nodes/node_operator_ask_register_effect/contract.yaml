@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Operator Ask Register Effect (OMN-27725)
+#
+# The writer seam of the operator ask register. The request carries typed person-held rows (the compute node's
+# ModelOperatorAskRow) and the ledger rows as text. It runs node_operator_ask_register_compute's handler unchanged,
+# one row at a time, and for each ASK and RE_ASK appends one ledger MSG to=operator (question=, row_id=, id=,
+# asked_at=, due_at=) through the ledger's bus append, once per ask (the request id derives from the row and its ask
+# id, so a resend or a stale ledger appends nothing twice). It answers one owner-cell text per row.
+#
+# The append goes through the repository's bus append command (omnimarket.handlers.ledger_append_via_node); a failed
+# append answers error for that row, never silence.
+name: node_operator_ask_register_effect
+node_type: EFFECT_GENERIC
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+description: "Append one dated operator ask row per ASK and RE_ASK and answer each person-held row's owner-cell text."
+input_model:
+  name: ModelOperatorAskWriteRequest
+  module: omnimarket.nodes.node_operator_ask_register_effect.models.model_operator_ask_write
+  description: "Typed person-held rows, the ledger rows as text, parking ruling stamps and now."
+output_model:
+  name: ModelOperatorAskWriteResult
+  module: omnimarket.nodes.node_operator_ask_register_effect.models.model_operator_ask_write
+  description: "One row per request row: action, owner-cell text, ask id, asked_at, due_at, appended."
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 90000
+  runtime_profiles:
+    - effects
+runtime_profiles:
+  - effects
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - operation: operator_ask_register.write
+      message_category: command
+      handler:
+        name: HandlerOperatorAskRegisterWrite
+        module: omnimarket.nodes.node_operator_ask_register_effect.handlers.handler_operator_ask_register_write
+      event_model:
+        name: ModelOperatorAskWriteRequest
+        module: omnimarket.nodes.node_operator_ask_register_effect.models.model_operator_ask_write
+      topic: onex.cmd.omnimarket.operator-ask-write-requested.v1
+      description: "Decide each row with the ask register, append one MSG per ASK and RE_ASK, answer each row's owner-cell text."
+# The request's defaults.
+config:
+  operator_ask_register_write:
+    reask_hours: 24
+    append_timeout_s: 60
+# OMN-27725 AC6, the hourly refresh calling this node, adds the caller this command topic lacks.
+caller_owed:
+  ticket: OMN-27725
+  criterion: AC6
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.operator-ask-write-requested.v1
+  on_demand:
+    command: uv run onex run-node node_operator_ask_register_effect --input <request.json>, which appends the operator ask rows and prints one owner-cell text per row
+    owner: OmniNode Platform Team
+event_bus:
+  version: {major: 1, minor: 0, patch: 0}
+  subscribe_topics:
+    - onex.cmd.omnimarket.operator-ask-write-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.operator-ask-written.v1
+terminal_event: onex.evt.omnimarket.operator-ask-written.v1
+published_events:
+  - event_type: OperatorAskRegisterWritten
+    topic: onex.evt.omnimarket.operator-ask-written.v1
+    description: "The owner-cell text, ask id and due time of every person-held row."
+externally_consumed_topics:
+  - onex.evt.omnimarket.operator-ask-written.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.operator-ask-write-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.operator-ask-write-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.operator-ask-written.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.operator-ask-written.v1, operation: DESCRIBE}
+metadata:
+  transport_type: kafka
+  description: "Operator ask rows through the ledger's bus append"
+  author: OmniNode Team
+  created: "2026-12-18"
+  related_tickets: [OMN-27725]
