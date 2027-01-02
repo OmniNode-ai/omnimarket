@@ -26,6 +26,7 @@
 #   unit_environment environment the installed unit carries (the routes' variables)
 #   two_backend      optional: the piece whose row also carries the count of effects not yet on both
 #                    backends, and the variable that holds the path of the core validator's report
+# Piece 6 reads the newest ledger-durability row written by node_host_reading_effect, drill rows excluded.
 ledger_read:
   route: file
   path_env: EXAMPLE_LEDGER_FILE
@@ -58,20 +59,25 @@ pieces:
 - piece: 6
   name: ledger
   readable_today: true
-  basis: daily-parity-receipt
+  basis: hourly-durability-probe
   sources:
-  - source_id: parity
+  - source_id: durability
     row_type: STATUS
-    lane: work-ledger-parity
+    lane: host-reading
+    cells:
+      src: host-reading
+      probe: ledger-durability
+      drill: 'no'
     mode: newest
     pass_when:
-    - cell: missing
+    - cell: verdict
       op: eq
-      value: '0'
-    - cell: unexplained
+      value: WORKING
+    unknown_when:
+    - cell: verdict
       op: eq
-      value: '0'
-    max_age_seconds: 129600
+      value: UNKNOWN
+    max_age_seconds: 7200
   injected_fault: an append returns with no durable row
 - piece: 9
   name: landing
