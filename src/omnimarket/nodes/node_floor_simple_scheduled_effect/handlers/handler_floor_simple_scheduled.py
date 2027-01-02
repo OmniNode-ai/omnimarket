@@ -80,6 +80,12 @@ class UnreadFloorReadings:
     async def read(
         self, now: datetime, overlay: ModelFloorSimpleOverlay
     ) -> ModelFloorSimpleInput:
+        return self.unread(now, overlay)
+
+    def unread(
+        self, now: datetime, overlay: ModelFloorSimpleOverlay
+    ) -> ModelFloorSimpleInput:
+        """The same input with no event loop needed."""
         return ModelFloorSimpleInput(
             now=now,
             overlay=overlay,

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 
 from omnimarket.models.floor_17a import ModelFloorSimpleOverlay
@@ -32,7 +31,7 @@ def floor_overlay() -> ModelFloorSimpleOverlay:
 
 def document_event(computed_at: datetime) -> ModelFloorSimpleDocumentEvent:
     document = HandlerFloorSimple().handle(
-        asyncio.run(UnreadFloorReadings().read(computed_at, floor_overlay()))
+        UnreadFloorReadings().unread(computed_at, floor_overlay())
     )
     return ModelFloorSimpleDocumentEvent(
         computed_at=computed_at, document=document, tick_id="tick-fixture"
