@@ -29,6 +29,7 @@ from omnimarket.github_landing.github_landing_requests import (
     pull_request_request,
     rerun_failed_jobs_request,
     update_branch_request,
+    workflow_run_request,
 )
 from omnimarket.github_landing.github_landing_transport import (
     GithubLandingTransportError,
@@ -51,6 +52,8 @@ pytestmark = pytest.mark.unit
 _SRC = Path(__file__).resolve().parents[3] / "src" / "omnimarket"
 _REPO = "OmniNode-ai/omnimarket"
 _HEAD = "c5dea513fd94a0e940938f13a798c685ab7a88cb"
+_LIVE_HEAD = "69f71f4ea7170a07b23855e1ad7c5d107cd1fdfb"
+_BRANCH = "omn-23013-commitment-due-successor-list"
 _TOKEN = "test-token-value-not-real"  # local-path-ok: fake credential
 
 
@@ -86,13 +89,48 @@ def _install(monkeypatch: pytest.MonkeyPatch, script: _Script) -> None:
 
 
 def test_rerun_sends_the_shared_rerun_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    script = _Script([_ok(201, None)])
+    # OMN-28986: the re-run reads the run and the branch tip through the same
+    # builders first, and sends the POST only when the run is on the live head.
+    script = _Script(
+        [
+            _ok(200, {"head_sha": _HEAD, "head_branch": _BRANCH}),
+            _ok(200, {"object": {"sha": _HEAD}}),
+            _ok(201, None),
+        ]
+    )
     _install(monkeypatch, script)
     assert HandlerCiRerunEffect()._rerun_sync("36278000979", _REPO, _TOKEN) == (
         True,
         None,
     )
-    assert script.sent == [rerun_failed_jobs_request(_REPO, 36278000979)]
+    assert script.sent == [
+        workflow_run_request(_REPO, 36278000979),
+        git_ref_request(_REPO, _BRANCH),
+        rerun_failed_jobs_request(_REPO, 36278000979),
+    ]
+
+
+def test_rerun_on_a_superseded_head_sends_no_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run is on an older head, so the POST that would evict the live run is
+    never sent (OMN-28986)."""
+    script = _Script(
+        [
+            _ok(200, {"head_sha": _HEAD, "head_branch": _BRANCH}),
+            _ok(200, {"object": {"sha": _LIVE_HEAD}}),
+        ]
+    )
+    _install(monkeypatch, script)
+    triggered, error = HandlerCiRerunEffect()._rerun_sync("36278000979", _REPO, _TOKEN)
+
+    assert triggered is False
+    assert error is not None
+    assert _LIVE_HEAD in error
+    assert script.sent == [
+        workflow_run_request(_REPO, 36278000979),
+        git_ref_request(_REPO, _BRANCH),
+    ]
 
 
 def test_rerun_reports_githubs_message(monkeypatch: pytest.MonkeyPatch) -> None:
