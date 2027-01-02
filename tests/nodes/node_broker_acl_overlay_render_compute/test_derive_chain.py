@@ -137,7 +137,7 @@ async def test_golden_chain_derives_sorted_rows_from_the_contract_topics(
     over_bus = await _over_bus(request)
     assert over_bus == HandlerBrokerAclDerive().handle(request)
     assert over_bus.status == "derived"
-    assert over_bus.contract_topics == 2
+    assert over_bus.contract_topics == 4, "command, event and two dead letter topics"
     assert over_bus.uncovered_topics == ()
     got = [
         (r.resource_type.value, r.pattern.value, r.name, r.operation.value)
@@ -152,8 +152,8 @@ async def test_golden_chain_derives_sorted_rows_from_the_contract_topics(
         "local.omnimarket.node_alpha_effect.consume.v1.",
         "READ",
     ) in got
-    assert over_bus.derived_rows == len(over_bus.rows) == 6, (
-        "falsifier: 2 publish ops + 2 subscribe ops + 2 group ops"
+    assert over_bus.derived_rows == len(over_bus.rows) == 10, (
+        "falsifier: 2 publish ops + 2 subscribe ops + 2 group ops + 2 ops on each of 2 dead letter topics"
     )
     assert all(r.principal == "User:alpha-login" for r in over_bus.rows)
 
@@ -171,7 +171,7 @@ def test_a_new_topic_with_no_row_fails_the_render_check(tmp_path: Path) -> None:
     assert result.status == "refused"
     assert result.uncovered_topics == ("onex.cmd.omnimarket.beta-requested.v1",)
     assert [f.code for f in result.findings] == [_CODES.TOPIC_WITHOUT_ROW]
-    assert len(result.rows) == 6, (
+    assert len(result.rows) == 10, (
         "alpha's rows are still derived: only the check is refused"
     )
 
@@ -251,7 +251,7 @@ def test_load_topic_uses_is_deterministic_and_names_a_broken_contract(
     _write_contract(tmp_path, "node_a_effect", [CMD], [])
     first = load_topic_uses(tmp_path)
     assert first == load_topic_uses(tmp_path)
-    assert [u.node for u in first] == [
+    assert [u.node for u in first if not u.dead_letter] == [
         "node_a_effect",
         "node_b_effect",
         "node_b_effect",
@@ -307,7 +307,7 @@ def test_injected_break_operations_and_group_prefix_are_the_contracts_not_the_ha
         tmp_path, _principals(("User:alpha-login", ("node_alpha_effect",)))
     )
     handler = HandlerBrokerAclDerive()
-    assert handler.handle(request).derived_rows == 6
+    assert handler.handle(request).derived_rows == 10
     broken = {
         **contract_config(),
         "derive_publish_operations": ["WRITE"],
@@ -315,5 +315,33 @@ def test_injected_break_operations_and_group_prefix_are_the_contracts_not_the_ha
     }
     monkeypatch.setattr(module, "contract_config", lambda: broken)
     changed = handler.handle(request)
-    assert changed.derived_rows == 5
+    assert changed.derived_rows == 7
     assert any(r.name == "x.node_alpha_effect." for r in changed.rows)
+
+
+def test_a_subscribing_principal_is_derived_a_write_on_its_dead_letter_topics(
+    tmp_path: Path,
+) -> None:
+    """The subscriber's login holds WRITE and DESCRIBE on its declared and platform dead letter topics; a node that only
+    publishes gets none."""
+    _fixture(tmp_path)
+    _write_contract(tmp_path, "node_sink_effect", [], [EVT])
+    result = HandlerBrokerAclDerive().handle(
+        _request(
+            tmp_path,
+            _principals(
+                ("User:consumer", ("node_alpha_effect",)),
+                ("User:producer", ("node_sink_effect",)),
+            ),
+        )
+    )
+    dead_letter = {
+        (row.principal, row.name, row.operation.value)
+        for row in result.rows
+        if row.name.startswith("onex.dlq.")
+    }
+    assert dead_letter == {
+        ("User:consumer", f"onex.dlq.omnibase-infra.{category}.v1", operation)
+        for category in ("commands", "intents")
+        for operation in ("WRITE", "DESCRIBE")
+    }

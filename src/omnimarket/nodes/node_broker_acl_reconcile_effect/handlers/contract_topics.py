@@ -5,6 +5,7 @@
 The reconcile effect owns the file read; the derive handler of the render node stays pure and takes the topics on its request.
 """
 
+from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from omnimarket.models.broker_acl import (
 _KEYS = (
     ("subscribe_topics", EnumTopicDirection.SUBSCRIBE),
     ("publish_topics", EnumTopicDirection.PUBLISH),
+    ("dlq_topics", EnumTopicDirection.PUBLISH),
 )
 
 
@@ -27,7 +29,8 @@ def parse_topic_uses(text: str) -> tuple[ModelContractTopicUse, ...]:
 
     The first subscribe topic is the node's primary command topic (the one an `onex run-node` request is sent to) and the
     contract's top-level `terminal_event`, when it is among the publish topics, the terminal topic; a terminal_event the
-    publish topics do not carry is still a use of its own, so a caller's rows follow from the contract alone.
+    publish topics do not carry is still a use of its own, so a caller's rows follow from the contract alone. A declared
+    dlq_topics entry is a publish use marked dead_letter; the derive handler keeps it only for a node that subscribes.
     """
     loaded = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     if not isinstance(loaded, dict):
@@ -60,8 +63,9 @@ def parse_topic_uses(text: str) -> tuple[ModelContractTopicUse, ...]:
             topic=topic,
             direction=EnumTopicDirection.PUBLISH,
             terminal=topic == terminal,
+            dead_letter=topic not in topics["publish_topics"],
         )
-        for topic in topics["publish_topics"]
+        for topic in topics["publish_topics"] + topics["dlq_topics"]
     )
     if terminal is not None and terminal not in topics["publish_topics"]:
         uses.append(
@@ -76,21 +80,29 @@ def parse_topic_uses(text: str) -> tuple[ModelContractTopicUse, ...]:
     return tuple(uses)
 
 
-def load_topic_uses(
-    nodes_root: Path | None = None,
-) -> tuple[ModelContractTopicUse, ...]:
-    """Every (node, topic, direction) of every contract under the root, sorted; a contract that does not parse raises with its path."""
+def _each_contract[T](
+    nodes_root: Path | None, parse: Callable[[str], tuple[T, ...]]
+) -> list[T]:
+    """What `parse` reads from every contract under the root; a contract that does not parse raises with its path."""
     root = (
         nodes_root
         if nodes_root is not None
         else Path(str(resources.files("omnimarket.nodes")))
     )
-    uses: set[ModelContractTopicUse] = set()
+    found: list[T] = []
     for path in sorted(root.rglob("contract.yaml")):
         try:
-            uses.update(parse_topic_uses(path.read_text(encoding="utf-8")))
+            found.extend(parse(path.read_text(encoding="utf-8")))
         except (ValueError, OSError, yaml.YAMLError) as error:
             raise ValueError(f"{path}: {error}") from error
+    return found
+
+
+def load_topic_uses(
+    nodes_root: Path | None = None,
+) -> tuple[ModelContractTopicUse, ...]:
+    """Every (node, topic, direction) of every contract under the root, sorted."""
+    uses = set(_each_contract(nodes_root, parse_topic_uses))
     return tuple(sorted(uses, key=lambda u: (u.node, u.direction.value, u.topic)))
 
 
@@ -121,16 +133,5 @@ def parse_write_moves(text: str) -> tuple[ModelBrokerAclWriteMove, ...]:
 def load_write_moves(
     nodes_root: Path | None = None,
 ) -> tuple[ModelBrokerAclWriteMove, ...]:
-    """Every declared move of every contract under the root; a contract that does not parse raises with its path."""
-    root = (
-        nodes_root
-        if nodes_root is not None
-        else Path(str(resources.files("omnimarket.nodes")))
-    )
-    moves: list[ModelBrokerAclWriteMove] = []
-    for path in sorted(root.rglob("contract.yaml")):
-        try:
-            moves.extend(parse_write_moves(path.read_text(encoding="utf-8")))
-        except (ValueError, OSError, yaml.YAMLError) as error:
-            raise ValueError(f"{path}: {error}") from error
-    return tuple(moves)
+    """Every declared move of every contract under the root."""
+    return tuple(_each_contract(nodes_root, parse_write_moves))

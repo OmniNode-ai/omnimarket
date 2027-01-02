@@ -22,10 +22,14 @@ from omnimarket.models.broker_acl import (
     EnumBrokerAclFindingCode,
     ModelBrokerAclDeriveRequest,
     ModelBrokerAclPrincipalsOverlay,
+    ModelBrokerAclRow,
     ModelNodeRole,
 )
 from omnimarket.nodes.node_broker_acl_overlay_render_compute.handlers.handler_broker_acl_derive import (
     HandlerBrokerAclDerive,
+)
+from omnimarket.nodes.node_broker_acl_overlay_render_compute.handlers.handler_broker_acl_overlay_render import (
+    with_dead_letter_uses,
 )
 from omnimarket.nodes.node_broker_acl_reconcile_effect.handlers.contract_topics import (
     load_topic_uses,
@@ -72,8 +76,27 @@ def _overlay(**sections: object) -> ModelBrokerAclPrincipalsOverlay:
     )
 
 
+def _runner_dead_letter_rows(root: Path) -> tuple[ModelBrokerAclRow, ...]:
+    """A caller consumes nothing: the dead letter rows of the node it calls are its runner's, declared here."""
+    return tuple(
+        ModelBrokerAclRow(
+            principal="User:runner-login",
+            resource_type="TOPIC",
+            pattern="LITERAL",
+            name=use.topic,
+            operation="WRITE",
+        )
+        for use in with_dead_letter_uses(load_topic_uses(root))
+        if use.dead_letter
+    )
+
+
 def _derive(
-    root: Path, overlay: ModelBrokerAclPrincipalsOverlay, only_node: str | None = None
+    root: Path,
+    overlay: ModelBrokerAclPrincipalsOverlay,
+    only_node: str | None = None,
+    *,
+    declared: bool = True,
 ):
     return HandlerBrokerAclDerive().handle(
         ModelBrokerAclDeriveRequest(
@@ -81,6 +104,7 @@ def _derive(
             topic_uses=load_topic_uses(root),
             principals=overlay,
             only_node=only_node,
+            declared_rows=_runner_dead_letter_rows(root) if declared else (),
         )
     )
 
@@ -250,3 +274,21 @@ def test_a_called_node_whose_terminal_is_not_an_event_topic_refuses(
     derived = _derive(tmp_path, _overlay(roles=[_role(calls=["node_alpha_effect"])]))
     assert derived.status == "derived"
     assert derived.findings == ()
+
+
+def test_a_caller_is_derived_no_dead_letter_row_and_the_unrun_nodes_is_listed(
+    tmp_path: Path,
+) -> None:
+    """A caller holds no write on the dead letter topics; with no runner and no declared row the check lists them."""
+    _fixture(tmp_path)
+    result = _derive(
+        tmp_path,
+        _overlay(roles=[_role(calls=["node_alpha_effect"])]),
+        declared=False,
+    )
+    assert not any(r.name.startswith("onex.dlq.") for r in result.rows)
+    assert result.uncovered_topics == (
+        "onex.dlq.omnibase-infra.commands.v1",
+        "onex.dlq.omnibase-infra.intents.v1",
+    )
+    assert {f.code for f in result.findings} == {_CODES.TOPIC_WITHOUT_ROW}

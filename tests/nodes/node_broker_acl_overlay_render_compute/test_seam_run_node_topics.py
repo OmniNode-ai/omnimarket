@@ -28,9 +28,13 @@ from omnimarket.models.broker_acl import (
     EnumBrokerAclFindingCode,
     ModelBrokerAclDeriveRequest,
     ModelBrokerAclPrincipalsOverlay,
+    ModelBrokerAclRow,
 )
 from omnimarket.nodes.node_broker_acl_overlay_render_compute.handlers.handler_broker_acl_derive import (
     HandlerBrokerAclDerive,
+)
+from omnimarket.nodes.node_broker_acl_overlay_render_compute.handlers.handler_broker_acl_overlay_render import (
+    with_dead_letter_uses,
 )
 from omnimarket.nodes.node_broker_acl_reconcile_effect.handlers.contract_topics import (
     load_topic_uses,
@@ -76,11 +80,26 @@ def _overlay(calls: tuple[str, ...]) -> ModelBrokerAclPrincipalsOverlay:
 
 
 def _derive(root: Path | None, calls: tuple[str, ...], only_node: str | None = None):
-    """root None reads the packaged contracts; the rows of one calls role over those uses."""
+    """root None reads the packaged contracts; the rows of one calls role over those uses.
+
+    A caller consumes nothing: the dead letter rows of the node it calls are its runner's, declared here.
+    """
+    uses = load_topic_uses(root)
     return HandlerBrokerAclDerive().handle(
         ModelBrokerAclDeriveRequest(
             scope="broker_acl_principals",
-            topic_uses=load_topic_uses(root),
+            declared_rows=tuple(
+                ModelBrokerAclRow(
+                    principal="User:runner-login",
+                    resource_type="TOPIC",
+                    pattern="LITERAL",
+                    name=use.topic,
+                    operation="WRITE",
+                )
+                for use in with_dead_letter_uses(uses)
+                if use.dead_letter
+            ),
+            topic_uses=uses,
             principals=_overlay(calls),
             only_node=only_node,
         )

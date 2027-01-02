@@ -138,14 +138,17 @@ async def test_golden_chain_covered_over_the_bus() -> None:
 
 
 async def test_error_chain_uncovered_use_refuses_over_the_bus() -> None:
-    """An added use with no declared row answers refused, naming node, direction and topic, on the same terminal topic."""
+    """An added use with no declared row answers refused, naming node, direction and topic, on the same terminal topic;
+    a subscriber's platform dead letter topics are named with it."""
     request = _request((_use("node_alpha_effect", CMD, "subscribe"),))
     result = await _over_bus(request)
     assert result.status == "refused"
     assert [(f.code, f.detail) for f in result.findings] == [
-        (
-            _CODES.TOPIC_OPERATION_WITHOUT_ROW,
-            f"node_alpha_effect subscribe: {CMD}",
+        (_CODES.TOPIC_OPERATION_WITHOUT_ROW, f"node_alpha_effect {use}")
+        for use in (
+            "publish: onex.dlq.omnibase-infra.commands.v1",
+            "publish: onex.dlq.omnibase-infra.intents.v1",
+            f"subscribe: {CMD}",
         )
     ]
 
@@ -258,9 +261,9 @@ def test_the_base_side_reads_the_contracts_of_a_revision(tmp_path: Path) -> None
     root = _repo(tmp_path)
     _write_node(root, "node_old_effect", [CMD], [EVT])
     uses = load_topic_uses_at_ref(root, "base", NODES_DIR)
-    assert [(u.node, u.topic, u.direction.value) for u in uses] == [
-        ("node_old_effect", CMD, "subscribe")
-    ]
+    assert [
+        (u.node, u.topic, u.direction.value) for u in uses if not u.dead_letter
+    ] == [("node_old_effect", CMD, "subscribe")]
     with pytest.raises(ValueError, match="git ls-tree"):
         load_topic_uses_at_ref(root, "no-such-ref", NODES_DIR)
 
@@ -461,3 +464,117 @@ def test_moved_write_is_not_reported_when_a_node_only_adds_a_topic(
     out = capsys.readouterr().out
     assert code == 0
     assert "moved_write_undeclared" not in out
+
+
+_DLQ_DECLARED = "onex.dlq.omnimarket.subscriber-malformed.v1"
+_DLQ_DEFAULT = "onex.dlq.omnibase-infra.intents.v1"
+_DLQ_COMMANDS = "onex.dlq.omnibase-infra.commands.v1"
+_DLQ_EVENTS = "onex.dlq.omnibase-infra.events.v1"
+_SUBSCRIBER = "node_subscriber_effect"
+
+
+def _write_subscriber(
+    root: Path,
+    subscribe: list[str],
+    *,
+    publish: list[str] | None = None,
+    dlq: list[str] | None = None,
+    granted: tuple[str, ...] = (),
+) -> None:
+    """A subscribing node's contract with WRITE and DESCRIBE grants on each `granted` topic."""
+    target = root / NODES_DIR / _SUBSCRIBER
+    target.mkdir(parents=True, exist_ok=True)
+    bus: dict[str, Any] = {
+        "subscribe_topics": subscribe,
+        "publish_topics": publish or [],
+    }
+    if dlq is not None:
+        bus["dlq_topics"] = dlq
+    grants = [
+        {
+            "resource_type": "TOPIC",
+            "pattern": "LITERAL",
+            "name": topic,
+            "operation": operation,
+        }
+        for topic in (*subscribe, *granted)
+        for operation in (
+            ("READ", "DESCRIBE") if topic in subscribe else ("WRITE", "DESCRIBE")
+        )
+    ]
+    document = {
+        "name": _SUBSCRIBER,
+        "event_bus": bus,
+        "broker_acl_grants": [{"principal": "User:test", "grants": grants}],
+    }
+    (target / "contract.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+
+
+def test_new_topic_dead_letter_of_a_subscriber_with_no_grant_refuses_naming_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A subscribing node whose subscribe topic is granted and whose dead letter topics are not refuses, naming the declared
+    one and the platform default and category ones; with those granted it is covered."""
+    root = _repo(tmp_path)
+    declared = [_DLQ_DECLARED]
+    _write_subscriber(root, [EVT], dlq=declared)
+    assert _run_gate(root) == 1
+    out = capsys.readouterr().out
+    for topic in (_DLQ_DECLARED, _DLQ_DEFAULT, _DLQ_EVENTS):
+        assert f"{_SUBSCRIBER} publish: {topic}" in out
+    assert _DLQ_COMMANDS not in out
+    _write_subscriber(
+        root,
+        [EVT],
+        dlq=declared,
+        granted=(_DLQ_DECLARED, _DLQ_DEFAULT, _DLQ_EVENTS),
+    )
+    assert _run_gate(root) == 0
+
+
+def test_new_topic_platform_dead_letter_follows_the_category_of_each_subscribe_topic(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A command and an event subscription need the command and event dead letter topics, beside the default one."""
+    root = _repo(tmp_path)
+    _write_subscriber(root, [CAPTURED, EVT])
+    assert _run_gate(root) == 1
+    out = capsys.readouterr().out
+    for topic in (_DLQ_DEFAULT, _DLQ_COMMANDS, _DLQ_EVENTS):
+        assert f"{_SUBSCRIBER} publish: {topic}" in out
+
+
+def test_new_topic_of_a_dead_letter_consumer_is_only_the_default_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A subscriber of a dead letter topic has no category topic (the bus refuses to resolve one); the default one stays."""
+    root = _repo(tmp_path)
+    _write_subscriber(root, [_DLQ_EVENTS])
+    assert _run_gate(root) == 1
+    out = capsys.readouterr().out
+    assert f"{_SUBSCRIBER} publish: {_DLQ_DEFAULT}" in out
+    assert out.count("topic_operation_without_row") == 1
+
+
+def test_new_topic_dead_letter_is_not_given_to_a_node_that_only_publishes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A node with no subscribe topic consumes nothing, so it has no dead letter use."""
+    root = _repo(tmp_path)
+    _write_subscriber(root, [], publish=[EVT], dlq=[_DLQ_DECLARED], granted=(EVT,))
+    assert _run_gate(root) == 0
+    assert "1 topic uses added" in capsys.readouterr().out
+
+
+def test_moved_write_is_not_reported_when_only_the_dead_letter_category_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A subscriber that moves from an event to a command subscription moved no publish topic of its own."""
+    root = _repo(tmp_path)
+    granted = (_DLQ_DEFAULT, _DLQ_COMMANDS, _DLQ_EVENTS)
+    _write_subscriber(root, [EVT], granted=granted)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "add subscriber")
+    _write_subscriber(root, [CAPTURED], granted=granted)
+    assert _run_gate(root) == 0
+    assert "moved_write_undeclared" not in capsys.readouterr().out
