@@ -276,6 +276,15 @@ db_io:
       migration: "0000_create_tenant_registry_mirror.sql"
       access: read
       role: tenant_registry_mirror
+    # OMN-26688: READ-ONLY. The prices that the providers state in their public lists;
+    # node_provider_price_refresh_effect owns and writes the table. A run is counted at them.
+    # The table holds public data only and nothing of a customer.
+    - name: provider_price_lists
+      database_ref: application
+      schema: omninode_internal
+      migration: "0001_create_provider_price_lists.sql"
+      access: read
+      role: provider_price_lists
     # OMN-18159 Phase 1b(ii). A SQL VIEW over delegation_events, not a table:
     # the whole-projection totals the morning page renders.
     # Declared here because the runtime kernel refuses any relation the typed
