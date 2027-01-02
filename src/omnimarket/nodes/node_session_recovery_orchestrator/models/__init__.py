@@ -21,6 +21,14 @@ class ModelCapture(BaseModel):
     text: str = Field(description="The captured words.")
 
 
+class ModelRecoveryCapturesResult(BaseModel):
+    """The captures read from the ledger, oldest first."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    captures: tuple[ModelCapture, ...] = ()
+
+
 class ModelPromise(BaseModel):
     """One self-addressed promise, as the due reader (RC.5) returns it."""
 
@@ -31,6 +39,23 @@ class ModelPromise(BaseModel):
     due: str | None = None
     condition: str | None = None
     text: str
+
+
+class ModelCommitmentPromisesRequest(BaseModel):
+    """Which lane's promises to read, and the time to judge them at."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    now: datetime
+
+
+class ModelCommitmentPromisesResult(BaseModel):
+    """The lane's promises that are still owed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    promises: tuple[ModelPromise, ...] = ()
 
 
 class ModelSessionRecoveryRequest(BaseModel):
@@ -61,7 +86,10 @@ class ModelSessionRecoveryResult(BaseModel):
 
 __all__ = [
     "ModelCapture",
+    "ModelCommitmentPromisesRequest",
+    "ModelCommitmentPromisesResult",
     "ModelPromise",
+    "ModelRecoveryCapturesResult",
     "ModelSessionRecoveryRequest",
     "ModelSessionRecoveryResult",
 ]
