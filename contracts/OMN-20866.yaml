@@ -90,11 +90,11 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: "dod-omn20866-gate-facts-held-prs-skipped"
-    description: "A green, clean head whose PR has a ledger HOLD row in force is not armed: no GitHub request is emitted, the transition stays CHECKS_PENDING and names ledger_hold_in_force. The test file is added by this pull request; it fails on the merge base."
+    description: "A green head whose PR a ledger HOLD row names is still armed: the transition reaches READY with no withheld reason and records the row as a hold without force (OMN-28628)."
     source: "manual"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_gate_facts_omn_20866.py -q -k test_held_prs_skipped"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_only_draft_or_grant_omn_28628.py -q -k test_hold_row_stops_no_merge_in_the_gate"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: "dod-omn20866-gate-facts-missing-receipt-not-armed"
