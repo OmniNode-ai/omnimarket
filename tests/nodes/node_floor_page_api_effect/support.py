@@ -31,7 +31,7 @@ def floor_overlay() -> ModelFloorSimpleOverlay:
 
 def document_event(computed_at: datetime) -> ModelFloorSimpleDocumentEvent:
     document = HandlerFloorSimple().handle(
-        UnreadFloorReadings().read(computed_at, floor_overlay())
+        UnreadFloorReadings().unread(computed_at, floor_overlay())
     )
     return ModelFloorSimpleDocumentEvent(
         computed_at=computed_at, document=document, tick_id="tick-fixture"

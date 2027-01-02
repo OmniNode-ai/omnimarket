@@ -49,7 +49,7 @@ inputs:
     order: 2
     class: file
     where: .onex_state/work-state/work-state.json; .onex_state/work-state/snapshots (the projection's last good read of each of its sources)
-    read_by: [node_floor_simple_effect]
+    read_by: [node_floor_simple_effect, node_floor_simple_scheduled_effect]
     steps: [floor_simple, floor_projections, floor_work_state]
     producer: node_work_state_projection_effect, run by the publish tick's floor_work_state step and the fill orchestrator on the Mac
     replacement: {node: node_work_state_projection_effect, topic: onex.snapshot.projection.floor-work-state.v1, status: new}

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -14,6 +15,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.models.floor_17a.model_floor_document_event import (
     ModelFloorScheduleOverlay,
+    ModelFloorSimpleDocumentEvent,
 )
 from omnimarket.nodes.node_floor_simple_scheduled_effect.handlers.handler_floor_simple_scheduled import (
     HandlerFloorSimpleScheduled,
@@ -47,6 +49,7 @@ def tick(at: datetime) -> ModelRuntimeTick:
 
 def handler() -> HandlerFloorSimpleScheduled:
     return HandlerFloorSimpleScheduled(
+        event_bus=None,
         schedule=ModelFloorScheduleOverlay.model_validate(
             yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))
         ),
@@ -54,9 +57,15 @@ def handler() -> HandlerFloorSimpleScheduled:
     )
 
 
+def run(
+    h: HandlerFloorSimpleScheduled, at: ModelRuntimeTick
+) -> ModelFloorSimpleDocumentEvent | None:
+    return asyncio.run(h.handle(at))
+
+
 def test_golden_a_due_tick_emits_the_floor_document_for_that_tick() -> None:
     first = tick(T0)
-    event = handler().handle(first)
+    event = run(handler(), first)
     assert event is not None
     assert event.computed_at == T0
     assert event.tick_id == str(first.tick_id)
@@ -65,21 +74,21 @@ def test_golden_a_due_tick_emits_the_floor_document_for_that_tick() -> None:
 
 def test_golden_the_schedule_gate_runs_once_per_interval() -> None:
     h = handler()
-    assert h.handle(tick(T0)) is not None
-    assert h.handle(tick(T0 + timedelta(seconds=59))) is None
-    assert h.handle(tick(T0 + timedelta(seconds=60))) is not None
+    assert run(h, tick(T0)) is not None
+    assert run(h, tick(T0 + timedelta(seconds=59))) is None
+    assert run(h, tick(T0 + timedelta(seconds=60))) is not None
 
 
 def test_error_a_skipped_tick_does_not_move_the_last_run() -> None:
     h = handler()
-    h.handle(tick(T0))
-    assert h.handle(tick(T0 + timedelta(seconds=30))) is None
+    run(h, tick(T0))
+    assert run(h, tick(T0 + timedelta(seconds=30))) is None
     # 30 s after the skipped tick is 60 s after the last run: due.
-    assert h.handle(tick(T0 + timedelta(seconds=60))) is not None
+    assert run(h, tick(T0 + timedelta(seconds=60))) is not None
 
 
 def test_error_inputs_nothing_read_are_drawn_unread_never_zero() -> None:
-    event = handler().handle(tick(T0))
+    event = run(handler(), tick(T0))
     assert event is not None
     number_values = [n.value for n in event.document.numbers]
     assert "0" not in number_values
@@ -88,9 +97,9 @@ def test_error_inputs_nothing_read_are_drawn_unread_never_zero() -> None:
 def test_error_no_schedule_overlay_refuses_naming_the_setting(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    h = HandlerFloorSimpleScheduled(environ={})
+    h = HandlerFloorSimpleScheduled(environ={}, event_bus=None)
     with caplog.at_level("ERROR"):
-        assert h.handle(tick(T0)) is None
+        assert run(h, tick(T0)) is None
     errors = [r for r in caplog.records if r.levelname == "ERROR"]
     assert len(errors) == 1
     assert "ONEX_FLOOR_SCHEDULE_OVERLAY" in errors[0].message
