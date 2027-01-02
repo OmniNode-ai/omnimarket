@@ -33,7 +33,10 @@ account's credits at a time, never spread to multiply throughput).
 **503 is the overflow signal.** No key to spend, a provider rate limit,
 timeout, an unavailable model or any other failure that is not about the key
 answers 503 at once, with no retry across keys, so the voter's overflow list
-moves the review to the next host and then to a local model. A key the
+moves the review to the next host and then to a local model. When the provider's
+API refuses the request itself (an HTTP 4xx other than a timeout or a throttle)
+the reply's reason is ``api_request_refused`` and the gateway logs one line with
+the status, never the provider's words. A key the
 provider refuses or bills out (auth, billing, missing credential, or the
 credit-balance message) is set aside with its refusal class and timestamp for
 the interval supplied by the deployment overlay. The next review after expiry
@@ -194,6 +197,8 @@ class ProtocolCallOutcome(Protocol):
     def failure_class(self) -> EnumDelegationFailureClass | None: ...
     @property
     def error_message(self) -> str | None: ...
+    @property
+    def http_status(self) -> int | None: ...
     @property
     def tokens_in(self) -> int: ...
     @property
@@ -678,6 +683,12 @@ def _is_key_failure(outcome: ProtocolCallOutcome) -> bool:
     return any(marker in message for marker in _CREDIT_EXHAUSTED_MARKERS)
 
 
+def _is_api_refusal(outcome: ProtocolCallOutcome) -> bool:
+    """The provider API refused the request itself: a 4xx, not a timeout or throttle."""
+    status = outcome.http_status
+    return status is not None and 400 <= status < 500 and status not in (408, 429)
+
+
 def _key_failure_cause(outcome: ProtocolCallOutcome) -> EnumDelegationFailureClass:
     """Normalize a credit refusal without retaining any provider message."""
     if any(
@@ -1148,9 +1159,8 @@ class ClaudeReviewGateway:
                     )
                     continue
                 attempted = True
-                outcome = await asyncio.to_thread(
-                    self._call, self._translate(payload, key)
-                )
+                call_request = self._translate(payload, key)
+                outcome = await asyncio.to_thread(self._call, call_request)
                 returned = True
                 if (
                     (outcome.success or not _is_key_failure(outcome))
@@ -1181,11 +1191,25 @@ class ClaudeReviewGateway:
             failure = (
                 outcome.failure_class.value if outcome.failure_class else "unknown"
             )
+            reason = EnumReviewGatewayReason.GATEWAY_UPSTREAM_FAILED
+            if _is_api_refusal(outcome):
+                reason = EnumReviewGatewayReason.API_REQUEST_REFUSED
+                # The provider's own words can quote the review, so they stay out.
+                thinking = call_request.provider_request_options.get("thinking")
+                logger.warning(
+                    "review gateway: the API refused the request: status=%s "
+                    "failure_class=%s model=%s thinking=%s host=%s",
+                    outcome.http_status,
+                    failure,
+                    call_request.model_id,
+                    thinking["type"] if isinstance(thinking, dict) else "default",
+                    self._request.host,
+                )
             return _error(
                 503,
                 "gateway_upstream_failed",
                 f"the review call failed ({failure}); overflow to the next voter",
-                EnumReviewGatewayReason.GATEWAY_UPSTREAM_FAILED,
+                reason,
             )
         return _error(
             503,

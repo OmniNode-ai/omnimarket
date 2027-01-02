@@ -123,8 +123,10 @@ class FakeOutcome:
         stop_reason: EnumAnthropicStopReason | None = EnumAnthropicStopReason.END_TURN,
         cache_creation_input_tokens: int = 0,
         cache_read_input_tokens: int = 0,
+        http_status: int | None = None,
     ) -> None:
         self.success = success
+        self.http_status = http_status
         self.content = content if success else None
         self.failure_class = failure_class
         self.error_message = error_message
