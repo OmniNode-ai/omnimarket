@@ -6,7 +6,15 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers:
-- AC5
+- AC6
+context:
+  ac_binding_provenance:
+    dod-omn26666-prepare-commit:
+      - label: AC6
+        criterion_hash: "sha256:6027b7226937ed2c88b980ad43f0d969d8c9d3a0f0d74d6e6e51bb7b492e332e"
+        proposed_by: lane=q-rsd-preparecommit-1650
+        accepted_by: lane=q-rsd-prepread-1740
+        accepted_at: '2027-01-01T23:15:30Z'
 requirements:
 - id: req-omn26666-lane-push-node
   statement: A lane hands its commits to one node, which applies every push check and answers pushed, refused or moved.
@@ -20,6 +28,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: each red of branch-claim / work-ledger on the three omniclaude changes has a measured reason, and where it is a defect of the check the node is fixed -- falsifier: uv run pytest tests/nodes/node_branch_claim_check_effect -q -k branch_claim_red_cause'
+- id: req-omn26666-prepare-commit
+  statement: The push node's prepare step makes one commit from a recorded accepted code job, without a credential, and publishes nothing when anything differs.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: isolated: the prepare step of the push node makes one commit from a recorded accepted code-job receipt at its named base commit, without any credential, and stops with nothing published when the resolved tree, a path, the base or the patch digest and size differ from the receipt -- falsifier: uv run pytest tests/nodes/node_lane_push_effect -q -k prepare turns red when a hook edits a file, a path is left out, another base is given or one byte of the patch is changed'
 evidence_requirements:
 - kind: tests
   description: The push node's focused tests, each failing before the change and passing on it.
@@ -92,4 +105,14 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: "! grep -n 'node_branch_claim_check_effect/contract.yaml\\|tests/test_omn20708_branch_claim_check_handler.py' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml"
+    cwd: .
+- id: dod-omn26666-prepare-commit
+  description: 'From a recorded accepted code job, one commit is made at the named base in a single-use checkout with a real hook; a hook that edits a file, a path left out, another base, one changed byte of the patch, a record without the cut flag, the shared checkout and an ambient credential each stop the step or stay out of it. The step publishes nothing and has no caller yet.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lane_push_effect/test_lane_push_prepare_omn26666.py -q --no-cov -n 0 -p no:randomly
     cwd: .

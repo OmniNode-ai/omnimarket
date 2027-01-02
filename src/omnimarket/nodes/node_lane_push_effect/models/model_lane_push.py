@@ -12,7 +12,24 @@ from enum import StrEnum
 from typing import Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StrictBool,
+    StrictStr,
+    TypeAdapter,
+    field_serializer,
+    field_validator,
+)
+from pydantic_core import to_json
+
+from omnimarket.models.model_delegated_code_edit import (
+    ModelCheckResult,
+    ModelCodeEditResult,
+    ModelDelegatedCodeEditRequest,
+)
 
 # The remote head of a branch that does not exist yet.
 NULL_HEAD: Final[str] = "0" * 40
@@ -101,10 +118,137 @@ class ModelLanePushResult(BaseModel):
     terminal_failure_cause: str | None = None
 
 
+class _PrepareTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    repository: str = Field(pattern=_REPOSITORY)
+    base_branch: str = Field(pattern=_BRANCH)
+    base_sha: str = Field(pattern=_SHA)
+    branch: str = Field(pattern=_BRANCH)
+
+
+class ModelLanePrepareJob(_PrepareTarget):
+    """Pins and limits supplied by the assigning side, independently of the receipt."""
+
+    loop_run_id: str = Field(pattern=r"\S")
+    correlation_id: str = Field(pattern=r"\S")
+    diff_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    diff_bytes: int = Field(ge=0)
+    # Same outer bounds as a lab code draft and its work unit. No default budget.
+    max_diff_bytes: int = Field(ge=1, le=5_000_000)
+    timeout_seconds: int = Field(ge=1, le=7200)
+    expected_tree: str | None = Field(default=None, pattern=_SHA)
+
+
+class ModelLanePrepareResume(BaseModel):
+    """The resume block's independent copy of the diff identity."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True, strict=True)
+
+    diff_sha256: str
+    resumable: bool
+
+
+_CHECKS = TypeAdapter(tuple[ModelCheckResult, ...])
+
+
+class ModelLanePrepareReceipt(BaseModel):
+    """Project the v2 request and evidence, omitting turn and resume histories."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True, serialize_by_alias=True)
+
+    schema_version: Literal["delegated-code-edit-loop-receipt.v2"] = Field(
+        alias="schema"
+    )
+    loop_run_id: str = Field(strict=True, pattern=r"\S")
+    correlation_id: str = Field(strict=True, pattern=r"\S")
+    diff: StrictStr = Field(repr=False)
+    diff_truncated: StrictBool = False
+    result: ModelCodeEditResult
+    request: ModelDelegatedCodeEditRequest = Field(repr=False)
+    delegate_run_ids: tuple[StrictStr, ...]
+    checks: tuple[ModelCheckResult, ...]
+    resume: ModelLanePrepareResume
+    error: dict[str, object] | None = Field(repr=False)
+
+    # Strict JSON validation permits wire arrays and enum values, but never
+    # silently turns a boolean into a passing exit code or a turn count.
+    @field_validator("result", mode="before")
+    @classmethod
+    def _result(cls, value: object) -> ModelCodeEditResult:
+        return ModelCodeEditResult.model_validate_json(to_json(value), strict=True)
+
+    @field_validator("request", mode="before")
+    @classmethod
+    def _request(cls, value: object) -> ModelDelegatedCodeEditRequest:
+        return ModelDelegatedCodeEditRequest.model_validate_json(
+            to_json(value), strict=True
+        )
+
+    @field_validator("checks", mode="before")
+    @classmethod
+    def _checks(cls, value: object) -> tuple[ModelCheckResult, ...]:
+        return _CHECKS.validate_json(to_json(value), strict=True)
+
+
+class ModelLanePrepareRequest(_PrepareTarget):
+    """An offline request. The caller cannot supply its own job or checkout."""
+
+    receipt: ModelLanePrepareReceipt
+
+
+class ModelLanePrepareResult(BaseModel):
+    """The prepared tree and its exact path set. No patch content or command output."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    prepared: StrictBool
+    reason: StrictStr
+    tree_sha: str | None = Field(default=None, strict=True, pattern=_SHA)
+    changed_paths: tuple[StrictStr, ...] = ()
+
+
+class ModelLaneCommitRequest(BaseModel):
+    """Only the edit and message come over the wire. The runtime supplies the job."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    edit: ModelLanePrepareRequest
+    message: StrictStr = Field(min_length=1, repr=False)
+
+    @field_serializer("edit", mode="wrap")
+    def _keep_missing_evidence(
+        self, edit: ModelLanePrepareRequest, serialize: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        """Serializing an incomplete capture must never certify it as uncut."""
+        data: dict[str, object] = serialize(edit)
+        receipt = data.get("receipt")
+        if (
+            isinstance(receipt, dict)
+            and "diff_truncated" not in edit.receipt.model_fields_set
+        ):
+            receipt.pop("diff_truncated", None)
+        return data
+
+
+class ModelLaneCommitResult(BaseModel):
+    """Return the object id only after checking the final Git objects and workspace."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    reason: StrictStr
+    commit_sha: str | None = Field(default=None, pattern=_SHA)
+
+
 __all__ = [
     "NULL_HEAD",
     "EnumLanePushOutcome",
     "EnumLanePushRefusal",
+    "ModelLaneCommitRequest",
+    "ModelLaneCommitResult",
+    "ModelLanePrepareJob",
+    "ModelLanePrepareReceipt",
+    "ModelLanePrepareRequest",
+    "ModelLanePrepareResult",
+    "ModelLanePrepareResume",
     "ModelLanePushAttempt",
     "ModelLanePushCheckVerdict",
     "ModelLanePushRequest",
