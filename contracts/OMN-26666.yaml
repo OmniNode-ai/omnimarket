@@ -6,7 +6,7 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers:
-- AC5
+- AC7
 requirements:
 - id: req-omn26666-lane-push-node
   statement: A lane hands its commits to one node, which applies every push check and answers pushed, refused or moved.
@@ -20,6 +20,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: each red of branch-claim / work-ledger on the three omniclaude changes has a measured reason, and where it is a defect of the check the node is fixed -- falsifier: uv run pytest tests/nodes/node_branch_claim_check_effect -q -k branch_claim_red_cause'
+- id: req-omn26666-changed-paths-from-git
+  statement: A coding job's end record names the files git reports as changed and says when that report is not whole.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: isolated: the end record of a coding job takes its changed paths from the facts git reported and never from the shown text of the difference, and it says when a read was cut short or bytes were left out -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_final_tests.py tests/nodes/node_code_job_diff_facts_compute -q in omnimarket fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The push node's focused tests, each failing before the change and passing on it.
@@ -92,4 +97,14 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: "! grep -n 'node_branch_claim_check_effect/contract.yaml\\|tests/test_omn20708_branch_claim_check_handler.py' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml"
+    cwd: .
+- id: dod-omn26666-changed-paths-from-git
+  description: The changed paths of a coding job come from the facts git reported, never from the shown difference, and the record says when a read was cut short or bytes were left out.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_final_tests.py tests/nodes/node_code_job_diff_facts_compute/test_code_job_diff_facts.py -q --no-cov -n 0 -p no:randomly
     cwd: .

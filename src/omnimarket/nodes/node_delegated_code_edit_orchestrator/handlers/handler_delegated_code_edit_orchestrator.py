@@ -94,6 +94,7 @@ from omnimarket.models.model_code_edit_ports_overlay import (
 from omnimarket.models.model_delegation_split_recombine import (
     ModelDelegationSplitUnit,
 )
+from omnimarket.nodes.node_code_job_diff_facts_compute import CODE_JOB_DIFF_FACTS
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.close_service import (
     CODE_JOB_CLOSE,
 )
@@ -146,6 +147,9 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_d
     ProtocolDelegatedCodeEditPorts,
     ResumeRefusedError,
     WorkspacePathError,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.worktree_diff_service import (
+    DIFF_EVIDENCE,
 )
 
 #: The loop receipt schema written now. v2 adds each action's full arguments and
@@ -579,20 +583,19 @@ class HandlerDelegatedCodeEditOrchestrator:
             detail = f"unexpected {type(exc).__name__}: {exc}"
 
         try:
-            diff = self._diff_text(request)
+            reading: str = self._ports.diff(request)
+            complete = True
+        except DiffReadError as exc:
+            reading = exc.partial
+            complete = False
         except Exception as exc:
-            diff = ""
             if not detail:
                 detail = f"diff failed: {type(exc).__name__}: {exc}"
-        changed = tuple(
-            sorted(
-                {
-                    line[len("+++ b/") :]
-                    for line in diff.splitlines()
-                    if line.startswith("+++ b/")
-                }
-            )
-        )
+            reading = ""
+            complete = False
+        answer = CODE_JOB_DIFF_FACTS.handle(DIFF_EVIDENCE.handle(reading, complete))
+        changed = answer.changed_paths
+        diff = str(reading)
         transcript = self._transcript(request, manifest, state, started)
         try:
             verdict = self._ports.score(request, transcript)
@@ -657,6 +660,7 @@ class HandlerDelegatedCodeEditOrchestrator:
                 "superseded_turns": state.superseded,
                 "resumes": state.resumes,
                 "diff": diff,
+                "diff_truncated": answer.diff_truncated,
                 "checks": [c.model_dump(mode="json") for c in state.last_checks],
                 "rubric_verdict": verdict,
                 "result": result.model_dump(mode="json"),

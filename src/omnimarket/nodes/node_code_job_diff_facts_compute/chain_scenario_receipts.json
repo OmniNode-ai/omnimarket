@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "node": "node_code_job_diff_facts_compute",
+  "receipts": [
+    {
+      "case_name": "golden_rename_and_added_file_are_listed",
+      "case_hash": "351b6ca2a1b0d82423d65c1926f2a6e7b2fd32af8d986c7f90d7bbf85aa18177",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_rename_and_added_file_are_listed",
+      "case_hash": "351b6ca2a1b0d82423d65c1926f2a6e7b2fd32af8d986c7f90d7bbf85aa18177",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_listing_that_did_not_finish_is_truncated",
+      "case_hash": "d9069b20be691ed59bdda2820f01c354cf290fa454d379b6409be9996e506d68",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_listing_that_did_not_finish_is_truncated",
+      "case_hash": "d9069b20be691ed59bdda2820f01c354cf290fa454d379b6409be9996e506d68",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}

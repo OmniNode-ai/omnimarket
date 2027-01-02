@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_code_job_diff_facts_compute
+version: "1.0.0"
+description: "Report the changed paths of a finished code job and whether its diff was cut."
+omnibase_core_compat: ">=0.40.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_code_job_diff_facts_compute: "omnimarket.nodes.node_code_job_diff_facts_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: read_only
+dependencies:
+  - "pydantic>=2.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "delegation", "deterministic"]
+pack: "core"
+display_name: "Code Job Diff Facts"
+node_role: "compute"

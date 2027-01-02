@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_code_job_diff_facts_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Pure definition-B COMPUTE. Report every path a finished code job changed and
+  whether its recorded diff was cut. Stateless and deterministic. No I/O.
+
+input_model:
+  name: DiffFacts
+  module: omnimarket.models.model_code_job_diff_facts
+output_model:
+  name: DiffAnswer
+  module: omnimarket.models.model_code_job_diff_facts
+
+handler:
+  module: omnimarket.nodes.node_code_job_diff_facts_compute.handlers.handler_code_job_diff_facts_compute
+  class: HandlerCodeJobDiffFactsCompute
+  input_model: omnimarket.models.model_code_job_diff_facts.DiffFacts
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: code_job_diff_facts
+      handler:
+        name: HandlerCodeJobDiffFactsCompute
+        module: omnimarket.nodes.node_code_job_diff_facts_compute.handlers.handler_code_job_diff_facts_compute
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+  runtime_profiles: [main]
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.code-job-diff-facts-requested.v1
+  # Called as a function in the caller's process; a command caller is owed below.
+  callers:
+    - path: src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/handler_delegated_code_edit_orchestrator.py
+terminal_event: onex.evt.omnimarket.code-job-diff-facts-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.code-job-diff-facts-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.code-job-diff-facts-completed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.code-job-diff-facts-completed.v1
+
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.code-job-diff-facts-requested.v1
+    operation: READ
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.code-job-diff-facts-requested.v1
+    operation: DESCRIBE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.code-job-diff-facts-completed.v1
+    operation: WRITE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.code-job-diff-facts-completed.v1
+    operation: DESCRIBE
+
+metadata:
+  transport_type: kafka
+
+inputs:
+  tracked_paths: {type: array, required: true}
+  added_paths: {type: array, required: true}
+  reads_complete: {type: boolean, required: true}
+  bytes_omitted: {type: boolean, required: true}
+outputs:
+  changed_paths: {type: array}
+  diff_truncated: {type: boolean}
+# The command caller is owed, as for the split this orchestrator calls the same way (OMN-28244).
+caller_owed:
+  ticket: OMN-28258
+  criterion: AC2
+
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.code-job-diff-facts-completed.v1
+  failures:
+    - name: listing_not_whole
+      topic: onex.evt.omnimarket.code-job-diff-facts-completed.v1
+      discriminators:
+        changed_paths: [src/new.py]
+        diff_truncated: true
+  cases:
+    - case_name: golden_rename_and_added_file_are_listed
+      kind: GOLDEN
+      input:
+        topic: onex.cmd.omnimarket.code-job-diff-facts-requested.v1
+        payload:
+          tracked_paths: [src/old.py, src/new.py]
+          added_paths: [a.txt]
+          reads_complete: true
+          bytes_omitted: false
+      expected_events:
+        - topic: onex.evt.omnimarket.code-job-diff-facts-completed.v1
+          fields:
+            changed_paths: [a.txt, src/new.py, src/old.py]
+            diff_truncated: false
+      oracle:
+        basis: CONTRACT_RULE
+        statement: Both names of a rename and an added file stand once in order, and a whole listing with nothing cut is not truncated.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_listing_that_did_not_finish_is_truncated
+      kind: ERROR
+      input:
+        topic: onex.cmd.omnimarket.code-job-diff-facts-requested.v1
+        payload:
+          tracked_paths: [src/new.py]
+          added_paths: []
+          reads_complete: false
+          bytes_omitted: false
+      fault:
+        kind: BAD_PAYLOAD
+      expected_events:
+        - topic: onex.evt.omnimarket.code-job-diff-facts-completed.v1
+          fields:
+            changed_paths: [src/new.py]
+            diff_truncated: true
+      failure: listing_not_whole
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: code_job_diff_facts_compute
+      reading: NOT_WORKING
+      oracle:
+        basis: CONTRACT_RULE
+        statement: A listing that did not finish is never reported as whole.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

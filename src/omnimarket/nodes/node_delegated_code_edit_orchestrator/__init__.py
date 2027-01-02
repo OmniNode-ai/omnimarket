@@ -58,6 +58,9 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_d
     ResumeRefusedError,
     WorkspacePathError,
 )
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.worktree_diff_service import (
+    READ_WORKTREE_DIFF,
+)
 
 
 class NodeDelegatedCodeEditOrchestrator(HandlerDelegatedCodeEditOrchestrator):
@@ -66,6 +69,7 @@ class NodeDelegatedCodeEditOrchestrator(HandlerDelegatedCodeEditOrchestrator):
 
 __all__ = [
     "MAX_ERROR_CHARS",
+    "READ_WORKTREE_DIFF",
     "RESPONSE_CONTRACT",
     "TOOL_SCHEMAS",
     "DelegateCallLostError",

@@ -36,6 +36,12 @@ handler:
   input_model: omnimarket.nodes.node_code_contract_score_effect.models.model_code_score.ModelCodeScoreRequest
 
 operations:
+  - name: read_code_draft
+    description: "Read the worktree patch and exact path lists for a code job. Local only, without changing the index."
+    transport: git
+    handler:
+      name: "HandlerReadCodeDraft"
+      module: "omnimarket.nodes.node_code_contract_score_effect.handlers.handler_read_code_draft"
   - name: read_pinned_files
     description: "git show <revision>:<path> in the registry clone for the contract and each check file; sha256 verified."
     transport: git
@@ -53,6 +59,9 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.code-contract-scored.v1
     failure: onex.evt.omnimarket.code-contract-score-failed.v1
+  # The code eval trial orchestrator publishes this node's command.
+  callers:
+    - path: src/omnimarket/nodes/node_code_eval_trial_orchestrator/orchestration/contract_config.py
 
 descriptor:
   node_archetype: effect

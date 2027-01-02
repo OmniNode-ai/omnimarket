@@ -475,3 +475,123 @@ def test_code_job_final_tests_other_readers_of_the_diff_keep_their_behaviour() -
     assert result.status == "accepted"
     assert result.changed_paths == ("src/m.py",)
     assert ended["final_tests"] == "passed"
+
+
+def test_omn26666_text_only() -> None:
+    """An added line containing ++ b/phantom.py looks exactly like a path header."""
+    text = "--- a/src/m.py\n+++ b/src/m.py\n@@ -0,0 +1 @@\n+++ b/phantom.py\n"
+
+    class TextOnly(Ports):
+        def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
+            return text
+
+    ports = TextOnly([write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE)
+    receipt = next(iter(ports.receipts.values()))
+    assert receipt["diff"] == text
+    assert result.changed_paths == ()
+    assert receipt["diff_truncated"] is True
+
+
+def test_omn26666_partial_typed_read_overrides_complete_flag() -> None:
+    class Partial(Ports):
+        def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
+            raise DiffReadError("git diff HEAD exited 128", super().diff(request))
+
+    ports = Partial([write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE)
+    receipt = next(iter(ports.receipts.values()))
+    assert receipt["diff"]
+    assert result.changed_paths == ("src/m.py",)
+    assert receipt["diff_truncated"] is True
+
+
+def test_omn26666_rename(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _git(root, "mv", "src/m.py", "src/renamed.py")
+    ports = OnDisk(tmp_path, [write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE, workspace_root=str(root))
+    receipt = next(iter(ports.receipts.values()))
+    assert result.changed_paths == ("src/m.py", "src/new.py", "src/renamed.py")
+    assert receipt.get("diff_truncated") is False
+
+
+def test_omn26666_delete(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _git(root, "rm", "--quiet", "src/m.py")
+    ports = OnDisk(tmp_path, [write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE, workspace_root=str(root))
+    receipt = next(iter(ports.receipts.values()))
+    assert result.changed_paths == ("src/m.py", "src/new.py")
+    assert receipt.get("diff_truncated") is False
+
+
+def test_omn26666_quoted(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _git(root, "mv", "src/m.py", "src/é tab\t.py")
+    ports = OnDisk(tmp_path, [write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE, workspace_root=str(root))
+    receipt = next(iter(ports.receipts.values()))
+    assert result.changed_paths == ("src/m.py", "src/new.py", "src/é tab\t.py")
+    assert receipt.get("diff_truncated") is False
+
+
+def test_omn26666_marker(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / "src" / "new.py").write_text("++ b/phantom.py\n", encoding="utf-8")
+    ports = OnDisk(tmp_path, [write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE, workspace_root=str(root))
+    receipt = next(iter(ports.receipts.values()))
+    assert result.changed_paths == ("src/new.py",)
+    assert receipt.get("diff_truncated") is False
+
+
+def test_omn26666_complete(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    ports = OnDisk(tmp_path, [write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE, workspace_root=str(root))
+    receipt = next(iter(ports.receipts.values()))
+    assert result.changed_paths == ("src/new.py",)
+    assert receipt.get("diff_truncated") is False
+
+
+def test_omn26666_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path)
+    _fail_git(monkeypatch, lambda argv: "ls-files" in argv)
+    ports = OnDisk(tmp_path, [write(1)], [PASS])
+    drive(ports, checks=ONE, workspace_root=str(root))
+    receipt = next(iter(ports.receipts.values()))
+    assert receipt["diff"]
+    assert receipt.get("diff_truncated") is True
+
+
+@pytest.mark.parametrize(
+    ("reads_complete", "bytes_omitted"),
+    [(True, True), (False, False)],
+    ids=["bytes-left-out", "facts-already-incomplete"],
+)
+def test_omn26666_what_the_facts_say_is_missing_is_kept(
+    reads_complete: bool, bytes_omitted: bool
+) -> None:
+    """The read is not interrupted, so only the facts can say it is not whole."""
+    from omnimarket.models.model_code_job_diff_facts import DiffFacts
+    from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
+        DiffReading,
+    )
+
+    class NotWhole(Ports):
+        def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
+            reading = DiffReading(super().diff(request))
+            reading.facts = DiffFacts(
+                tracked_paths=("src/m.py",),
+                added_paths=(),
+                reads_complete=reads_complete,
+                bytes_omitted=bytes_omitted,
+            )
+            return reading
+
+    ports = NotWhole([write(1)], [PASS])
+    result, _ = drive(ports, checks=ONE)
+    receipt = next(iter(ports.receipts.values()))
+    assert result.changed_paths == ("src/m.py",)
+    assert receipt["diff_truncated"] is True
