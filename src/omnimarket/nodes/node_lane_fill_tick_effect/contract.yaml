@@ -22,7 +22,9 @@ description: >
   takes room = the floor less the running count plus the lanes that ended since the previous pass, never below zero and
   never above the ceiling less the running count, leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
-  with nothing pending). A line whose brief declares a test run (lab-task: test-run) is leased only while the pool
+  with nothing pending). Before the lease, a pass with free places (ceiling less running) stores the second-reader lines
+  of the waiting drafts, customer changes first and then the oldest, never more than those places or the stored limit
+  (node_lab_fill_temporal_effect's second_reader_lines). A line whose brief declares a test run (lab-task: test-run) is leased only while the pool
   placement judge admits a test unit on some host, read from the capacity advertisements on the lab host table's bus lane
   and listened to for two cadences; otherwise it stays stored under the judge's reason. The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
   it holds them, else --min-lanes and --max-lanes, and the FILL line names which. Where that record holds

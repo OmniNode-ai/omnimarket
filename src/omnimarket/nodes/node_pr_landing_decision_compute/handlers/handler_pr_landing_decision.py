@@ -806,6 +806,7 @@ def _eligibility_reruns(t: _Tick) -> None:
             and comp.state is EnumLandingPrState.MERGED
             and member is not None
             and member.state is EnumLandingPrState.OPEN
+            and not member.collaborator
         ):
             t.emit(
                 ModelLandingAction(
@@ -843,6 +844,9 @@ def _try_dispatch(
         return False
     if _bus_owned(t, subject):
         return False
+    target = t.prs.get(subject)
+    if target is not None and _has_open_pr_blocker(target, _moved_upstream(t, target)):
+        return False
     if t.facts.load1 > policy.load_pause_threshold:
         return False
     if len(t.leases) >= policy.max_workers:
@@ -875,7 +879,7 @@ def _try_dispatch(
         last_seen_head=head,
         dispatch_red_checks=tuple(sorted(red_checks)),
     )
-    t.put_record(subject, awaiting_head=None)
+    t.put_record(subject, awaiting_head=None, upstream_hold=None)
     t.emit(
         ModelLandingAction(
             kind=EnumLandingActionKind.DISPATCH_WORKER,
@@ -1409,7 +1413,11 @@ def _advance_causes(t: _Tick) -> None:
                 heads: list[ModelLandingMemberRef] = []
                 for m in sorted(rec.members, key=lambda m: m.pr):
                     p = t.prs.get(m.pr)
-                    if p is None or p.state is not EnumLandingPrState.OPEN:
+                    if (
+                        p is None
+                        or p.state is not EnumLandingPrState.OPEN
+                        or p.collaborator
+                    ):
                         continue
                     ref = ModelLandingMemberRef(pr=m.pr, head_sha=p.head_sha)
                     if ref in rec.rerun_heads:
@@ -1441,6 +1449,20 @@ def _advance_causes(t: _Tick) -> None:
         t.causes[key] = rec
 
 
+def _excluded_from_cause(t: _Tick, p: ModelLandingPrFacts) -> bool:
+    """Exclude foreign changes and established upstream dependencies.
+
+    A blocker reference alone can be a companion wait on an individual PR.
+    It does not establish that the shared repair depends on that companion.
+    """
+    return (
+        p.collaborator
+        or bool(p.open_parents)
+        or _external_judgement_stands(t, p)
+        or _cross_repo_owner(t, p) is not None
+    )
+
+
 def _cause_candidate(t: _Tick, p: ModelLandingPrFacts) -> bool:
     """A red PR that may join a cluster.
 
@@ -1451,7 +1473,7 @@ def _cause_candidate(t: _Tick, p: ModelLandingPrFacts) -> bool:
     if (
         p.state is not EnumLandingPrState.OPEN
         or p.ci is not EnumLandingCi.RED
-        or p.collaborator
+        or _excluded_from_cause(t, p)
     ):
         return False
     if any(s in CAUSE_EXCLUDED_SUSPENSIONS for s in p.suspensions):
@@ -1573,7 +1595,7 @@ def _form_causes(t: _Tick) -> None:
             p.pr in taken
             or p.pr in held_members
             or p.state is not EnumLandingPrState.OPEN
-            or p.collaborator
+            or _excluded_from_cause(t, p)
             or any(s in CAUSE_EXCLUDED_SUSPENSIONS for s in p.suspensions)
             or _running_under_ended_lease(t, p)
             or not _parked_pr(t, p)
@@ -2326,6 +2348,24 @@ def _short_ref(ref: str) -> str:
     return ref.rpartition("/")[2]
 
 
+def _has_open_pr_blocker(p: ModelLandingPrFacts, moved: str | None) -> bool:
+    """Hold an individual worker even before a worker has judged the blocker.
+
+    A PR blocker carries its head. Issue and ledger refs without a head still
+    follow the external judgement rules, including their expiry. ``moved`` is
+    the upstream a worker waited on that has since moved: it holds no longer.
+    """
+    own = _short_ref(p.pr).lower()
+    return any(
+        b.head_sha is not None
+        and b.state.lower() == "open"
+        and _REF_PATTERN.fullmatch(ref := _short_ref(b.ref))
+        and ref.lower() != own
+        and ref != moved
+        for b in p.blocker_refs
+    )
+
+
 def _external_judgement_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
     """A worker judged an external blocker at this head and it still stands (OMN-22921).
 
@@ -2409,15 +2449,18 @@ def _upstream_hold_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
 
     It moves when it gets a new head or is no longer read open, which is where a merged one goes.
     Neither a new head of the held pull request nor the controller dropping its own memory of the
-    ref ends the hold. A hold that ends is removed from the record.
+    ref ends the hold. The record keeps an ended hold until the next worker is sent.
     """
     hold = t.record_of(p.pr).upstream_hold
-    if hold is None:
-        return False
-    if _open_upstream(t, p, hold.ref) == hold:
-        return True
-    t.put_record(p.pr, upstream_hold=None)
-    return False
+    return hold is not None and _open_upstream(t, p, hold.ref) == hold
+
+
+def _moved_upstream(t: _Tick, p: ModelLandingPrFacts) -> str | None:
+    """The upstream the last worker waited on, once it has moved (OMN-26208), else None."""
+    hold = t.record_of(p.pr).upstream_hold
+    if hold is None or _upstream_hold_stands(t, p):
+        return None
+    return hold.ref
 
 
 def _cause_pr_dirty_watch(t: _Tick, p: ModelLandingPrFacts) -> None:

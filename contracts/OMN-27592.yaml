@@ -11,6 +11,7 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers:
+- AC4
 - AC8
 requirements:
 - id: req-omn27592-slot-room-from-pressure
@@ -21,10 +22,18 @@ requirements:
       not load average, and a placement that refuses a host records that host''s reading and limits -- falsifier:
       uv run pytest tests/nodes/node_host_capacity_compute -q -k slot_room_from_pressure fails at the merge base and
       passes on the change'
+- id: req-omn27592-settings-declared
+  statement: The settings records of the two join steps and of the overlay drift read are declared settings of the set node.
+  acceptance:
+    - id: AC4
+      statement: "AC4: isolated: the settings records of node_join_refusal_effect, node_join_j16_effect and node_overlay_drift_effect are declared settings, so the settings verb lists each, stores a whole document that the node then reads back, and refuses a partial one -- falsifier: uv run pytest tests/ -q -k join_and_drift_settings_are_declared fails at the merge base and passes on the change"
 evidence_requirements:
 - kind: tests
   description: The slot room and refused reading tests pass at the pushed head.
   command: uv run pytest tests/nodes/node_host_capacity_compute/test_slot_room_from_pressure.py -q --no-cov
+- kind: tests
+  description: The join and drift settings tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_join_and_drift_settings_omn27592.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -53,3 +62,22 @@ dod_evidence:
       HEAD)" --lane dod-integration-proof-27592 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
       tests/nodes/node_host_capacity_compute/test_slot_room_from_pressure.py -q --no-cov
     cwd: .
+- id: dod-omn27592-join-and-drift-settings
+  description: "Each of the three records is declared, listed by the settings verb, stored whole and read back by its node in place of the file, and refused when a required key is missing or the key is undeclared. None of the three is still listed as a record nobody can set."
+  source: manual
+  binds_ac: [AC4]
+  checks:
+    - check_type: test_passes
+      check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_join_and_drift_settings_omn27592.py -q --no-cov -n 0 -p no:randomly
+      cwd: .
+    - check_type: test_passes
+      check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_unsettable_record_omn28283.py -q --no-cov -n 0 -p no:randomly
+      cwd: .
+- id: dod-omn27592-settings-integration-proof
+  description: On a lab host, at the pushed sha, the join and drift settings tests pass through the lab work unit. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+    - check_type: command
+      check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27592 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_join_and_drift_settings_omn27592.py -q --no-cov -n 0 -p no:randomly
+      cwd: .

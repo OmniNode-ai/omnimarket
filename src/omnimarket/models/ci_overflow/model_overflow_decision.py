@@ -28,6 +28,10 @@ class ModelOverflowDecision(BaseModel):
     day_limit: int
     overtaxed_since: AwareDatetime | None
     terms: ModelOverflowTerms | None = None
+    day_cost_micro_usd: int | None = None
+    day_cost_limit_micro_usd: int | None = None
+    # How many runs of the longest length the day's money allows; None when a run costs nothing or the answer is no.
+    cost_allows_runs: int | None = None
 
 
 __all__ = ["ModelOverflowDecision"]

@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2027 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28986
+title: A re-run on a superseded head is refused, so it cannot cancel the live run
+summary: 'node_ci_rerun_effect re-ran a workflow run without comparing the run''s head with the branch''s live
+  head. Every workflow here carries a concurrency group keyed by the ref, so a re-run started on an older head
+  starts later than the live run and evicts it: the pull request reads cancelled across its checks and the next
+  run is blocked. Measured on omnimarket#9964 on 2027-01-01, where four re-runs on ab5b7ca3 cancelled the runs
+  on 69f71f4e and cost the author about fifteen minutes, and again on 2026-11-12 in another repository, where
+  the same eviction produced 23 cancelled checks. Both re-run paths now read the run and the branch tip live
+  and refuse a superseded head, failing closed on a head they cannot read. This delivers the node half; the
+  gh shim half is blocked on the shrink-only canonical-file-shape baseline and is not in this change.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+requirements:
+- id: req-omn28986-superseded-head
+  statement: A re-run whose run is not on the branch's live head never reaches GitHub.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: a re-run on a superseded head is refused and no POST is sent, driven by the recorded
+      #9964 heads -- falsifier: the refusal is absent and the rerun POST appears in the sent requests'
+  - id: AC2
+    statement: 'AC2: isolated: a re-run on the live head still passes through in both re-run modes -- falsifier:
+      the guard refuses a current head and the rerun POST is never sent'
+  - id: AC3
+    statement: 'AC3: isolated: an unreadable run, branch or head is refused rather than assumed current, and an
+      API error body is not read as a head -- falsifier: a non-commit value is accepted as a live head'
+  - id: AC4
+    statement: 'AC4: integrated: on a lab host at the resulting commit the pytest of this slice is run and its
+      output is read back -- falsifier: pytest on the lab host fails, or no lab run row names the commit'
+evidence_requirements:
+- kind: tests
+  description: The node's test suite passes at the pushed head.
+  command: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28986-ac1
+  description: The re-run on ab5b7ca3 while the tip is 69f71f4e is refused in both modes and sends no POST.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov -k superseded
+    cwd: .
+- id: dod-omn28986-ac2
+  description: A re-run on the live head is still sent, in the whole-run and the failed-jobs path.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov -k live_head
+    cwd: .
+- id: dod-omn28986-ac3
+  description: A deleted branch, an error body and a short or uppercase head are each refused, not accepted.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov -k "unreadable or error_body or only_a_real_head"
+    cwd: .
+- id: dod-omn28986-ac4
+  description: 'Hosted proxy for AC4: the whole slice passes. The lab run at the pushed head is read and named
+    in the pull request.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov
+    cwd: .
+- id: dod-omn28986-integration-proof
+  description: The node's suite runs on a lab host at the pushed head; only the local Done gate runs this check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse
+      HEAD)" --lane dod-integration-proof-28986 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+      tests/test_ci_rerun_effect.py -q --no-cov
+    cwd: .

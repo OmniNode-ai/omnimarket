@@ -64,6 +64,7 @@ def _row(
     slot: str | None = BETA_KEY_SLOT,
     tenant: str = _SLUG,
     revoked: bool = False,
+    expired: bool = False,
 ) -> dict[str, Any]:
     return {
         "api_key_ref": ref,
@@ -72,7 +73,7 @@ def _row(
         "name": name,
         "created_at": _NOW - timedelta(hours=hours_ago),
         "revoked_at": _NOW if revoked else None,
-        "expires_at": None,
+        "expires_at": _NOW - timedelta(minutes=5) if expired else None,
         "bound_host": None,
         "workspace_id": None,
         "member_id": None,
@@ -163,4 +164,34 @@ def test_a_save_that_failed_after_publishing_leaves_the_previous_key_answering()
     # keep its working key (revision 1), not end up with none.
     old = _row("ref-old", name="first", hours_ago=5, revision=1)
     undone = _row("ref-new", name="renamed", hours_ago=1, revision=2, revoked=True)
+    assert _chosen([old, undone]) == {"ref-old"}
+
+
+def test_a_newer_key_that_has_expired_does_not_bring_back_the_old_one() -> None:
+    # The old key could not be switched off when it was replaced, and the key
+    # that replaced it has expired since. The customer replaced the old key, so
+    # the call ends without a key instead of running on it.
+    old = _row("ref-old", name="first", hours_ago=5, revision=1)
+    legacy = _row("ref-legacy", name="before", hours_ago=9, revision=None)
+    new = _row("ref-new", name="renamed", hours_ago=1, revision=2, expired=True)
+    assert _chosen([old, new]) == {None}
+    assert _chosen([legacy, new]) == {None}
+    assert _chosen([new, legacy, old]) == {None}
+    # A date that nobody can read counts as expired.
+    unreadable = {**new, "expires_at": "soon"}
+    assert _chosen([old, unreadable]) == {None}
+
+
+def test_an_expired_key_holds_back_only_the_older_keys_of_its_own_slot() -> None:
+    # Another slot goes on, a third save of the same slot takes over, and an
+    # expired key that was undone holds nothing back.
+    old = _row("ref-old", name="first", hours_ago=5, revision=1)
+    new = _row("ref-new", name="renamed", hours_ago=2, revision=2, expired=True)
+    other = _row("ref-b", name="team-b", hours_ago=3, revision=1, slot="team-b")
+    third = _row("ref-third", name="third", hours_ago=1, revision=3)
+    assert _chosen([old, new, other]) == {"ref-b"}
+    assert _chosen([old, new, third]) == {"ref-third"}
+    undone = _row(
+        "ref-new", name="renamed", hours_ago=2, revision=2, expired=True, revoked=True
+    )
     assert _chosen([old, undone]) == {"ref-old"}
