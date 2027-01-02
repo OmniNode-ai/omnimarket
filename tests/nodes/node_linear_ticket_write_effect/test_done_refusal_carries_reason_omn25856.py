@@ -77,11 +77,13 @@ async def _logged(reason: str, caplog: pytest.LogCaptureFixture) -> tuple[str, U
 async def test_the_writer_log_names_ticket_correlation_lane_and_cause(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    line, correlation_id = await _logged(_CAUSE, caplog)
-    assert _TICKET in line
+    # The cause does not name the ticket, so only the log line itself can.
+    cause = "dod_verify reached no output (exit_code=-1): Timeout"
+    line, correlation_id = await _logged(cause, caplog)
+    assert f"ticket={_TICKET} " in line
     assert str(correlation_id) in line
     assert "lane-a" in line
-    assert _CAUSE in line
+    assert cause in line
 
 
 async def test_the_writer_log_is_one_bounded_line_without_a_credential(
