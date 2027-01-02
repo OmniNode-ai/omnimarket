@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC44"]
+delivers: ["AC12"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -128,6 +128,16 @@ requirements:
     acceptance:
       - id: "AC44"
         statement: "AC44: isolated: an operator prompt whose ledger rows are longer than one append request takes is appended whole over several requests, every append error is counted as an attempt, and a queued prompt that raises does not stop the prompts after it -- falsifier: uv run pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac61"
+    statement: "a proven build record names holds that expire"
+    acceptance:
+      - id: "AC61"
+        statement: "AC61: isolated: a proven build record can name a hold for a workload with a reason and an end time, and a hold past its end refuses the record -- falsifier: `uv run pytest tests -q -k proven_record_hold_expiry` fails when an expired hold is accepted"
+  - id: "req-omn28116-ac62"
+    statement: "a pull request comment can be sent only as the writer App"
+    acceptance:
+      - id: "AC62"
+        statement: 'AC62: isolated: onex scm pr-comment --as-writer-app sends a comment only as the writer App, sends nothing when the identity choice is the personal token, and no other verb takes the flag -- falsifier: `uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q -k writer_app` fails at the merge base and passes on the change'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -451,4 +461,57 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac61-hold-expiry"
+    description: >-
+      Through the hand-record command and the handler, a live named hold is recorded and an ended one refuses the record,
+      when written and when a following namespace reads it. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC61"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_record_hold_expiry.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac61-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the hold-expiry test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac61 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_record_hold_expiry.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac62-comment-as-writer-app"
+    description: >-
+      The comment goes out on the App token, a choice of the personal token sends nothing, and only pr-comment takes the
+      flag. The new tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC62"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q --no-cov -p no:randomly -k writer_app"
+        cwd: "."
+  - id: "dod-omn28116-ac12-pin-follow"
+    description: >-
+      A scheduled run held by a branch pin moves each older factory or runtime CronJob image in the namespaces the deploy
+      login is asked about to the proven build, image only and forward only, applies nothing to the pinned namespace, and
+      says why when it moves nothing. lab-landing and lab-factory are not moved, and neither is a CronJob listed
+      as_declared, lab-checks/topic-provision-apply among them. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC12"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follower_pin_under_branch_pin_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac12-pin-follow-lab"
+    description: >-
+      On a lab host, at the pushed sha, the branch-pin follow test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac12-pin --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follower_pin_under_branch_pin_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

@@ -3,23 +3,34 @@
 """Unit tests for dispatch_items executor path (OMN-8406).
 
 Covers:
-- Skill dispatch_items are executed when dispatch_phases=True and the
-  contract phase spec declares them.
-- A bogus skill name (subprocess non-zero exit) causes phase failure.
-- dry_run bypasses skill invocation entirely.
-- Non-skill dispatch modes are skipped without error.
-- Empty skill_or_command is a configuration error (returns failure).
-- Phase-end event carries failure metadata when a dispatch_item fails.
+- Each skill dispatch_item is run as one delegated session, never as a process
+  started by this node.
+- A session that fails, times out or cannot be sent causes phase failure.
+- dry_run, non-skill modes and an empty skill_or_command start no session.
+- halt_on_failure and the phase timeout reach the session.
+- The bus session sends the typed delegation request and reads its receipt.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import subprocess
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+from uuid import uuid4
 
+import pytest
 from omnibase_core.models.overseer import ModelDispatchItem
 
+from omnimarket.models.delegation.model_delegation_target import (
+    ModelDelegationTargetRequest,
+    ModelDelegationTargetResult,
+)
 from omnimarket.nodes.node_overnight.handlers.handler_overnight import (
     EnumOvernightStatus,
     EnumPhase,
@@ -31,6 +42,47 @@ from omnimarket.nodes.node_overnight.models.model_overnight_contract import (
     ModelOvernightContract,
     ModelOvernightPhaseSpec,
 )
+
+
+@pytest.fixture(autouse=True)
+def no_process_may_start() -> Iterator[None]:
+    """A model call put back as a process started here fails every test below."""
+    started: list[object] = []
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        started.append(args)
+        raise OSError("node_overnight started a process")
+
+    with (
+        patch.object(subprocess, "Popen", refuse),
+        patch.object(asyncio, "create_subprocess_exec", refuse),
+        patch.object(asyncio, "create_subprocess_shell", refuse),
+    ):
+        yield
+    assert started == [], "node_overnight started a process"
+
+
+class FakeSession:
+    """Answers each skill with the next scripted status or exception."""
+
+    def __init__(self, *outcomes: str | Exception) -> None:
+        self.outcomes = list(outcomes) or ["completed"]
+        self.calls: list[tuple[str, float]] = []
+
+    def run(self, skill: str, timeout_seconds: float) -> ModelDelegationTargetResult:
+        self.calls.append((skill, timeout_seconds))
+        outcome = self.outcomes[min(len(self.calls), len(self.outcomes)) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return ModelDelegationTargetResult.model_validate(
+            {
+                "request_id": uuid4(),
+                "target": "claude-code",
+                "status": outcome,
+                "exit_code": 0 if outcome == "completed" else 1,
+                "detail": "" if outcome == "completed" else "skill not found",
+            }
+        )
 
 
 def _make_contract_with_skill(
@@ -61,230 +113,90 @@ def _make_contract_with_skill(
     )
 
 
-# ---------------------------------------------------------------------------
-# _execute_dispatch_items unit tests
-# ---------------------------------------------------------------------------
+def _run(
+    session: FakeSession,
+    items: tuple[object, ...],
+    *,
+    dry_run: bool = False,
+    **kwargs: Any,
+) -> tuple[bool, str | None]:
+    command = ModelOvernightCommand(correlation_id="test", dry_run=dry_run)
+    return _execute_dispatch_items(items, command, run_skill=session.run, **kwargs)
 
 
-def test_execute_dispatch_items_dry_run_skips_subprocess() -> None:
-    """dry_run must not invoke any subprocess."""
-    items = (
-        _make_contract_with_skill("merge_sweep", "onex:merge_sweep")
-        .phases[0]
-        .dispatch_items
+def _items(skill: str | None, mode: str = "skill") -> tuple[object, ...]:
+    return (
+        _make_contract_with_skill("merge_sweep", skill, mode).phases[0].dispatch_items
     )
-    command = ModelOvernightCommand(correlation_id="test-dry", dry_run=True)
 
-    with patch("subprocess.run") as mock_run:
-        success, error = _execute_dispatch_items(items, command)
 
-    assert success is True
-    assert error is None
-    mock_run.assert_not_called()
+def test_execute_dispatch_items_dry_run_starts_no_session() -> None:
+    session = FakeSession()
+
+    assert _run(session, _items("onex:merge_sweep"), dry_run=True) == (True, None)
+    assert session.calls == []
 
 
 def test_execute_dispatch_items_non_skill_mode_is_skipped() -> None:
-    """dispatch_items with mode != 'skill' are silently skipped."""
-    item = ModelDispatchItem(
-        theme_id="blocked-1",
-        title="Blocked item",
-        target_repo="omnimarket",
-        dispatch_mode="blocked_on_human",
-        skill_or_command=None,
-        priority="P1",
-    )
-    command = ModelOvernightCommand(correlation_id="test-mode", dry_run=False)
+    session = FakeSession()
 
-    with patch("subprocess.run") as mock_run:
-        success, error = _execute_dispatch_items((item,), command)
-
-    assert success is True
-    assert error is None
-    mock_run.assert_not_called()
+    assert _run(session, _items(None, "blocked_on_human")) == (True, None)
+    assert session.calls == []
 
 
 def test_execute_dispatch_items_empty_skill_returns_failure() -> None:
-    """A skill dispatch_item with no skill_or_command is a config error."""
-    items = (
-        _make_contract_with_skill("merge_sweep", skill=None).phases[0].dispatch_items
-    )
-    command = ModelOvernightCommand(correlation_id="test-empty-skill", dry_run=False)
+    session = FakeSession()
 
-    success, error = _execute_dispatch_items(items, command)
+    success, error = _run(session, _items(None))
 
     assert success is False
     assert error is not None
-    assert "empty" in error.lower() or "skill_or_command" in error
+    assert "skill_or_command is empty" in error
+    assert session.calls == []
 
 
-def test_execute_dispatch_items_bogus_skill_subprocess_failure() -> None:
-    """Non-zero exit from subprocess propagates as failure with error message."""
-    items = (
-        _make_contract_with_skill("merge_sweep", "bogus:nonexistent_skill")
-        .phases[0]
-        .dispatch_items
+def test_execute_dispatch_items_completed_session_is_success() -> None:
+    session = FakeSession("completed")
+
+    assert _run(session, _items("onex:merge_sweep"), timeout_seconds=120) == (
+        True,
+        None,
     )
-    command = ModelOvernightCommand(correlation_id="test-bogus", dry_run=False)
+    assert session.calls == [("onex:merge_sweep", 120)]
 
-    fake_result = MagicMock()
-    fake_result.returncode = 1
-    fake_result.stderr = "Error: skill not found: bogus:nonexistent_skill"
 
-    with patch("subprocess.run", return_value=fake_result):
-        success, error = _execute_dispatch_items(items, command)
+@pytest.mark.parametrize("status", ["failed", "timed_out", "duplicate"])
+def test_execute_dispatch_items_session_not_completed_is_failure(status: str) -> None:
+    success, error = _run(FakeSession(status), _items("bogus:nonexistent_skill"))
 
     assert success is False
     assert error is not None
     assert "bogus:nonexistent_skill" in error
-    assert "1" in error  # exit code in message
+    assert status in error
+    assert "skill not found" in error
 
 
-def test_execute_dispatch_items_success_path() -> None:
-    """A skill that exits 0 returns success."""
-    items = (
-        _make_contract_with_skill("merge_sweep", "onex:merge_sweep")
-        .phases[0]
-        .dispatch_items
-    )
-    command = ModelOvernightCommand(correlation_id="test-ok", dry_run=False)
-
-    fake_result = MagicMock()
-    fake_result.returncode = 0
-    fake_result.stderr = ""
-
-    with patch("subprocess.run", return_value=fake_result):
-        success, error = _execute_dispatch_items(items, command)
-
-    assert success is True
-    assert error is None
-
-
-def test_execute_dispatch_items_claude_not_in_path_returns_failure() -> None:
-    """FileNotFoundError from missing 'claude' binary is captured as failure."""
-    items = (
-        _make_contract_with_skill("merge_sweep", "onex:merge_sweep")
-        .phases[0]
-        .dispatch_items
-    )
-    command = ModelOvernightCommand(correlation_id="test-no-claude", dry_run=False)
-
-    with patch("subprocess.run", side_effect=FileNotFoundError("claude not found")):
-        success, error = _execute_dispatch_items(items, command)
+def test_execute_dispatch_items_no_receipt_in_time_is_failure() -> None:
+    success, error = _run(FakeSession(TimeoutError()), _items("onex:slow_skill"))
 
     assert success is False
     assert error is not None
-    assert "not found" in error.lower() or "claude" in error.lower()
+    assert "timed out" in error
 
 
-def test_execute_dispatch_items_timeout_returns_failure() -> None:
-    """TimeoutExpired is captured and propagated as failure."""
-    items = (
-        _make_contract_with_skill("merge_sweep", "onex:slow_skill")
-        .phases[0]
-        .dispatch_items
-    )
-    command = ModelOvernightCommand(correlation_id="test-timeout", dry_run=False)
+@pytest.mark.parametrize(("halt", "attempts"), [(True, 1), (False, 2)])
+def test_execute_dispatch_items_halt_on_failure_decides_continuation(
+    halt: bool, attempts: int
+) -> None:
+    session = FakeSession(ConnectionError("no broker"), "completed")
+    items = _items("onex:skill_a") + _items("onex:skill_b")
 
-    with patch(
-        "subprocess.run",
-        side_effect=subprocess.TimeoutExpired(cmd=["claude"], timeout=300),
-    ):
-        success, error = _execute_dispatch_items(items, command)
+    success, error = _run(session, items, halt_on_failure=halt)
 
     assert success is False
     assert error is not None
-    assert "timed out" in error.lower() or "timeout" in error.lower()
-
-
-def test_execute_dispatch_items_uses_phase_spec_timeout() -> None:
-    """timeout_seconds from the phase spec is passed to subprocess.run, not hardcoded 300."""
-    items = (
-        _make_contract_with_skill("merge_sweep", "onex:merge_sweep")
-        .phases[0]
-        .dispatch_items
-    )
-    command = ModelOvernightCommand(correlation_id="test-timeout-param", dry_run=False)
-
-    fake_result = MagicMock()
-    fake_result.returncode = 0
-    fake_result.stderr = ""
-
-    with patch("subprocess.run", return_value=fake_result) as mock_run:
-        success, error = _execute_dispatch_items(items, command, timeout_seconds=120)
-
-    assert success is True
-    assert error is None
-    _call_kwargs = mock_run.call_args
-    assert _call_kwargs.kwargs.get("timeout") == 120
-
-
-def test_execute_dispatch_items_file_not_found_halt_on_failure_true_halts() -> None:
-    """FileNotFoundError with halt_on_failure=True returns failure immediately."""
-    items = (
-        _make_contract_with_skill("merge_sweep", "onex:merge_sweep")
-        .phases[0]
-        .dispatch_items
-    )
-    command = ModelOvernightCommand(correlation_id="test-fnf-halt", dry_run=False)
-
-    with patch("subprocess.run", side_effect=FileNotFoundError("no claude")):
-        success, error = _execute_dispatch_items(items, command, halt_on_failure=True)
-
-    assert success is False
-    assert error is not None
-    assert "not found" in error.lower() or "claude" in error.lower()
-
-
-def test_execute_dispatch_items_file_not_found_halt_on_failure_false_continues() -> (
-    None
-):
-    """FileNotFoundError with halt_on_failure=False logs and continues to next item."""
-    from omnibase_core.models.overseer import (
-        ModelDispatchItem,
-    )
-
-    item1 = ModelDispatchItem(
-        theme_id="item-fnf",
-        title="Item that raises FileNotFoundError",
-        target_repo="omnimarket",
-        dispatch_mode="skill",
-        skill_or_command="onex:skill_a",
-        priority="P1",
-    )
-    item2 = ModelDispatchItem(
-        theme_id="item-ok",
-        title="Item that succeeds",
-        target_repo="omnimarket",
-        dispatch_mode="skill",
-        skill_or_command="onex:skill_b",
-        priority="P1",
-    )
-
-    command = ModelOvernightCommand(correlation_id="test-fnf-continue", dry_run=False)
-
-    fake_ok = MagicMock()
-    fake_ok.returncode = 0
-    fake_ok.stderr = ""
-
-    call_count = 0
-
-    def side_effect(*args: object, **kwargs: object) -> MagicMock:
-        nonlocal call_count
-        call_count += 1
-        if call_count == 1:
-            raise FileNotFoundError("no claude")
-        return fake_ok
-
-    with patch("subprocess.run", side_effect=side_effect):
-        success, error = _execute_dispatch_items(
-            (item1, item2), command, halt_on_failure=False
-        )
-
-    # item1 failed, item2 succeeded — last_error set so overall failure reported
-    # but item2 WAS attempted (call_count == 2)
-    assert call_count == 2
-    assert success is False
-    assert error is not None
+    assert "no broker" in error
+    assert len(session.calls) == attempts
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +216,7 @@ def test_bogus_skill_in_contract_causes_phase_failure_and_session_failed() -> No
 
     # Inject a trivially-passing dispatcher for all phases except merge_sweep,
     # which has the bogus dispatch_item. merge_sweep dispatcher itself succeeds
-    # (exits normally) but the dispatch_item subprocess fails.
+    # (exits normally) but the delegated session fails.
     def ok(
         cmd: ModelOvernightCommand, c: ModelOvernightContract | None
     ) -> tuple[bool, str | None]:
@@ -328,22 +240,26 @@ def test_bogus_skill_in_contract_causes_phase_failure_and_session_failed() -> No
         event_bus=capture_event,
     )
 
-    fake_result = MagicMock()
-    fake_result.returncode = 127
-    fake_result.stderr = "claude: skill not found: bogus:nonexistent_skill"
+    bus = FakeBus("failed")
 
-    with patch("subprocess.run", return_value=fake_result):
-        result = handler.handle(
-            ModelOvernightCommand(
-                correlation_id="e2e-bogus-skill",
-                overnight_contract=contract,
-                dry_run=False,
-                skip_nightly_loop=True,
-                skip_build_loop=True,
-            ),
-            dispatch_phases=True,
-        )
+    def factory() -> Any:
+        return bus
 
+    result = handler.handle(
+        ModelOvernightCommand(
+            correlation_id="e2e-bogus-skill",
+            overnight_contract=contract,
+            dry_run=False,
+            skip_nightly_loop=True,
+            skip_build_loop=True,
+        ),
+        dispatch_phases=True,
+        skill_bus=factory,
+    )
+
+    ((_, envelope),) = bus.published
+    assert envelope["payload"]["brief"] == "/bogus:nonexistent_skill"
+    assert envelope["payload"]["timeout_seconds"] == 60
     # Acceptance: non-zero outcome (FAILED status)
     assert result.session_status == EnumOvernightStatus.FAILED
     assert "merge_sweep" in result.phases_failed
@@ -361,3 +277,91 @@ def test_bogus_skill_in_contract_causes_phase_failure_and_session_failed() -> No
     assert merge_sweep_end is not None, "No phase-end event emitted for merge_sweep"
     assert merge_sweep_end["data"].get("phase_status") == "failed"
     assert merge_sweep_end["data"].get("error_message") is not None
+
+
+def _discard(topic: str, payload: bytes) -> None:
+    return None
+
+
+class FakeBus:
+    """A bus that answers the published request with a receipt for ``status``."""
+
+    def __init__(self, status: str | None) -> None:
+        self.status = status
+        self.published: list[tuple[str, dict[str, Any]]] = []
+        self.subscribed: list[str] = []
+        self.closed = False
+        self._receive: Callable[[Any], Awaitable[None]] | None = None
+
+    async def start(self) -> None:
+        return None
+
+    async def subscribe_ungrouped(
+        self, topic: str, on_message: Callable[[Any], Awaitable[None]]
+    ) -> Callable[[], Awaitable[None]]:
+        self.subscribed.append(topic)
+        self._receive = on_message
+
+        async def unsubscribe() -> None:
+            return None
+
+        return unsubscribe
+
+    async def publish(self, topic: str, *, key: bytes, value: bytes) -> None:
+        envelope = json.loads(value)
+        self.published.append((topic, envelope))
+        assert self._receive is not None, "published before subscribing"
+        if self.status is None:
+            return
+        # Noise and another run's receipt must both be passed over.
+        other = {"request_id": str(uuid4()), "target": "x", "status": "failed"}
+        mine = {
+            "request_id": envelope["payload"]["request_id"],
+            "target": "claude-code",
+            "status": self.status,
+        }
+        for body in (b"not json", json.dumps({"payload": other}).encode()):
+            await self._receive(SimpleNamespace(value=body))
+        await self._receive(
+            SimpleNamespace(value=json.dumps({"payload": mine}).encode())
+        )
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _run_skill_on(bus: FakeBus, skill: str, timeout: float) -> str:
+    handler = HandlerOvernight(event_bus=_discard)
+
+    def factory() -> Any:
+        return bus
+
+    return handler._skill_runner(factory)(skill, timeout).status
+
+
+def test_skill_session_sends_typed_request_and_reads_its_receipt() -> None:
+    bus = FakeBus("completed")
+
+    assert _run_skill_on(bus, "onex:merge_sweep", 20000) == "completed"
+
+    ((topic, envelope),) = bus.published
+    assert topic.endswith("onex.cmd.omnimarket.delegation-target-execute.v1")
+    assert bus.subscribed[0].endswith(
+        "onex.evt.omnimarket.delegation-target-completed.v1"
+    )
+    request = ModelDelegationTargetRequest.model_validate(envelope["payload"])
+    assert request.brief == "/onex:merge_sweep"
+    assert request.target == "claude-code"
+    assert request.call_site == "lab_job"
+    assert request.workspace_path == str(Path.cwd())
+    assert request.timeout_seconds == 10800
+    assert bus.closed
+
+
+def test_skill_session_times_out_without_a_receipt() -> None:
+    bus = FakeBus(None)
+
+    with pytest.raises(TimeoutError):
+        _run_skill_on(bus, "onex:merge_sweep", 0.05)
+
+    assert bus.closed

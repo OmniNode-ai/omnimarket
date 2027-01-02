@@ -115,6 +115,9 @@ from omnimarket.cloud.transport_cloud_delegation import (
 from omnimarket.handlers.cli_failure import say
 from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
+from omnimarket.nodes.node_onex_setup_effect.container.container_cloud_failure_cause import (
+    CLOUD_FAILURE_CAUSE,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _account_still_needed,
@@ -478,11 +481,9 @@ def cloud_status(onex_home: Path | None) -> None:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
-        environment, _ = environment_in_use(onex_home)
-        if environment is not None:
-            # AC7: plain words with the fix, never the store's error code.
-            raise _fail(_needs_a_key(environment)) from exc
-        raise _fail(str(exc)) from exc
+        raise _call_failed(exc, "", no_key=_CLOUD_LOGIN_REMEDIATION) from exc
+    except ValidationError as exc:  # a damaged saved address, which the error quotes
+        raise _call_failed(exc, "", no_key=_CLOUD_LOGIN_REMEDIATION) from None
     click.echo(f"gateway base_url: {credential.base_url}")
     click.echo(f"tenant_slug:      {credential.tenant_slug}")
     click.echo("api_key:          stored by reference (not shown)")
@@ -669,6 +670,7 @@ def cloud_delegate(
         budget_source = None
 
     ack = None
+    status = None
     try:
         with transport_factory(
             base_url=resolved_base_url,
@@ -691,7 +693,7 @@ def cloud_delegate(
             receipt = client.receipt(workflow_id, runner_identity=identity)
     except (ModelOnexError, ValidationError) as exc:
         raise _call_failed(
-            exc, resolved_base_url, sends_a_task=True, accepted=ack
+            exc, resolved_base_url, sends_a_task=True, accepted=ack, ended=status
         ) from exc
 
     # Both envelopes bind to the submission before the first byte is written.
@@ -711,8 +713,12 @@ def cloud_delegate(
     )
     record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
     plain = own_state.told_plainly(
-        receipt
+        receipt, onex_home
     )  # OMN-28703: no code of a person's own computer
+
+    failure = None
+    if status.status != "completed":
+        failure = CLOUD_FAILURE_CAUSE.of_receipt(receipt, resolved_base_url, plain)
 
     if as_json:
         environment, _ = environment_in_use(onex_home)
@@ -735,6 +741,8 @@ def cloud_delegate(
                     # a run with no code is named only by its reason (run 40bb81de)
                     "failure_reason": plain.terminal_failure_reason,
                     "own_computer_away": plain.own_machine_away,
+                    # what onex makes of the two, for the TUI and Claude Code (AC7)
+                    "failure_cause": None if failure is None else failure.cause.value,
                 }
             )
         )
@@ -756,34 +764,17 @@ def cloud_delegate(
     if plain.own_machine_away is not None:
         click.echo(plain.own_machine_away, err=True)
 
-    if status.status != "completed":
+    if failure is not None:
         # OMN-17372: the gateway's own attribution, printed before the exit
         # message so the operator sees the code and what to do about it even
         # when the message itself scrolls past.
-        # A task that needed the person's own computer is told in one sentence, below.
-        for line in _failure_attribution_lines(receipt) if plain is receipt else ():
+        # A code of the person's own computer is told in one sentence, below.
+        found = own_state.causes(plain, _failure_attribution_lines(plain))
+        known = {o for p in click.get_current_context().command.params for o in p.opts}
+        for line in CLOUD_FAILURE_CAUSE.without_options(found, known):
             click.echo(line, err=True)
 
-        detail = (
-            plain.terminal_remediation
-            if plain.terminal_remediation is not None
-            else (
-                "the runtime returned no content"
-                if receipt.result_content is None
-                else "the runtime returned partial content"
-            )
-        )
-        # The remediation arrives already terminated; the two fallback phrases
-        # do not. One sentence either way, never "retry.." and never "content
-        # The receipt".
-        detail = detail.removesuffix(".") + "."
-        named_code = (
-            f" [{plain.terminal_failure_code}]"
-            if plain.terminal_failure_code is not None
-            else ""
-        )
-        ended = {"run": workflow_id, "status": status.status, "code": named_code}
-        raise _fail(say("cloud_run_ended", **ended, detail=detail))
+        raise _fail(failure.line)
 
 
 # --------------------------------------------------------------------------
@@ -887,4 +878,4 @@ def cloud_receipt(
     click.echo(f" receipt: {written['receipt']}", err=True)
     record_gateway_run(ctx.obj, receipt, None, resolved_base_url)
     _echo_model(receipt)
-    _OWN_COMPUTER.say_own_computer(receipt)
+    _OWN_COMPUTER.say_own_computer(receipt, onex_home)

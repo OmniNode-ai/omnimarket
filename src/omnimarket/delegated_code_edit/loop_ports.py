@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -34,7 +35,6 @@ from collections.abc import Callable, Sequence
 from itertools import pairwise
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlparse
 
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
@@ -51,9 +51,7 @@ from omnimarket.delegation.rubric.tool_use_transcript import (
 )
 from omnimarket.handlers import delegate_retry_cause as retry_causes
 from omnimarket.handlers.code_edit_worktree_diff import read_worktree_diff
-from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
-    DelegatePinViolationError,
     LoopReceiptExistsError,
     ModelCheckResult,
     ModelDeclaredCheck,
@@ -68,6 +66,9 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_ru
     read_delegate_receipt,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
+    asked_call,
+    left_the_pin,
+    retried_reply,
     turn_reply,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
@@ -108,37 +109,6 @@ IN_PROCESS_DELEGATE_FLAGS: tuple[str, ...] = (
 def deployed_lane_delegate_flags(lane: str) -> tuple[str, ...]:
     """Delegate turns go over the bus to the lane's deployed orchestrator."""
     return ("--bus", "kafka", "--lane", lane, "--locus", "deployed-lane")
-
-
-class DelegatePinUnresolvedError(ValueError):
-    """A pinned backend id names no backend with a usable endpoint (OMN-20514)."""
-
-
-def resolve_delegate_pin(backend_id: str) -> ModelDelegatePin:
-    """The pin for ``backend_id``, resolved from the routing contract and overlay.
-
-    Raises :class:`DelegatePinUnresolvedError` for an unknown backend, or one
-    with no endpoint URL or no host in it, so no model turn is sent before the
-    host a turn will use is known.
-    """
-    backend = resolve_bifrost_backend(backend_id)
-    if backend is None:
-        raise DelegatePinUnresolvedError(
-            f"backend {backend_id!r} is not in the routing contract"
-        )
-    endpoint = (backend.endpoint_url or "").strip()
-    host = urlparse(endpoint).hostname or ""
-    if not host:
-        raise DelegatePinUnresolvedError(
-            f"backend {backend_id!r} has no endpoint host to pin "
-            f"(endpoint_url={endpoint or 'null'})"
-        )
-    return ModelDelegatePin(
-        backend_id=backend_id,
-        host=host,
-        endpoint_url=endpoint,
-        model_name=(backend.model_name or "").strip(),
-    )
 
 
 def _git_env() -> dict[str, str]:
@@ -492,13 +462,14 @@ class DelegatedCodeEditPorts:
                 list(check.argv),
                 cwd=root,
                 capture_output=True,
-                text=True,
+                # Text, and a check that ran stands by its exit code, whatever bytes it printed.
+                errors="replace",
                 timeout=check.timeout_seconds,
                 check=False,
                 env=_check_env(),
             )
         except subprocess.TimeoutExpired as exc:
-            out = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
+            out = exc.stdout if isinstance(exc.stdout, str) else ""
             return ModelCheckResult(
                 name=check.name,
                 status="timeout",
@@ -541,7 +512,13 @@ class DelegatedCodeEditPorts:
         try:
             return self._delegate_turn(request, prompt_path, response_contract)
         finally:
-            prompt_path.unlink(missing_ok=True)
+            # A file that stays never replaces the answer or the error on its way.
+            try:
+                prompt_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logging.getLogger(__name__).warning(
+                    "a prompt file was not removed: %s", type(exc).__name__
+                )
 
     def _delegate_turn(
         self,
@@ -580,7 +557,7 @@ class DelegatedCodeEditPorts:
         argv += ["--traffic-class", request.traffic_class.value]
         if request.source_surface:
             argv += ["--source-surface", request.source_surface]
-        reply, retry_cause = self._delegate_attempt(argv)
+        reply, retry_cause = asked_call(lambda: self._delegate_attempt(argv))
         deployed_lane = any(
             flag == "--locus" and value == "deployed-lane"
             for flag, value in pairwise(flags)
@@ -596,19 +573,13 @@ class DelegatedCodeEditPorts:
             *IN_PROCESS_DELEGATE_FLAGS,
             *argv[flags_start + len(flags) :],
         ]
-        retry = self._delegate_attempt(retry_argv)[0].after(reply)
-        if retry.ok:
-            return retry
-        return retry.model_copy(
-            update={
-                "invalid_reason": bound_error(
-                    f"deployed-lane {retry_cause} (run {reply.run_id or '?'}); "
-                    f"in-process retry: {retry.invalid_reason}"
-                )
-            }
+        return retried_reply(
+            lambda: self._delegate_attempt(retry_argv, reply), reply, retry_cause
         )
 
-    def _delegate_attempt(self, argv: list[str]) -> tuple[ModelTurnReply, str]:
+    def _delegate_attempt(
+        self, argv: list[str], earlier: ModelTurnReply | None = None
+    ) -> tuple[ModelTurnReply, str]:
         try:
             result = self._run_delegate(argv)
         except subprocess.TimeoutExpired:
@@ -637,11 +608,7 @@ class DelegatedCodeEditPorts:
                 run_dir / "receipt.json", self._pin, verified.receipt_text
             )
             if violation:
-                raise DelegatePinViolationError(
-                    f"turn pinned to backend {self._pin.backend_id!r} on host "
-                    f"{self._pin.host} was not served there: {violation} "
-                    f"(delegate run {run_id or '?'})"
-                )
+                raise left_the_pin(self._pin, violation, verified, earlier)
         if problem:
             # The problem leads and the stderr keeps the end of the text, where a
             # long failure puts its cause.

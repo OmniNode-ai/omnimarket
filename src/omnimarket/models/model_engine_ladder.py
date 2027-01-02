@@ -12,7 +12,15 @@ from __future__ import annotations
 
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    model_validator,
+)
+
+from omnimarket.models.model_engine_rung_bounds import ModelEngineRungBounds
 
 CONTEXT_KEY = "engine_ladder"
 
@@ -25,9 +33,13 @@ class ModelEngineLadderEntry(BaseModel):
 
 
 class ModelEngineLadder(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 
-    entries: tuple[ModelEngineLadderEntry, ...] = Field(min_length=1)
+    # ``engine_ladder`` is the contract's key, so the config block validates as it stands.
+    entries: tuple[ModelEngineLadderEntry, ...] = Field(
+        min_length=1, validation_alias="engine_ladder"
+    )
+    cheapest_rung_bounds: ModelEngineRungBounds | None = None
 
     @model_validator(mode="after")
     def distinct_rungs(self) -> Self:

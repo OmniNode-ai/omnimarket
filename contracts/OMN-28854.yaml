@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28854
+title: "The close-out sweep reads and saves the run folder of an ended lane before it removes it"
+summary: >-
+  The sweep reads the run folder, the context folder and what is left of the worktree folder of an ended lane, saves
+  unsaved work into a declared folder on the host, reads the copy back and only then removes. One pure decision answers
+  remove, save first or keep; unread or unknown means keep. The record names every folder. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28854-folders-read-before-removal
+    statement: No folder of an ended lane is removed unread.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a run folder that is a code tree with changed, untracked or unpushed work is never removed before that work was saved and read back, and a folder that cannot be read or saved stays and is named with its reason"
+      - id: AC2
+        statement: "AC2: an empty list of trees is no permission: a run folder that is no code tree and a context folder are removed only when every file in them is of a declared throwaway kind or was saved, and anything else stays with its reason"
+      - id: AC3
+        statement: "AC3: every removed and every kept folder stands in the record of the sweep with what was read in it, where it was saved and why it stayed"
+evidence_requirements:
+  - kind: tests
+    description: Run the close-out sweep tests.
+    command: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28854-run-folder-work
+    description: The sweep tests of AC1, over real folders and real git.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect -q --no-cov -n 0 -p no:randomly -k run_folder_with_unsaved_work_stays
+        cwd: .
+  - id: dod-omn28854-empty-tree-list
+    description: The sweep tests of AC2, over real folders and real git.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect -q --no-cov -n 0 -p no:randomly -k empty_tree_list_is_no_permission
+        cwd: .
+  - id: dod-omn28854-record
+    description: The sweep tests of AC3, over real folders and real git.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect -q --no-cov -n 0 -p no:randomly -k record_names_every_folder
+        cwd: .
+  - id: dod-omn28854-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      folder decision the sweep asks.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lane_closeout_sweep_effect/handlers/handler_lane_closeout_sweep.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def decide_lane_folder(' > /dev/null"
+        cwd: .
+  - id: dod-omn28854-integration-proof
+    description: Run the sweep tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28854 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

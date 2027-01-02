@@ -18,6 +18,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models impor
     ModelSetupModelsAdded,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_cloud_end import (
+    ProtocolCloudEnd,
+)
 
 __all__ = ["HandlerSetupAddModels", "ProtocolCommandStream"]
 
@@ -34,6 +37,12 @@ class ProtocolCommandStream(Protocol):
         """The exit code."""
         raise NotImplementedError
 
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        """The exit code, stdout and stderr."""
+        raise NotImplementedError
+
 
 class HandlerSetupAddModels:
     """The command stores the models, then tests each with one real delegation and prints
@@ -44,6 +53,7 @@ class HandlerSetupAddModels:
         request: ModelSetupAddModels,
         runner: ProtocolCommandStream,
         progress: Callable[[str], None] | None,
+        cloud_end: ProtocolCloudEnd,
     ) -> ModelSetupModelsAdded:
         """A model whose test failed is still stored, and says so: the outcome is read
         from the results, not from the exit code alone."""
@@ -60,6 +70,8 @@ class HandlerSetupAddModels:
                 progress(say(words, **names))
 
         heard: list[str] = []
+        #: How the command says that the cloud part ended.
+        in_cloud: list[str] = []
         results: list[dict[str, object]] = []
         named = ", ".join(request.models)
 
@@ -73,6 +85,8 @@ class HandlerSetupAddModels:
                     total=len(request.models),
                     model=row[0]["model"],
                 )
+            elif (part := cloud_end.handle(raw)).model_fields_set:
+                in_cloud.extend(part.lines)
             elif raw.strip():
                 heard.append(raw.strip())
 
@@ -80,7 +94,12 @@ class HandlerSetupAddModels:
         adds = request.argv[:2] == ("models", "add")
         argv = (*request.argv, "--json") if adds else request.argv
         stdin = request.key.get_secret_value() + "\n" if request.key else None
-        code = await runner.stream(argv, hear, stdin=stdin)
+        if adds:
+            code = await runner.stream(argv, hear, stdin=stdin)
+        else:  # add-model prints no results
+            code, out, err = await runner.capture(argv, stdin=stdin)
+            for raw in (*out.splitlines(), *err.splitlines()):
+                hear(raw)
         refused = _not_saved(argv, results)
         if refused or (code and not results):
             if not refused:
@@ -97,12 +116,15 @@ class HandlerSetupAddModels:
         if not results:  # add-model: no per-model results to read
             ready = say("setup_ready", provider=request.label, models=named)
             line = Text(f"{tui_design().glyphs.done} {ready}", style("success"))
-            return ModelSetupModelsAdded(lines=(line,), saved=True, ok=True)
+            return ModelSetupModelsAdded(
+                lines=(line,), saved=True, ok=True, in_cloud=tuple(in_cloud)
+            )
         passed = all(row.get("status") == "passed" for row in results)
         return ModelSetupModelsAdded(
             lines=tuple(_tested_line(request.label, row) for row in results),
             saved=True,
             ok=passed,
+            in_cloud=tuple(in_cloud),
             for_cloud=_for_cloud(request) if passed else None,
         )
 

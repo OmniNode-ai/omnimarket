@@ -54,7 +54,6 @@ DECLARED: dict[str, dict[str, float]] = {
         "quality_check_timeout_seconds": 10,
         "llm_call_timeout_seconds": 120.0,
     },
-    "node_antipattern_index_effect": {"embedding_request_timeout_seconds": 30.0},
     "node_antipattern_match_effect": {"embedding_request_timeout_seconds": 30.0},
     "node_architecture_graph_populate_effect": {
         "retry_initial_backoff_seconds": 0.1,

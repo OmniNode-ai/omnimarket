@@ -36,6 +36,10 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelSchemaBackupRequest,
     ModelSchemaBackupResult,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_factory_job_follow import (
+    ModelFactoryJobFollowRequest,
+    ModelFactoryJobFollowResult,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -222,6 +226,12 @@ class ProtocolSchemaBackupGate(Protocol):
     def handle(self, request: ModelSchemaBackupRequest) -> ModelSchemaBackupResult: ...
 
 
+class ProtocolFactoryJobFollower(Protocol):
+    def handle(
+        self, request: ModelFactoryJobFollowRequest
+    ) -> ModelFactoryJobFollowResult: ...
+
+
 @dataclass(frozen=True)
 class LabRolloutPorts:
     """The five ports one run uses, and what a host that starts a fresh process per run keeps between them.
@@ -251,6 +261,7 @@ class LabRolloutPorts:
     backup_gate: ProtocolSchemaBackupGate | None = None
     backup_alarm: ProtocolPinAlarmHold | None = None
     scheduled: ProtocolScheduledRoll | None = None
+    factory_jobs: ProtocolFactoryJobFollower | None = None
 
 
 __all__: list[str] = [
@@ -258,6 +269,7 @@ __all__: list[str] = [
     "ProtocolBranchPin",
     "ProtocolCronJobPinReader",
     "ProtocolFactoryImage",
+    "ProtocolFactoryJobFollower",
     "ProtocolFailedRollAlarm",
     "ProtocolFailedRollAlarmState",
     "ProtocolImageCommit",

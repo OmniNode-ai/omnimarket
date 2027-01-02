@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28934"
+title: "The host disk orchestrator's settings and its decision policy can be set in the settings store"
+summary: >-
+  node_overlay_setting_set_effect gains one whole-document row for node_host_disk_orchestrator and one for
+  node_host_disk_decision_compute, each validated by the node's own model; the floor and fill marks come only from the
+  stored policy, and the eviction command has a declared reader (AC1). The orchestrator's scheduled runs are off unless
+  its record turns schedule_enabled on. The tests of this slice are read on a lab host (AC2).
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+- id: req-omn28934-ac1
+  statement: the eviction subscription, orchestrator and policy are declared, with the marks from the settings store
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: the overlay declares the eviction subscription, orchestrator and policy with floor and
+      fill marks from the settings store -- falsifier: pytest of the overlay finds a value in code or a missing subscription'
+- id: req-omn28934-ac2
+  statement: the tests of this slice run on a lab host at the resulting commit
+  acceptance:
+  - id: AC2
+    statement: 'AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is run
+      and its output is read back -- falsifier: pytest on the lab host fails, or no lab run row names the commit'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28934-settable-rows
+  description: Each whole document is stored on an empty store and a document its model refuses writes nothing; the
+    rows do not exist at the merge base.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_settings_omn28934.py
+      -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28934-declared-overlay
+  description: The eviction command has a declared reader, both records are whole documents of the store, no floor or
+    fill mark has a value in code, and a record that names no schedule switch starts no scheduled run.
+  source: manual
+  binds_ac:
+  - AC1
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_declared_omn28934.py
+      tests/nodes/node_host_disk_orchestrator/test_schedule_switch_omn28934.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28934-removal-guards
+  description: A clone an outside alternates file names is kept, a folder a live process works in is kept under a
+    symlinked class root, and the folders are read in slices that together reach every folder.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_host_disk_borrowed_and_linked_root_omn28934.py
+      -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28934-resumed-search
+  description: A borrower search cut short goes on where it stopped, reads changed places again before a removal and
+    stays unfinished until both are done, with its own time in each pass. No command removes stopped containers or
+    volumes, the hygiene run prunes no volume and keeps a stopped container set to restart.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_host_disk_resumed_search_omn28934.py
+      tests/nodes/node_host_disk_decision_compute/test_stopped_containers_and_volumes_omn28934.py
+      tests/nodes/node_lab_disk_hygiene_effect/test_restart_policy_omn28934.py
+      tests/nodes/node_lab_disk_hygiene_effect/test_no_volume_removal_omn28934.py
+      tests/nodes/node_lab_disk_watermark_effect/test_host_disk_search_time_omn28934.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28934-integration-proof
+  description: On a lab host, at the pushed sha, the tests of this slice run through the lab work unit. It binds no
+    criterion of its own.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28934 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_settings_omn28934.py
+      tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_declared_omn28934.py
+      tests/nodes/node_host_disk_orchestrator/test_schedule_switch_omn28934.py -q --no-cov -p no:randomly
+    cwd: .

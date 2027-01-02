@@ -10,6 +10,8 @@ key name or login label lives here.
 No tier has a default: a tier with no row is refused by the harness, by the name of the row.
 A row may also declare who is signed in (OMN-28300): ``runtime_signed_in: false`` says the deployed runtime holds no
 sign-in for the tier, and ``signed_in_hosts`` names the hosts (short host names) that do. Neither is set in code.
+A Grok Build backend (OMN-28950) keeps its row here too, with ``credential_order: [subscription]`` (its signed-in plan;
+an API key is never used) and its ``max_concurrent_jobs``.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ class ModelClaudeHarnessTier(BaseModel):
     effort: str | None = Field(default=None, min_length=1)
     runtime_signed_in: bool | None = None
     signed_in_hosts: list[str] = Field(default_factory=list)
+    # OMN-28950: how many runs of this backend one host holds at once; required by a grok-build backend.
+    max_concurrent_jobs: int | None = Field(default=None, ge=1)
 
 
 class ModelClaudeHarnessTiersOverlay(BaseModel):
