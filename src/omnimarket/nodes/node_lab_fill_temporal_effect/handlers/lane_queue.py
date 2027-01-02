@@ -41,6 +41,7 @@ from omnimarket.handlers.rsd_version import (
     decide_rsd_version,
     load_rsd_settings,
 )
+from omnimarket.models.model_lane_queue_unplaced import ModelLaneQueueUnplaced
 from omnimarket.models.rsd_version.model_rsd_version import (
     ModelRsdSettings,
     ModelRsdVersionRequest,
@@ -64,6 +65,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     second_lane_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    HELD_REFUSAL,
     NO_HOST,
     RESEND_HELD,
     RESEND_REFUSED,
@@ -149,15 +151,6 @@ class ModelLaneQueueLine(BaseModel):
         )
 
 
-class ModelLaneQueueUnplaced(BaseModel):
-    """A P0 line the pass left unplaced, and why."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    lane: str
-    reason: str
-
-
 class ModelLaneQueuePlan(BaseModel):
     """The plan step's answer: the lanes this run leased, and what it read on the way."""
 
@@ -167,6 +160,8 @@ class ModelLaneQueuePlan(BaseModel):
     take: tuple[str, ...] = ()
     #: Parallel starts by rank. Plans written before grouping carry only take.
     start_groups: tuple[tuple[str, ...], ...] = ()
+    #: Lines of ``take`` leased on top of the room, because the runner last refused each as held.
+    over_room: tuple[str, ...] = ()
     #: The ceiling on running lanes less those running: what this run may place. Never capped by a per-run count.
     room: int = Field(ge=0)
     #: How many lines this run holds a lease on (``len(take)``), so a reader sees leased against room and pending.
@@ -801,7 +796,9 @@ def plan_tick(
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
     until the change is ready again (OMN-27100). ``bounds.ordinary_places`` allows ordinary lines to start alongside P0
     only on independent pinned hosts. A line held by its ticket or pull request carries that reason on its row,
-    with no attempt counted. ``holders`` names the running lane that holds each busy ticket and pull request, so the
+    with no attempt counted. A line the runner last refused as held keeps its rank and is leased again on top of
+    the room, so it uses up no place: it is tried alone, and the lines behind it get the room if it is refused again.
+    ``holders`` names the running lane that holds each busy ticket and pull request, so the
     reason names it; a holding line or a line taken earlier in the plan is named the same way.
     """
     crashed = crashed or {}
@@ -818,11 +815,17 @@ def plan_tick(
     rows = queue.rows()
     changed: list[str] = []
     for lane, (at, code, said) in (runner_refused or {}).items():
-        row = rows.get(lane) or {}
-        age = _age(row, "placed_at", now)
-        if row.get("state") != STATE_DONE or age is None or at <= now - age:
-            continue
-        if not queue.reopen(lane, "refused-on-host") or not queue.lease(lane, placer):
+        row = rows.get(lane, {})
+        # A hold reported by the host leaves the line's restart budget intact.
+        if (
+            row.get("state") != STATE_DONE
+            or (age := _age(row, "placed_at", now)) is None
+            or at <= now - age
+            or not queue.reopen(
+                lane, "refused-on-host", counted=not HELD_REFUSAL.search(said)
+            )
+            or not queue.lease(lane, placer)
+        ):
             continue
         line = _line_of(queue, lane)
         verdict = judge(
@@ -940,6 +943,7 @@ def plan_tick(
     pr_merged: list[str] = []
     pr_closed: list[str] = []
     held_draft: list[str] = []
+    over_room: list[str] = []
     waiting = queue.pending_ranks(rows)
     for lane in waiting:
         if lane in hosts:
@@ -965,7 +969,7 @@ def plan_tick(
         if draft_pr is not None and _repairs_draft(queue, lane, draft_pr):
             held_draft.append(lane)
             continue
-        full = len(hosts) >= room
+        full = len(hosts) - len(over_room) >= room
         try:
             line = _line_of(queue, lane)
         except LaneQueueError as exc:
@@ -993,6 +997,7 @@ def plan_tick(
             continue
         if started is not None:
             queue.clear_started(lane, placer)
+        over_room += places.refused_as_held(lane, row)
         hosts[lane] = line.host
         places.take(
             owners, lane, (line.ticket, *named_prs(line.pr, line.brief), *second)
@@ -1004,34 +1009,28 @@ def plan_tick(
             hosts=hosts,
             pool_host=bounds.pool_host,
             places=bounds.ordinary_places,
+            extra=frozenset(over_room),
         )
     )
-    # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
     take = order.take
-    finished = {*take, *already, *pr_merged}
-    marked = [lane for lane in gave_up if queue.is_p0(lane)]
-    p0_unplaced = tuple(
-        ModelLaneQueueUnplaced(
-            lane=lane,
-            reason=places.not_taken(
-                queue,
-                lane,
-                refused=STATE_REFUSED,
-                unsettled=unsettled,
-                held_draft=held_draft,
-                full=len(take) >= room,
-                room=room,
-                now=now,
-                owners=owners,
-            ),
-        )
-        for lane in (*marked, *order.marked)
-        if lane not in finished
+    p0_unplaced = places.unplaced_p0(
+        queue,
+        gave_up,
+        order,
+        (*already, *pr_merged),
+        over_room,
+        refused=STATE_REFUSED,
+        unsettled=unsettled,
+        held_draft=held_draft,
+        room=room,
+        now=now,
+        owners=owners,
     )
     return ModelLaneQueuePlan(
         placer=placer,
         take=take,
         start_groups=order.groups,
+        over_room=tuple(over_room),
         room=room,
         leased=len(take),
         pending=len(set(waiting).difference(already, malformed, pr_merged, pr_closed)),
@@ -1159,6 +1158,8 @@ def launch_tick(
     out_of_time = Event()
     started: list[str] = []
     target = plan.leased if fill is None else fill
+    if fill is None and plan.over_room:
+        target = min(target, plan.room)
     room = _Room(target, target if limit is None else limit)
 
     def one(lane: str) -> ModelLaneQueuePlacement:

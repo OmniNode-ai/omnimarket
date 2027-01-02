@@ -196,7 +196,6 @@ node_lab_fill_temporal_effect/contract.yaml window_seconds=30
 node_lab_fill_temporal_effect/contract.yaml window_seconds=600
 node_lab_fill_temporal_effect/handlers/lane_queue.py host_state_delay_seconds=1800
 node_lab_fill_temporal_effect/handlers/lane_queue.py max_host_state_ends=6
-node_lab_fill_temporal_effect/handlers/placement_verdict.py HELD_TICKET_DELAY_SECONDS=1800
 node_lab_fill_temporal_effect/handlers/placement_verdict.py RETRY_DELAY_SECONDS=300
 node_lab_fill_temporal_effect/handlers/placement_verdict.py delay_seconds=0
 node_lab_fill_temporal_effect/handlers/placement_verdict.py delay_seconds=0

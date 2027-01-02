@@ -8,6 +8,7 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
+from omnimarket.models.model_lane_queue_unplaced import ModelLaneQueueUnplaced
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,
     ModelQueuePlacesRequest,
@@ -35,6 +36,8 @@ class ProtocolQueueRows(Protocol):
 
     def document(self, item: str) -> str | None: ...
 
+    def is_p0(self, item: str) -> bool: ...
+
     def lease(self, item: str, placer: str) -> bool: ...
 
     def release(
@@ -50,6 +53,24 @@ class ProtocolQueueRows(Protocol):
 
 class ProtocolQueuePlaces(Protocol):
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
+
+    def refused_as_held(self, lane: str, row: Mapping[str, Any]) -> tuple[str, ...]: ...
+
+    def unplaced_p0(
+        self,
+        queue: ProtocolQueueRows,
+        gave_up: Collection[str],
+        order: ModelQueuePlaces,
+        done: Collection[str],
+        over_room: Collection[str],
+        *,
+        refused: str,
+        unsettled: Collection[str],
+        held_draft: Collection[str],
+        room: int,
+        now: datetime,
+        owners: Mapping[str, list[str]],
+    ) -> tuple[ModelLaneQueueUnplaced, ...]: ...
 
     def owners(
         self,

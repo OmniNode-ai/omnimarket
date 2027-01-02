@@ -30,6 +30,7 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.model_lab_pool_place import ModelLabPoolPlaceRequest
+from omnimarket.models.model_lane_queue_unplaced import ModelLaneQueueUnplaced
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     drafts_from_config,
     reader_from_config,
@@ -38,7 +39,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     REASON_CHARS,
     ModelLaneQueueBounds,
     ModelLaneQueuePlan,
-    ModelLaneQueueUnplaced,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
