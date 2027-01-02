@@ -31,6 +31,9 @@ from omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_commands i
     MergedPrEvidenceUnavailableError,
     git,
 )
+from omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_units import (
+    UnitSnapshotError,
+)
 from omnimarket.nodes.node_worktree_reconcile_effect.handlers.probe_classes import (
     PROBE_DEFERRED_PREFIX,
     PROBE_NEEDS_HUMAN_PREFIX,
@@ -59,6 +62,22 @@ _JUNK = {
     "dist",
     "build",
 }
+
+
+def _unit_error_detail(exc: Exception) -> object:
+    # A snapshot error names a path or a command, never file content. Another class of
+    # error may quote what it read, so only its class is carried.
+    return exc if isinstance(exc, UnitSnapshotError) else type(exc).__name__
+
+
+def _with_probe_error(facts: ModelWorktreeFacts, error: str) -> ModelWorktreeFacts:
+    return facts.model_copy(update={"probe_errors": (*facts.probe_errors, error)})
+
+
+def _ledger_unread_reason(read: ModelLedgerRead | None) -> str:
+    if read is None:
+        return "not_declared"
+    return "" if read.fresh else read.reason
 
 
 def is_secret(name: str) -> bool:
@@ -267,9 +286,12 @@ class GitWorktreeFactsProbe:
             errors.append("process_snapshot_failed")
         try:
             self._units = self._unit_reader.read()
-        except Exception:
+        except Exception as exc:
             self._units = UnitRoots()
-            errors.append("unit_snapshot_failed")
+            errors += (
+                "unit_snapshot_failed",
+                f"unit_snapshot_error: {_unit_error_detail(exc)}",
+            )
         # The ledger is read here at discovery, and once more at the first
         # revalidation of the run (_recheck_ledger), never once per tree. A shared
         # ledger is appended to every few seconds, so a changed ledger is the normal
@@ -440,9 +462,12 @@ class GitWorktreeFactsProbe:
         # A unit may have been installed since discovery: ask again just before removal.
         try:
             units = self._unit_reader.read()
-        except Exception:
+        except Exception as exc:
             units = UnitRoots()
-            errors.append("unit_revalidation_failed")
+            errors += (
+                "unit_revalidation_failed",
+                f"unit_revalidation_error: {_unit_error_detail(exc)}",
+            )
         path = Path(facts.path)
         return fresh.model_copy(
             update={
@@ -456,13 +481,7 @@ class GitWorktreeFactsProbe:
                     else False
                 ),
                 "ledger_known": read is not None and read.fresh,
-                "ledger_unread_reason": (
-                    read.reason
-                    if read is not None and not read.fresh
-                    else "not_declared"
-                    if read is None
-                    else ""
-                ),
+                "ledger_unread_reason": _ledger_unread_reason(read),
                 "owner_finished": owner_finished(path, Path(facts.root), read),
                 "live_unit": units.naming(str(path)),
                 # Size is not re-measured; keep what discovery measured rather
@@ -506,13 +525,7 @@ class GitWorktreeFactsProbe:
                 else False
             ),
             ledger_known=self._ledger is not None and self._ledger.fresh,
-            ledger_unread_reason=(
-                self._ledger.reason
-                if self._ledger is not None and not self._ledger.fresh
-                else "not_declared"
-                if self._ledger is None
-                else ""
-            ),
+            ledger_unread_reason=_ledger_unread_reason(self._ledger),
             owner_finished=owner_finished(path, root, self._ledger),
             live_unit=self._units.naming(str(path)),
             probe_errors=self._errors,
@@ -821,53 +834,18 @@ class GitWorktreeFactsProbe:
             )
         except subprocess.TimeoutExpired:
             # Under host load a git command outlives its budget: keep the tree, read it next tick.
-            return facts.model_copy(
-                update={
-                    "probe_errors": (
-                        *facts.probe_errors,
-                        f"{PROBE_DEFERRED_PREFIX}probe_timeout",
-                    )
-                }
-            )
+            return _with_probe_error(facts, f"{PROBE_DEFERRED_PREFIX}probe_timeout")
         except ProbeDeferredError as exc:
-            return facts.model_copy(
-                update={
-                    "probe_errors": (
-                        *facts.probe_errors,
-                        f"{PROBE_DEFERRED_PREFIX}{exc}",
-                    )
-                }
-            )
+            return _with_probe_error(facts, f"{PROBE_DEFERRED_PREFIX}{exc}")
         except ProbeNeedsHumanError as exc:
-            return facts.model_copy(
-                update={
-                    "probe_errors": (
-                        *facts.probe_errors,
-                        f"{PROBE_NEEDS_HUMAN_PREFIX}{exc}",
-                    )
-                }
-            )
+            return _with_probe_error(facts, f"{PROBE_NEEDS_HUMAN_PREFIX}{exc}")
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             if isinstance(exc, FileNotFoundError) and not os.path.lexists(path):
                 # The tree was removed between discovery and this read (a lane's closeout):
                 # nothing is left to keep or remove, and the next scan no longer lists it.
-                return facts.model_copy(
-                    update={
-                        "probe_errors": (
-                            *facts.probe_errors,
-                            f"{PROBE_DEFERRED_PREFIX}path_vanished",
-                        )
-                    }
-                )
+                return _with_probe_error(facts, f"{PROBE_DEFERRED_PREFIX}path_vanished")
             # Do not leak subprocess arguments or remote credentials.
-            return facts.model_copy(
-                update={
-                    "probe_errors": (
-                        *facts.probe_errors,
-                        f"probe_failed:{type(exc).__name__}",
-                    )
-                }
-            )
+            return _with_probe_error(facts, f"probe_failed:{type(exc).__name__}")
 
 
 def _raise_walk_error(error: OSError) -> None:

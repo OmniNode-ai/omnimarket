@@ -78,6 +78,21 @@ broker_acl_grants:
 # ``begins_record`` marks a whole-document row that writes only where the store holds no record of the overlay: with one there
 # the set is refused, because a whole write drops every entry it does not name, and the refusal names the key rows to use.
 settable_settings:
+  # OMN-28581: the hosts the registry unit sweep may install on. With no record it installs nothing anywhere.
+  - overlay_id: host_units_reach
+    loader_asserted: false
+    key: install_hosts
+    path: install_hosts
+    document_model: "omnimarket.models.overlay_documents.model_host_units_reach_overlay:ModelHostUnitsReachOverlay"
+    first_document: {}
+  # OMN-28609: the lander's one-target window. No record means the lander writes as it does without the setting.
+  - overlay_id: landing_window
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.pr_landing_window.model_pr_landing_window_setting:ModelPrLandingWindowSetting"
+    first_document: {}
+    whole_document: true
   # OMN-28247: the hosts the capture silence watch expects, each a canonical name with its aliases. The list lives only in
   # the store; the watch ends its run failed without it.
   - overlay_id: capture_expected_hosts
@@ -141,6 +156,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28101: the pinned cutover instance of the landing snapshot pass asks the store under its own name; a record
+  # replaces its overlay file whole, so it is set whole.
+  - overlay_id: node_pr_landing_snapshot_effect_cutover
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_overlay:ModelSnapshotOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28665: the bound on a whole repair question of the delegated test loop; no file of record holds it.
   - overlay_id: node_delegated_test_loop_orchestrator
     loader_asserted: false
@@ -155,6 +179,13 @@ settable_settings:
     key: write_goal_binding
     path: write_goal_binding
     document_model: "omnimarket.models.overlay_documents.model_pr_landing_goal_binding_overlay:ModelPrLandingGoalBindingOverlay"
+    first_document: {}
+  # OMN-28708: the longest a lab unit's caller may wait for a place; the store holds the only value.
+  - overlay_id: lab_unit_wait_limits
+    loader_asserted: false
+    key: lab_unit_longest_wait_seconds
+    path: lab_unit_longest_wait_seconds
+    document_model: "omnimarket.models.model_lab_unit_wait_setting:ModelLabUnitWaitSetting"
     first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.
@@ -327,6 +358,12 @@ settable_settings:
     loader_asserted: false
     key: v2_steps
     path: v2_steps
+    document_model: "omnimarket.models.rsd_version.model_rsd_version:ModelRsdSettingsOverride"
+    first_document: {}
+  - overlay_id: rsd_version
+    loader_asserted: false
+    key: digit_rule
+    path: digit_rule
     document_model: "omnimarket.models.rsd_version.model_rsd_version:ModelRsdSettingsOverride"
     first_document: {}
   - overlay_id: node_rsd_handover_check_effect
@@ -776,6 +813,16 @@ settable_settings:
     key: roots
     path: roots
     document_model: "omnimarket.models.overlay_documents.model_write_guard_allowed_roots_overlay:ModelWriteGuardAllowedRootsOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28857: the work drive pass's declaration: its interval, the window of the record it reads, the outcome words after
+  # which a draft can be read, the repositories and the record read route. With no record the pass does nothing. The value is
+  # the whole document.
+  - overlay_id: node_work_drive_scheduled_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_drive_scheduled_effect.models.model_work_drive_schedule_overlay:ModelWorkDriveScheduleOverlay"
     first_document: {}
     whole_document: true
   # OMN-27747: the name of the environment variable that holds the lane run receipts directory the lane result sweep reads to close
@@ -1584,6 +1631,22 @@ settable_settings:
     path: registry_call_timeout_seconds
     document_model: "omnimarket.models.image_labels.model_image_labels:ModelImageLabelsReadSettings"
     first_document: {}
+  # The fill pod reads all three runner limits together before leasing any queue line.
+  - overlay_id: fill_pod_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelFillPodLimits"
+    first_document: {}
+    whole_document: true
+  # OMN-28828: how long the rerun request command waits for the landing workflow to answer.
+  - overlay_id: scm_rerun_request_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelScmRerunRequestLimits"
+    first_document: {}
+    whole_document: true
   # OMN-28340: the operating limits of the sprint closer and of the local Done gate. The set value replaces the record
   # whole and the models need all their keys. A closer run, and a local Done gate run, stops while its record is unread.
   - overlay_id: sprint_closer_limits
@@ -1826,6 +1889,18 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the lab units one serve of a host runs at once (``serve --max-units``), 1 to 64 by the host row's model. It is
+  # raised one measured step at a time and taken back by setting the old number. A serve reads it when it starts, through
+  # the environment file node_host_installer_serve_units writes, so a set alone changes no running serve.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.unit_slots
+    path: hosts/[name={name}]/unit_slots
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: whether a lab host takes Codex work, the ``codex`` cell of its row, true or false.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.codex
+    path: hosts/[name={name}]/codex
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-19513: the machine names a lab host's hook events carry, the whole list of one host's row. The quiet-host alarm
   # attributes an event to the row that declares its name, so a host reached by address alone is named here.
   - overlay_id: lab_hosts
@@ -1858,6 +1933,11 @@ settable_settings:
   - overlay_id: lab_hosts
     key: hosts.{name}.system_volume_gib
     path: hosts/[name={name}]/system_volume_gib
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-25621: the minute of the hour, 0 to 59, at which a lab host's adopt-merged timer fires, one value per host row.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.adopt_merged_minute
+    path: hosts/[name={name}]/adopt_merged_minute
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28145: the Claude client version of every lab host, one value for the whole table. The host installer's lane-account
   # unit moves each host's client to it, so a new model release is one set and no edit on any host.
@@ -2399,6 +2479,15 @@ settable_settings:
     key: targets
     path: targets
     document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+  # OMN-25981: the item owner dispatcher's whole record (bounds, ledger commands, lane and brief settings, schedule). No key
+  # has a default, so the first set writes all of it and the model refuses a partial one.
+  - overlay_id: node_item_owner_dispatch_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_item_owner_dispatch_effect.overlay:ModelItemOwnerOverlay"
+    first_document: {}
+    whole_document: true
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

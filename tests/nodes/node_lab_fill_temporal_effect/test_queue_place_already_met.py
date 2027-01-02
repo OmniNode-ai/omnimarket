@@ -24,7 +24,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 
 from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
-from omnimarket.handlers.rsd_version import contract_default_settings
+from omnimarket.handlers.rsd_version import contract_default_settings, load_rsd_settings
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -65,6 +65,7 @@ BRIEF = (
     f"> - [ ] AC1: a -- falsifier: `{FALSIFIER}`\nproves: AC1"
 )
 SPLIT_ON = contract_default_settings().model_copy(update={"split_enabled": True})
+CONTROL_RULE = {"control": [0, 5], "v11": [3, 4, 8, 9], "v2": [1, 2, 6, 7]}
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
     max_attempts=3,
@@ -155,6 +156,7 @@ class _Run:
         *,
         host: str = "lab-a",
         split: bool = True,
+        digit_rule: dict[str, list[int]] | None = None,
         ticket: str = TICKET,
         refusal: str = "",
         meanwhile: Callable[[_Run], None] | None = None,
@@ -179,7 +181,10 @@ class _Run:
             lambda *_: self.store,
         )
         _write(self.store, "lane_queue_read_first", {"host": host})
-        _write(self.store, "rsd_version", {"split_enabled": split})
+        rsd_document: dict[str, object] = {"split_enabled": split}
+        if digit_rule is not None:
+            rsd_document["digit_rule"] = digit_rule
+        _write(self.store, "rsd_version", rsd_document)
         monkeypatch.setattr(fill, "clone_head", lambda *_: HEAD)
         monkeypatch.setattr(fill, "run_unit", unit)
         monkeypatch.setattr(fill, "placement_settings", lambda _queue: None)
@@ -519,7 +524,13 @@ def test_close_path_the_step_holds_no_ticket_writer() -> None:
 def test_presend_only_version_2_other_versions_are_sent_unchanged(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ticket: str, version: str
 ) -> None:
-    run = _Run(monkeypatch, tmp_path, _Unit((0, NOTHING_CHANGED)), ticket=ticket)
+    run = _Run(
+        monkeypatch,
+        tmp_path,
+        _Unit((0, NOTHING_CHANGED)),
+        ticket=ticket,
+        digit_rule=CONTROL_RULE,
+    )
     (sent,) = run.placed
     assert sent == lane_queue.ModelLaneQueueLine(
         lane="q-a",
@@ -529,7 +540,8 @@ def test_presend_only_version_2_other_versions_are_sent_unchanged(
         pr="-",
         brief=BRIEF.replace(TICKET, ticket),
     )
-    assert f"rsd-version: {version}" in lane_queue.task_text(sent, rsd=SPLIT_ON)
+    stored = load_rsd_settings({}, store=run.store)
+    assert f"rsd-version: {version}" in lane_queue.task_text(sent, rsd=stored)
     assert run.unit.sent == []
     assert run.rows == []
     sys.stdout.write(

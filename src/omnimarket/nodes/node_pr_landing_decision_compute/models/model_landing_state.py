@@ -35,6 +35,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exhaustion_owner import (
     ModelLandingExhaustionOwner,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_upstream_hold import (
+    ModelLandingUpstreamHold,
+)
 
 PR_KEY_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$"
 REPO_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
@@ -102,6 +105,7 @@ _SHARED_RED_RECORD_FIELDS = (
     "conflict_since",
     "dirty_msg_heads",
     "unworked_red_since",
+    "blocked_signatures",
 )
 
 
@@ -135,8 +139,8 @@ class ModelLandingPrRecord(BaseModel):
     blocked_head: str | None = Field(
         default=None,
         description=(
-            "The head the newest worker result was blocked on. A second blocked result in "
-            "a row at this head and red set parks the head; any other result clears it."
+            "The latest blocked dispatch head. One confirmed block or two consecutive "
+            "bare blocks at the same head and red set park it."
         ),
     )
     blocked_red_checks: tuple[str, ...] = Field(
@@ -144,9 +148,20 @@ class ModelLandingPrRecord(BaseModel):
         description="The red checks at blocked_head when the worker ended blocked.",
     )
     blocked_reason: str = Field(
-        default="", description="Why that worker was blocked, as its result named it."
+        default="", description="The worker's reason or the evidence for the block."
+    )
+    blocked_signatures: tuple[tuple[str, str], ...] = Field(
+        default=(), description="Check names and known failure signatures at the block."
     )
     exhaustion_owner: ModelLandingExhaustionOwner | None = None
+    upstream_hold: ModelLandingUpstreamHold | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "OMN-26208: the upstream change the last worker's upstream_open result named, with the "
+            "head it had then; no fix worker goes while it reads open at that head."
+        ),
+    )
     rerun_heads: tuple[str, ...] = Field(
         default=(), description="Heads that already had their one whole-run rerun (R5)."
     )

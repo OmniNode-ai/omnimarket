@@ -61,6 +61,12 @@ description: |
   or absent login (exit_cause not_logged_in) moves to the next declared credential; with none left the call is refused by
   name. The receipt carries the model the harness reported it ran (OMN-26043).
 
+  The Grok Build harness (harness: grok-build, OMN-28950) is explicit_pin_only and runs grok headless on the signed-in
+  plan alone, with read-only tools in a clean temporary directory. XAI_API_KEY in the environment, or a model key in
+  the Grok config, is refused by name (api_key_login_refused). With no sign-in nothing is launched: the pin is refused
+  as not_signed_in and the task class's chain runs. Its claude_harness_tiers row names credential_order
+  [subscription] and max_concurrent_jobs, the runs one host holds at once.
+
   HandlerClaudeCredentialProbe runs one Claude Code call that proves the credential in
   the host's environment (OMN-21626). It takes ModelClaudeCredentialProbeRequest (prompt,
   model, timeout_seconds) and returns ModelClaudeCredentialProbeReceipt (redacted bounded
@@ -400,6 +406,14 @@ externally_produced_topics:
     producer: "Typed runtime ingress callers carrying ModelDelegationTargetRequest in ModelEventEnvelope v1."
   - topic: "onex.cmd.omnimarket.delegation-harness-execute.v1"
     producer: "node_delegate_skill_orchestrator (RuntimeDelegationDispatchPort, ports/port_harness_delegation_dispatch.py) for a delegation pinned to a kind: harness backend, carrying ModelHarnessBackendCallRequest in ModelEventEnvelope v1; the handler refuses a non-house tenant or a non-internal surface."
+
+# OMN-28736: the file tool loop and the transport ask it whether a refused call is sent again without the tools, or for
+# the whole answer in one piece. It subscribes to nothing, so it is declared here and not in handler_routing.
+in_process_handlers:
+  ask_again_without:
+    handler:
+      module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_ask_again_without"
+      class: "HandlerAskAgainWithout"
 
 handler_routing:
   routing_strategy: "payload_type_match"

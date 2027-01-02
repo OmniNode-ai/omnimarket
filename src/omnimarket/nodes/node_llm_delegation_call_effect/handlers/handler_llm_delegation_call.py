@@ -27,23 +27,28 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import yaml
 from omnibase_core.models.delegation.wire import ModelDelegationRawResponse
 
 from omnimarket.delegation.reasoning_preamble import strip_leading_inline_reasoning
+from omnimarket.enums.enum_anthropic_stop_reason import EnumAnthropicStopReason
 from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_cost_source import EnumCostSource
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    BROKEN_OFF_MESSAGE,
+    REFUSED_BY_PROVIDER_MESSAGE,
+    EnumProviderFinishReason,
+)
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.provider_quota import (
@@ -54,10 +59,12 @@ from omnimarket.handlers import answer_parts
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_catalog import (
     SHIPPED_PRICE_SOURCE,
+    live_model_price,
     models_dev_price_with_read_time,
     models_dev_provider_id,
     runtime_catalog_entry,
 )
+from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -68,7 +75,6 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     ModelByokProviderBackend,
     byok_backend_provider,
     byok_declared_price_per_1m,
-    byok_model_price_with_source,
     resolve_byok_backend_by_endpoint,
     token_limit_field_for_endpoint,
 )
@@ -81,7 +87,9 @@ from omnimarket.inference.local_byok_credential_adapter import (
     record_local_byok_model,
     resolve_local_byok_model_chooser,
 )
-from omnimarket.inference.provider_finish_reason import finish_reason_from_choice
+from omnimarket.inference.provider_finish_reason import (
+    finish_reason_from_choice,
+)
 from omnimarket.inference.provider_quota_observation import (
     build_quota_observation,
     observe_failed_call,
@@ -117,6 +125,9 @@ from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_model_de
 from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
     ModelLocalCredentialRefusal,
+)
+from omnimarket.models.delegation.model_provider_request_fields import (
+    ModelProviderRequestFieldsRequest,
 )
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.models.provider_payload_digest import provider_payload_sha256
@@ -163,6 +174,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
+    PROVIDER_REQUEST_FIELDS,
 )
 from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
     SENT_KEY_REMOVAL,
@@ -511,8 +525,9 @@ def _priced_cost(
     price_source, price_read_at).
 
     A call on a customer's own key (``provider`` is a BYOK backend id) is priced
-    by its model only: the catalogue's declared price, else the model
-    registry's price (OMN-21260). A model with neither is unpriced: zero cost,
+    by its model only: the price in the provider's own kept list (OMN-26688 AC20),
+    the catalogue's declared price, the model registry's price (OMN-21260), then
+    models.dev's. A model with none is unpriced: zero cost,
     zero savings and cost basis UNKNOWN, never the tier's rate, which once
     booked a paid OpenRouter model at cheap_frontier's 0.0.
 
@@ -530,11 +545,9 @@ def _priced_cost(
     missing or the tier is not declared.
     """
     if byok_backend_provider(provider) is not None:
-        # OMN-23413 AC35/AC34: the catalogue's and the registry's declared price
-        # come first; then the combined entry (the provider's kept list over
-        # models.dev), so a catalog row with no price never hides a declared one
-        # and models.dev alone never outranks the provider's own list.
-        priced = byok_model_price_with_source(
+        # OMN-26688 AC20: one function decides. The combined entry comes after it,
+        # for a list that states one side only and models.dev the other (AC34).
+        priced = live_model_price(
             provider,
             endpoint_url,
             model_id,
@@ -683,6 +696,93 @@ def _is_transient_model_failure(result: ModelLlmDelegationCallResult) -> bool:
     ).startswith(IN_BODY_ERROR_MESSAGE_PREFIX)
 
 
+def _raw_reply_record(
+    body: Mapping[str, object], content: str, *, source_field: str
+) -> ModelDelegationRawResponse:
+    """Keep the answer, with the reply's own id and model name (OMN-28794).
+
+    Only the reply supplies them. The installed record decides what may be
+    added, and a record with an addition is validated again.
+    """
+    record = ModelDelegationRawResponse.from_provider_content(
+        content, source_field=source_field
+    )
+    origin = {
+        name: value
+        for name, value in (
+            ("provider_response_id", body.get("id")),
+            ("provider_reported_model", body.get("model")),
+        )
+        if name in ModelDelegationRawResponse.model_fields
+        and isinstance(value, str)
+        and value.strip()
+    }
+    if not origin:
+        return record
+    return ModelDelegationRawResponse.model_validate({**record.model_dump(), **origin})
+
+
+def _provider_of_row(request: ModelLlmDelegationCallRequest) -> str | None:
+    """The provider the row of this backend names (OMN-26688 AC8).
+
+    The request carries only the backend's id. The row is read when there are options
+    whose sending depends on it, and not for every call.
+    """
+    if not request.provider_request_options:
+        return None
+    for row in delegation_backend_resolution.load_bifrost_backends(announce=False):
+        if row.get("backend_id") == request.provider:
+            return str(row.get("provider") or "") or None
+    return None
+
+
+def _as_it_ended(
+    request: ModelLlmDelegationCallRequest,
+    result: ModelLlmDelegationCallResult,
+    choice: dict[str, Any],
+    sent_keys: tuple[str, ...],
+) -> ModelLlmDelegationCallResult:
+    """``result``, or a failure when the provider broke off or refused (OMN-26688 AC11).
+
+    The tokens and the cost stay, because the call was paid. A cut answer is left to the
+    quality gate, as before. An end word that is not known changes nothing and is logged.
+    A review (OMN-20910) and a trial that pins its request judge a refusal themselves.
+    """
+    end = result.finish_reason
+    if end is EnumProviderFinishReason.UNRECOGNISED:
+        word = str(choice.get("finish_reason") or choice.get("stop_reason"))
+        # The scrubber only decides: a word that repeats a key is not logged at all.
+        clean = scrub_secrets(word, sent_keys) == word
+        logger.warning(
+            "unknown end word from %s for %s: %s",
+            request.provider,
+            request.model_id,
+            word[:64] if clean else "(it held a key)",
+        )
+    if end is EnumProviderFinishReason.ERROR or choice.get("error"):
+        failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        message = BROKEN_OFF_MESSAGE
+    elif (
+        end is EnumProviderFinishReason.CONTENT_FILTER
+        and request.review is None
+        and request.expected_payload_sha256 is None
+    ):
+        failure = EnumDelegationFailureClass.UNKNOWN
+        message = REFUSED_BY_PROVIDER_MESSAGE
+    else:
+        return result
+    return result.model_copy(
+        update={
+            "success": False,
+            "failure_class": failure,
+            "error_message": message,
+            "content": "",
+            "raw_response": None,
+            "quality_gate_passed": False,
+        }
+    )
+
+
 class HandlerLlmDelegationCall:
     """Executes a single LLM API call and returns a typed result with cost telemetry.
 
@@ -691,7 +791,17 @@ class HandlerLlmDelegationCall:
     HTTP call and emits exactly one terminal event.
     """
 
-    def __init__(self, *, credit_guard: ClaudeCreditGuard | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        credit_guard: ClaudeCreditGuard | None = None,
+        accept_reasoning_text: bool = False,
+    ) -> None:
+        # OMN-28895: a reply with no ``content`` is read from its reasoning text.
+        self._accept_reasoning_text = accept_reasoning_text
+        #: The ``usage`` block of the last reply as sent, for a caller that must
+        #: tell a figure the provider left out from a zero (OMN-28895).
+        self.reply_usage: dict[str, Any] = {}
         # OMN-27099: every call on the operator's own Claude keys passes this guard.
         self._credit_guard = credit_guard or ClaudeCreditGuard()
 
@@ -850,6 +960,60 @@ class HandlerLlmDelegationCall:
         if not result.success:
             return result
         return self._build_completed_event(request, result)
+
+    @staticmethod
+    def chat_completions_url(base_url: str) -> str:
+        """The complete chat-completions URL of a base that may already end in ``/v1``."""
+        base = base_url.rstrip("/")
+        suffix = "" if base.endswith("/v1") else "/v1"
+        return f"{base}{suffix}/chat/completions"
+
+    def complete_chat(
+        self,
+        *,
+        base_url: str,
+        model_id: str,
+        prompt: str,
+        timeout_seconds: float,
+        task_type: str,
+        max_tokens: int,
+        temperature: float = 0.3,
+        system_prompt: str = "",
+        api_key: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+        response_format: dict[str, Any] | None = None,
+        provider_request_options: dict[str, Any] | None = None,
+    ) -> ModelLlmDelegationCallResult:
+        """One chat call for an in-process caller that holds an endpoint (OMN-28895).
+
+        An empty ``model_id`` takes the first model the endpoint lists.
+        """
+        endpoint_url = self.chat_completions_url(base_url)
+        headers = dict(extra_headers or {})
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        if not model_id:
+            served = transport.probe_served_models(endpoint_url)
+            model_id = min(served) if served else ""
+        call_id = str(uuid4())
+        request = ModelLlmDelegationCallRequest(
+            request_id=call_id,
+            correlation_id=call_id,
+            causation_id=call_id,
+            model_id=model_id,
+            endpoint_ref=endpoint_url,
+            prompt=prompt,
+            prompt_hash=_sha256(prompt),
+            system_prompt=system_prompt,
+            task_type=task_type,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout_seconds=timeout_seconds,
+            extra_headers=headers,
+            response_format=response_format,
+            provider_request_options=dict(provider_request_options or {}),
+        )
+        return self.call_endpoint(request, endpoint_url)
 
     def call_endpoint(
         self,
@@ -1304,6 +1468,15 @@ class HandlerLlmDelegationCall:
                     tenant_id=None,
                     correlation_id=request.correlation_id,
                 )
+            if not native and request.expected_payload_sha256 is None:
+                payload = PROVIDER_REQUEST_FIELDS.handle(
+                    ModelProviderRequestFieldsRequest(
+                        endpoint_url=endpoint_url,
+                        model_id=request.model_id,
+                        provider=_provider_of_row(request),
+                        fields=payload,
+                    )
+                ).fields
 
             # OMN-16419: fail-closed model-attribution guard. A live GET
             # /v1/models reconciliation runs BEFORE the chat-completion POST —
@@ -1672,7 +1845,11 @@ class HandlerLlmDelegationCall:
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
         # OMN-28736: a server can repeat the key, whatever form it has.
         sent_keys = secrets_from_headers(outbound_headers)
-        provider_error = provider_error_from_body(response_json)
+        # OMN-26688 AC11: an answer that broke off has its error inside the choice.
+        first = next(iter(response_json.get("choices") or ()), None)
+        provider_error = provider_error_from_body(
+            response_json
+        ) or provider_error_from_body(first)
         if provider_error is not None:
             error_text = provider_error.as_error_message(sent_keys)
             # OMN-20154: an aggregator's in-body refusal is a provider call
@@ -1710,8 +1887,13 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
                 model_entry=model_entry,
             )
-            return native_result.model_copy(
-                update={"inference_posts": inference_posts[0]}
+            return _as_it_ended(
+                request,
+                native_result.model_copy(
+                    update={"inference_posts": inference_posts[0]}
+                ),
+                response_json,
+                sent_keys,
             )
 
         choices = response_json.get("choices") or []
@@ -1732,9 +1914,15 @@ class HandlerLlmDelegationCall:
         # the local dispatch port applies it. Dropping the signal here is what
         # made a scratchpad score 1.0.
         finish_reason = finish_reason_from_choice(choices[0])
-        content: str = choices[0].get("message", {}).get("content") or ""
-        raw_response = ModelDelegationRawResponse.from_provider_content(
-            content, source_field="choices[0].message.content"
+        self.reply_usage = dict(response_json.get("usage") or {})
+        message = choices[0].get("message", {})
+        content: str = message.get("content") or ""
+        if not content and self._accept_reasoning_text:
+            content = str(
+                message.get("reasoning") or message.get("reasoning_content") or ""
+            )
+        raw_response = _raw_reply_record(
+            response_json, content, source_field="choices[0].message.content"
         )
         content, reasoning_stripped_chars = strip_leading_inline_reasoning(
             content, request.inline_reasoning_terminator
@@ -1828,7 +2016,7 @@ class HandlerLlmDelegationCall:
         result = result.model_copy(update={"quota_observation": observation})
         result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
 
-        return result
+        return _as_it_ended(request, result, choices[0], sent_keys)
 
     def _finish_native_call(
         self,
@@ -1847,7 +2035,15 @@ class HandlerLlmDelegationCall:
         whether a cut reply is usable belongs to the caller's parser, which
         receives it typed and not as a string it would have to recognise.
         """
-        reading = anthropic_messages.parse_messages_response(response_json)
+        body = response_json
+        end = EnumAnthropicStopReason.parse(body.get("stop_reason")).to_finish_reason()
+        if body.get("content") == [] and end in (
+            EnumProviderFinishReason.CONTENT_FILTER,
+            EnumProviderFinishReason.LENGTH,
+        ):
+            # OMN-26688 AC11: Claude refused, or was cut, before its first word.
+            body = {**body, "content": [{"type": "text", "text": ""}]}
+        reading = anthropic_messages.parse_messages_response(body)
         if reading is None:
             return self._failure_result(
                 request,
@@ -1856,8 +2052,8 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
             )
         content = reading.content
-        raw_response = ModelDelegationRawResponse.from_provider_content(
-            content, source_field=reading.source_field
+        raw_response = _raw_reply_record(
+            response_json, content, source_field=reading.source_field
         )
         content, reasoning_stripped_chars = strip_leading_inline_reasoning(
             content, request.inline_reasoning_terminator
@@ -2107,6 +2303,10 @@ class HandlerLlmDelegationCall:
         api_key, source = resolve_api_key_with_source_loop_safe(
             request.secret_ref, env_var_fallback=request.api_key_env
         )
+        if api_key is not None:
+            SENT_KEY_REMOVAL.require_sendable(
+                api_key.get_secret_value(), request.secret_ref
+            )
         if request.inference_protocol == "anthropic_messages":
             # OMN-20910: the native API takes the key in ``x-api-key`` and needs
             # ``anthropic-version``; a Bearer header is not accepted there.

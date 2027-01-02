@@ -63,3 +63,18 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: uv run pytest tests/integration/test_omn26992_key_slot_revision_postgres.py -q --no-cov --tb=line
+  - id: dod-omn26992-late-save-route
+    description: "AC16: an older save whose event arrives after a newer save of the same key slot leaves the route with the newer one and keeps its own models. At the merge base the route goes back to the older save, so this fails there."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_omn26992_late_save_route.py -q --no-cov --tb=line
+        cwd: .
+    binds_ac: ["AC16"]
+  - id: dod-omn26992-late-save-postgres
+    description: "AC16: the same on a real Postgres with both writers, and two saves at the same moment end on the newer one."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run pytest tests/integration/test_omn26992_late_save_postgres.py -q --no-cov --tb=line

@@ -33,6 +33,7 @@ Failure modes:
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import pwd
@@ -42,6 +43,7 @@ import string
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -53,6 +55,7 @@ import pytest
 
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.file_secret_hide import ModelCheckTimeLimit
 from omnimarket.models.open_project import ModelOpenProjectRequest
 from omnimarket.nodes.node_file_secret_hide_compute.handlers import (
     handler_file_secret_hide_compute as secret_lines,
@@ -563,14 +566,15 @@ def test_answer_told_again_holds_no_line_that_reads_as_another_turn(
     kept.parent.mkdir()
     one = {"run_id": said, "model": said, "prompt": said, "answer": said}
     kept.write_text(json.dumps([one]))
-    output = json.loads(HandlerPromptDelegate.drain_history("a"))
+    handed_over, _receipt = HandlerPromptDelegate.drain_history("a")
+    output = json.loads(handed_over)
     told = output["hookSpecificOutput"]["additionalContext"]
     starts = [
         line
         for line in told.splitlines()
         if line.startswith(("USER:", "DELEGATED ANSWER"))
     ]
-    assert starts == ["USER: one", "DELEGATED ANSWER (one"]
+    assert starts == ["DELEGATED ANSWER:"]
     assert told.count("USER: two") == told.count("(m, run r): three") == 4
     assert "</delegated-answer>" not in told
 
@@ -798,6 +802,827 @@ def test_file_contents_a_value_over_lines_is_hidden(
     assert shown.count(line_end) == whole.count(line_end)
 
 
+#: More layouts of a value over lines.
+_BESIDE = {
+    "known_key_and_more": f'x = "sk-proj-{_RANDOM}" +\n    "{_RANDOM[::-1]}"',
+    "known_key_in_brackets": f'x = ("sk-proj-{_RANDOM}"\n    "{_RANDOM[::-1]}")',
+    "known_key_in_a_list": f'x = ["sk-proj-{_RANDOM}",\n    "{_RANDOM[::-1]}"]',
+    "address": f'dsn = ("postgres://sam:{_RANDOM}@db/"\n    "{_RANDOM[::-1]}")',
+    "name_in_an_object": f'SECRETS = {{\n  "A_TOKEN": ("{_A}"\n     "{_B}"),\n}}',
+    "name_in_yaml": f"secrets:\n  a_token: {_A}\n    {_B}\n  size: 3",
+    "behind_a_flag": f'run("--password", "Tr0ub4dor9", "--token", ("{_A}"\n    "{_B}"))',
+    "known_key_behind_a_flag": 'run("--password", "Tr0ub4dor9", '
+    f'"sk-proj-{_RANDOM}" +\n    "{_RANDOM[::-1]}")',
+    "of_a_flag": f'run(["--password", "{_A}"\n    "{_B}", "-x"])',
+    "of_a_flag_plus": f'run(["--token", "{_A}" +\n    "{_B}", "-x"])',
+    "of_a_flag_in_yaml": f'args:\n  - --password\n  - "{_A}\n    {_B}"\n  - -x',
+    "short_of_a_flag": f'run(["--password", "Tr0ub9"\n    "{_B}", "-x"])',
+    "quote_goes_on_near_a_name": f'the token:\n\nshow("{_A}\n    {_B}")',
+    "commented_out_with_a_comment": f"# password: {_A}\n# # x\n#   {_B}",
+    "commented_out_plus": f'//  apiKey = "{_A}" +\n//\n//    // two\n//    "{_B}"',
+    "commented_out_element": f"  # <password>{_A}\n  # {_B}</password>",
+    "code_behind": f'password = "Tr0ub4dor9" +\n    "{_B}"; z = 2',
+    "list_of_two": f'SECRET_KEYS = ["{_A}",\n    "{_B}"]',
+    "call_behind": f'x = ("sk-proj-{_RANDOM}"\n    "{_RANDOM[::-1]}").strip() or {{}}',
+    "code_behind_three": f'password = salt + "Tr0ub4dor9" +\n    "{_A}" +\n'
+    f'    "{_B}"; z = 2',
+    "call_behind_three": f'a = 1; x = "sk-proj-{_RANDOM}" +\n    "{_A}" +\n'
+    f'    "{_B}" + end(() => 1)',
+    "marked_pieces": f'the token:\n\nshow(b"{_A}"\n    b"{_B}")',
+    "marked_second_piece": f'the token:\n\nshow("{_A}"\n    rb"{_B}")',
+    "marked_key_last": f'x = (f"{_A}"\n    f"sk-proj-{_RANDOM}")',
+    "second_statement": f'a = 1; x = "sk-proj-{_RANDOM}" +\n    "{_RANDOM[::-1]}"',
+    "name_with_a_plus": f'PASSWORDS = {{\n    "a": "Tr0ub4dor9" +\n        "{_B}",\n}}',
+    "yaml_name_goes_on": f"passwords:\n  admin: {_A}\n    {_B}\n  guest:",
+    "yaml_name_with_a_block": f"passwords:\n  admin: |\n    {_A}\n    {_B}\n  guest:",
+    "yaml_block_goes_on": f"tokens:\n  one: >-\n    Tr0ub4dor9\n    {_B}\n  two:",
+    "yaml_block_from_its_start": f"tokens:\n  one: >-\n    mid-dle\n    Tr0ub4dor9\n    {_B}\n  two:",
+    "long_quote_behind_a_dash": f'the token list\nx:\n  - "{_A}\n'
+    + "    more\n" * 10
+    + f'    {_B}"\n  - y',
+    "broken_word": f"the token\n\nrun {_A}\\\n{_B} now",
+    "marked_text": f"the token\n\nshow(f'''{_A}\n{_B}''')",
+    "remark_inside": f'x = ("sk-proj-{_RANDOM}" +\n    "{_A}" +  # token\n'
+    f'    suffix +\n    "{_B}")',
+    "name_inside": f'x = "sk-proj-{_RANDOM}" +\n  "w8Zp-auth-{_A}" +\n'
+    f'  suffix +\n  "{_B}"',
+    "variable_between": f'the token:\n\nshow("Tr0ub4dor9" +\n    "{_A}" + suffix +\n'
+    f'    "{_B}")',
+    "dot_below": f"the token\n\nshow('{_A}'\n    . '{_B}')",
+    "without_spaces": f"x=sk-proj-{_RANDOM}\n  {_RANDOM[::-1]}",
+    "quoted_name": f'"x": sk-proj-{_RANDOM}\n  {_RANDOM[::-1]}',
+    "exported": f"export X=sk-proj-{_RANDOM}\n  {_RANDOM[::-1]}",
+    "entry_of_a_list": f"x:\n  - sk-proj-{_RANDOM}\n    {_RANDOM[::-1]}\n  - y",
+    "tight_comment": f"#password: {_A}\n#  {_B}",
+    "tight_comment_in_quotes": f'//x = "sk-proj-{_RANDOM}" +\n//    "{_RANDOM[::-1]}"',
+    "call_with_a_name": f'"secret" := f("{_A}",\n    "{_B}")',
+    "remark_behind_a_piece": f'the token:\n\nshow("{_A}" +  # one\n    "{_B}")',
+    "comment_with_stars": f'        /*\n         * API_KEY = "{_A}" +\n'
+    f'         *     "{_B}"\n         */',
+    "command_in_a_comment": f"# curl -H 'X-Token: {_A}\n# {_B}' http://h\n"
+    'password = "Tr0ub4dor9"',
+    "names_between": f'the token:\n\nshow("{_A}" +\n    suffix + end +  # one\n'
+    f'    "{_B}")',
+    "names_between_plus_below": f'the token:\n\nshow("{_A}"\n    + suffix\n'
+    f'    + "{_B}")',
+    "names_between_dots": f'the token:\n\nshow("{_A}" .\n    $suffix .\n    "{_B}")',
+    "names_between_or": f'the token:\n\nshow("{_A}" or\n    suffix or\n    "{_B}")',
+    "comment_between": f'x = "{_A}" +\n    -- "one" of them\n    "sk-proj-{_RANDOM}"',
+    "key_last_in_a_comment": f'# x = "{_B}" +\n#     "sk-proj-{_RANDOM}"\n'
+    'password = "Tr0ub4dor9"',
+    "joined_by_arrows": f'API_KEY = "{_A}" <<\n    "{_B}"',
+    "joined_by_arrows_below": f'the token:\n\nshow("{_A}"\n    << "{_B}")',
+    "joined_by_two_dots": f'the token:\n\nshow("{_A}" ..\n    "{_B}")',
+    "joined_by_and": f'the token:\n\nshow("{_A}" &\n    "{_B}")',
+    "xml_in_a_comment": f"# <password>Tr0ub4dor9\n# {_B}</password>",
+    "below_a_table": f'name,password\nbob,Tr0ub4dor9\n\nAPI_KEY = "{_A}", "zz" +\n'
+    f'    "{_B}"',
+    "person_in_an_address": f'u = "https://tok{_A}:x@host/" +\n   "{_B}"',
+    "quote_behind_a_dash": f'the token list\nx:\n  - "{_A}\n    {_B}"\n  - y',
+    "quote_in_a_command": f"curl -H 'X-Token: {_A}\n{_B}' http://h",
+    "quote_with_words": f'echo "password is {_A}\n{_B}"',
+    "dot": f"$password = '{_A}' .\n'{_B}';",
+    "dot_in_an_array": f"'password' => '{_A}' .\n    '{_B}',",
+    "known_key_goes_on": f"x: sk-proj-{_RANDOM}\n  {_RANDOM[::-1]}",
+    "known_key_goes_on_in_ini": f"x = sk-proj-{_RANDOM}\n  {_RANDOM[::-1]}",
+    "known_key_last": f'x = "{_RANDOM[::-1]}" +\n    "sk-proj-{_RANDOM}"',
+    "opens_behind_a_call": f'api_key = load("{_A}", (a) => {{\n  if token:\n'
+    f"    value := `Tr0ub4dor37\n    {_B}`\n}})",
+    "near_a_name": f'the token:\n\nshow("{_A}"\n    "{_B}")',
+    "its_value": f'- name: API_KEY\n  kind: x\n  value: "{_A}\n    {_B}"',
+}
+_ANY_SPREAD = {
+    **_SPREAD,
+    **{f"below_{kind}": one[0] for kind, one in _BELOW.items()},
+    **_BESIDE,
+}
+_FIRST = "Q7rT2mX9bL4kV8nZ3cJ6"
+_REST = ("Tr0ub4dor.3x", "ppFpNxuilBAfTxwyVYMT", "correct-horse-battery")
+_LINES_ABOVE = (
+    "# settings of the service\n",
+    "# keys for the login service\n",
+    'const auth = require("./auth");\n',
+    "import secrets\n\n",
+    "key = row.id\n",
+)
+
+
+def _with_values(layout: str, rest: str) -> str:
+    """The layout with a random first piece, and a next one that looks otherwise."""
+    text = _ANY_SPREAD[layout].replace(_RANDOM[::-1], rest).replace(_RANDOM, _FIRST)
+    for at in range(0, 15, 5):
+        text = text.replace(
+            f'"{(_A[at : at + 5] if at < 10 else _A[10:])}"', f'"{rest}"'
+        )
+    return text.replace(_A, _FIRST).replace(_B, rest)
+
+
+@pytest.mark.parametrize("layout", _ANY_SPREAD)
+def test_file_contents_a_value_is_hidden_whole_below_any_line(layout: str) -> None:
+    """P7: a line is hidden for more than one reason, and none ends the value early."""
+    left = []
+    for rest, above, end in itertools.product(_REST, _LINES_ABOVE, ("\n", "\r\n")):
+        whole = (above + _with_values(layout, rest) + _AFTER).replace("\n", end)
+        shown = secret_lines.hide_secrets(whole)
+        pieces = ("Tr0ub", "4dor&3", "mid-dle", _FIRST, rest)
+        left += [(above, one) for one in pieces if one in shown]
+        if layout != "below_key_without_an_end":  # nothing says where that stops
+            assert shown.endswith(_AFTER.replace("\n", end))
+    assert left == []
+
+
+def test_file_contents_the_rest_of_a_command_list_stays(tmp_path: Path) -> None:
+    """P8: a value that ends on its line takes no other line with it."""
+    after = '    "--host", "db.example",\n    "-x"])\n'
+    text = f'run(["db", "--password", "{_FIRST}",\n{after}'
+    shown = _read(tmp_path, text)["result"]
+    assert _FIRST not in shown
+    assert shown.endswith(after)
+
+
+@pytest.mark.parametrize(
+    ("line", "after"),
+    [
+        (
+            f"  new {_FIRST}({{",
+            "    Bucket: this.bucket,\n    Prefix: this.prefix,\n  }})\n",
+        ),
+        (
+            f"# the keys moved to {_FIRST} (the build that",
+            "# carries the table)\nsize = 3\n",
+        ),
+        (f"  if one is {_FIRST}", "    or two\n    or three:\n"),
+        (f"run {_FIRST} \\", "  --one \\\n  --two\n"),
+        (f"``--one`` with {_FIRST} and", "``--two``.\n\nThe ``--three`` is all.\n"),
+        (f"the provider's {_FIRST} and", "one more.\nThe others' is all.\n"),
+        (f'"one {_FIRST}\\n"', '"two\\n"\n"three"\n'),
+        (f'"one {_FIRST} " +', '"two " +\n"three"\n'),
+        (f"- id: {_FIRST}", "  size: 3\n  more: 4\n"),
+        (f"  id = {_FIRST}", "    size = 3\n    more = 4\n"),
+        (f"the id {_FIRST} is kept,", "'til the next one.\nIt's all.\n"),
+        (f"the id {_FIRST} is kept, 'til", "the next one.\nIt's all.\n"),
+        (f'show("{_FIRST}" +', "    size +\n    more)\n"),
+    ],
+)
+def test_file_contents_what_opens_behind_a_guess_stays(
+    tmp_path: Path, line: str, after: str
+) -> None:
+    """P8: a bracket behind what seems to be a key is none of it."""
+    shown = _read(tmp_path, f"let token\n\n{line}\n{after}")["result"]
+    assert _FIRST not in shown
+    assert shown.endswith(after)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda n: "token = (\n" + f'    "{_FIRST}"\n' * n + ")\n",
+        lambda n: "token = (\n" + f'    "{_FIRST}" +\n' * n + '    "")\n',
+        lambda n: "x = (\n" + f'  "sk-proj-{_RANDOM}" +\n' * n + '  "")\n',
+        lambda n: f"x = sk-proj-{_RANDOM} a{' ' * 40 * n}\n" + " y\n" * 14 * n,
+        lambda n: "<token>\n" * n + f"sk-proj-{_RANDOM}\n",
+        lambda n: f"<token>\n{_FIRST}\n" * n,
+        lambda n: "#password=Tr0ub4dor9x\n" * n,
+        lambda n: f'token("{_FIRST}", (\n' * n,
+    ],
+    ids=[
+        "brackets",
+        "plus",
+        "known_keys",
+        "spaces",
+        "tags",
+        "open_tags",
+        "comments",
+        "calls",
+    ],
+)
+def test_file_contents_a_long_value_is_hidden_and_not_refused(
+    make: Callable[[int], str],
+) -> None:
+    """P13: the cost grows in step with the lines of a value, not with their square."""
+    limit = ModelCheckTimeLimit(most_seconds=20, seconds_for_a_character=0)
+    shown = secret_lines.hide_secrets(make(3000) + "x = 1\n", limit)
+    for piece in (_FIRST, _RANDOM, "Tr0ub"):
+        assert piece not in shown
+
+
+def _made_value(pick: random.Random) -> tuple[str, list[str], str]:
+    """By rule: what stands above, a value of one to six lines with a key on one of them,
+    and what stands below. Its parts are texts in quotes or not, and a word that names a
+    secret stands at the start, in the middle, at the end or nowhere. Other code may
+    stand behind the value when it ends with a text."""
+    size, joined = pick.randint(1, 6), pick.choice((" +", " \\", " ||", ""))
+    frames = [("(", ")"), ("f(", ")"), ("(str(", ").strip())")]
+    if joined:
+        frames += [("", ""), ("salt + ", "")]
+    opens, closes = pick.choice(frames)
+    quote, deeper = pick.choice("\"'"), pick.choice(("  ", "    ", "\t"))
+    named = pick.choice((0, size // 2, size - 1, None))
+    key = pick.choice((0, size // 2, size - 1))
+    texts = (
+        _FIRST,
+        "Tr0ub4dor9",
+        "correct-horse-battery",
+        f"w8Zp-auth-{_FIRST}",
+        "abc",
+    )
+    lines = []
+    for at in range(size):
+        mark = pick.choice(("", "", "f", "rb"))
+        text = f"sk-proj-{_RANDOM}" if at == key else pick.choice(texts)
+        part = f"{mark}{quote}{text}{quote}"
+        if joined and at not in (0, key) and pick.random() < 0.3:
+            part = pick.choice(("suffix", "region(a, 1)", "3"))
+        elif joined in (" +", " ||") and pick.random() < 0.2:
+            part = pick.choice((f"{part}{joined} suffix", f"suffix{joined} {part}"))
+        if at == 0:
+            name = pick.choice(("x", "API_KEY", "region", "cfg.auth_token"))
+            part = f"{name} = {opens}{part}"
+        end = joined
+        if at == size - 1:
+            end = closes
+            if quote in part:
+                end += pick.choice(("", "", "; go()", " + end(() => 1)"))
+        remark = "  # token" if at == named and not end.endswith("\\") else ""
+        lines.append(f"{deeper if at else ''}{part}{end}{remark}")
+    return pick.choice(_LINES_ABOVE), lines, "z = 1\n"
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_file_contents_a_value_made_by_rule_is_hidden_to_its_last_line(
+    seed: int,
+) -> None:
+    """P7."""
+    pick = random.Random(seed)
+    for _ in range(300):
+        above, value, below = _made_value(pick)
+        shown = secret_lines.hide_secrets(above + "\n".join(value) + "\n" + below)
+        first = above.count("\n")
+        rows = shown.split("\n")[first : first + len(value)]
+        assert not set(rows) & set(value), (above, value)
+        assert shown.endswith("\n" + below), (above, value)
+
+
+@pytest.mark.parametrize(
+    "below",
+    ["port: 1\nend\n", "\nend\n", "end\n", "the end\n", "```\nend\n", "stop()\n"],
+)
+def test_file_contents_what_stands_below_a_value_stays(below: str) -> None:
+    """P8: a value of words ends with them."""
+    shown = secret_lines.hide_secrets(f"password:\n  Tr0ub4dor9\n{below}")
+    assert "Tr0ub4dor9" not in shown
+    assert shown.endswith("\n" + below)
+
+
+def test_file_contents_what_is_hidden_beside_made_values_is_counted() -> None:
+    """P8: a text beside the value may seem to be a piece of it. This counts how often
+    one of the two lines next to it is hidden. The outermost lines never are."""
+    pick, above, below = random.Random(0), 0, 0
+    for _ in range(300):
+        _, value, _ = _made_value(pick)
+        before = pick.choice(('url = "http://h/a?b=c"', 'say "hello"', "'name': 'x',"))
+        after = pick.choice(('"b": 2,', "'size': 3", '"text"', 'note("x")'))
+        lines = ["x = 1", before, *value, after, "z = 1", ""]
+        shown = secret_lines.hide_secrets("\n".join(lines)).split("\n")
+        assert (shown[0], shown[-2]) == ("x = 1", "z = 1"), lines
+        above += shown[1] != before
+        below += shown[-3] != after
+    assert (above, below) == (0, 28)
+
+
+@pytest.mark.parametrize(
+    "above",
+    ['url = "http://h/a?b=c"', 'say "hello"\n"world"\n"more"', '"name": "x"'],
+)
+def test_file_contents_a_text_above_a_name_stays(above: str) -> None:
+    """P8: a line with a name of its own is no piece of the text above it."""
+    text = f'x = 1\n{above}\n"DB_PASSWORD": "{_FIRST}"\nz = 1\n'
+    shown = secret_lines.hide_secrets(text)
+    assert _FIRST not in shown
+    assert shown.startswith(f"x = 1\n{above}\n")
+    assert shown.endswith("\nz = 1\n")
+
+
+@pytest.mark.parametrize("wide", [16, 40, 64])
+@pytest.mark.parametrize(
+    ("above", "entry"),
+    [
+        ('  "reason_code": "unauthorised-shared-tree-change",', '    "@",'),
+        ('  "reason_code": "old-credential-rotation",', '    "@",'),
+        ("  reason: unauthorized-change", "    - @"),
+        ("  author: someone", "    @"),
+    ],
+    ids=["inside_a_word", "credential", "yaml", "author"],
+)
+def test_file_contents_a_list_of_ids_far_below_a_name_stays(
+    above: str, entry: str, wide: int
+) -> None:
+    """P8: ids of one length are no wrapped key. Only the near ones may be hidden."""
+    pick = random.Random(wide)
+    ids = [f"{pick.getrandbits(4 * wide):0{wide}x}" for _ in range(800)]
+    lines = [above, '  "record_ids": [', *(entry.replace("@", one) for one in ids)]
+    shown = secret_lines.hide_secrets("\n".join([*lines, "  ]"])).split("\n")
+    assert shown[9:] == [*lines[9:], "  ]"]
+
+
+@pytest.mark.parametrize("name", ["Authorization:", "authorized_keys:", "auth ="])
+def test_file_contents_a_long_key_below_such_a_name_is_hidden(name: str) -> None:
+    """P7: these names hold the same letters, and their values are secrets."""
+    pick = random.Random(0)
+    keys = ["".join(pick.choices(f"{_FIRST}{_RANDOM}", k=64)) for _ in range(20)]
+    shown = secret_lines.hide_secrets("\n".join([name, *keys, "port = 1"]))
+    assert not [key for key in keys if key in shown]
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_file_contents_what_stands_below_the_end_of_a_text_stays(quote: str) -> None:
+    """P8: the quote on the hidden line closes a text from the line above it."""
+    ident = f"{random.Random(3).getrandbits(160):040x}"
+    text = [
+        f"- note: {quote}AC1: the key gate is pinned at the merge",
+        f"    tag {ident}.{quote}",
+    ]
+    below = ["  source: manual", "  checks:", "  - check_type: passes"]
+    more = [f"- note: {quote}AC2: the node finds a stale pin{quote}"]
+    shown = secret_lines.hide_secrets("\n".join([*text, *below, *more])).split("\n")
+    assert shown[2:] == [*below, *more]
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_file_contents_a_text_that_opens_at_the_end_of_a_line_is_hidden(
+    quote: str,
+) -> None:
+    """P1: with no open text above it, such a quote opens one, and it goes on below."""
+    made = random.Random(3)
+    pieces = [f"{made.getrandbits(48):012x}" for _ in range(3)]
+    lines = [f"api_token {made.getrandbits(160):040x} {quote}", *pieces, quote]
+    shown = secret_lines.hide_secrets("\n".join([*lines, "port = 8080"]))
+    assert not [piece for piece in pieces if piece in shown]
+    assert "port = 8080" in shown
+
+
+@pytest.mark.parametrize("size", [6, 10, 15, 16, 20])
+@pytest.mark.parametrize(
+    ("above", "lead"),
+    [("read -r API_TOKEN <<EOF", ""), ("## Token\n", ""), ("# api token:", "#   ")],
+    ids=["heredoc", "title", "comment"],
+)
+def test_file_contents_a_key_in_short_lines_is_hidden(
+    above: str, lead: str, size: int
+) -> None:
+    """P7: none of its lines looks random alone, all of them together do."""
+    made = random.Random(size)
+    keys = ["".join(made.choices(_FIRST[8:] + _RANDOM, k=size)) for _ in range(5)]
+    keys.append("".join(made.choices(_RANDOM, k=5)))
+    text = ["x = 1", above, *(lead + key for key in keys), "", "port = 1", ""]
+    shown = secret_lines.hide_secrets("\n".join(text))
+    assert not [key for key in keys if key in shown]
+    assert shown.startswith("x = 1\n")
+    assert shown.endswith("\nport = 1\n")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["apple", "grape", "lemon", "mango"],
+        ["2026-12-28", "2026-12-29", "2026-12-30"],
+        ["first_name", "other_name", "third_name"],
+        ["192.0.2.1", "192.0.2.2", "192.0.2.3"],
+        ["reader-1", "reader-2", "reader-3"],
+    ],
+    ids=["words", "dates", "names", "addresses", "numbered"],
+)
+def test_file_contents_short_lines_that_are_no_key_stay(lines: list[str]) -> None:
+    """P8: lines of one length below a name are often plain words."""
+    text = "\n".join(["## Token readers", "", *lines, "", "port = 1"])
+    assert secret_lines.hide_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '            key=key.encode("utf-8"),',
+        '            key=key.encode("utf-8") if key is not None else None,',
+        '        total_tokens += _number(usage, "total_tokens_count", 0) or 0',
+        '            key += f"|{str(value) // self._window.total_seconds()}"',
+        "            tokens = tokens.expect(total=old.tokens)",
+    ],
+)
+def test_file_contents_code_that_changes_a_name_stays(line: str) -> None:
+    """P8: a call, a variable and a text made of variables add no secret."""
+    text = f"def send(value):\n{line}\n    return 1\n"
+    assert secret_lines.hide_secrets(text) == text
+
+
+def test_file_contents_code_below_a_text_in_three_quotes_stays() -> None:
+    """P8: the three quotes that end one text open none for the next one."""
+    above = ['    """Return the client.', "", '    """', "    return Client()", ""]
+    note = ['    """Resolve the bearer token at the edge.', ""]
+    note += [
+        "    ``env_fallback``: the resolver never",
+        "    resolves ``API_TOKEN`` here.",
+    ]
+    note += [f"    It is asked {word}." for word in ("once", "late", "alone", "again")]
+    note += ["    It resolves ``API_TOKEN`` in the end.", '    """']
+    below = ["    if client is None:", "        raise Refused(client)", "    return 7"]
+    lines = [*above, "def resolve() -> str:", *note, *below]
+    shown = secret_lines.hide_secrets("\n".join(lines)).split("\n")
+    assert shown[-3:] == below
+
+
+def test_file_contents_a_name_above_a_long_text_stays() -> None:
+    """P8: a text that opens at the end of its line is no word broken there."""
+    lines = ['_BRIEF = """\\', f"api_key: {_FIRST}", "Read the brief first.", '"""']
+    shown = secret_lines.hide_secrets("\n".join(lines))
+    assert shown.startswith(f"{lines[0]}\n")
+    assert _FIRST not in shown
+
+
+def test_file_contents_a_list_of_plain_names_stays() -> None:
+    """P8: names of code with a number in them are no wrapped key."""
+    names = [f"    ModelJoinJ7{word}," for word in ("Reading", "Request", "Outcome")]
+    more = [f"    EnumJoinJ6{word}," for word in ("Operation", "Outcome", "Result")]
+    lines = ["from service.auth_token import (", *names, *more, *names, *more, ")"]
+    shown = secret_lines.hide_secrets("\n".join(lines)).split("\n")
+    assert shown[9:] == lines[9:]
+
+
+@pytest.mark.parametrize("wide", [8, 12, 32, 64])
+def test_file_contents_a_key_of_letters_only_is_hidden_to_its_end(wide: int) -> None:
+    """P7: its lines have one length, and only the last one may be shorter."""
+    pick = random.Random(wide)
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    keys = ["".join(pick.choices(letters, k=wide)) for _ in range(12)] + ["qxzvk"]
+    shown = secret_lines.hide_secrets("\n".join(["secret_key:", *keys, "", "port: 1"]))
+    assert not [key for key in keys if key in shown]
+    assert shown.endswith("\nport: 1")
+
+
+def test_file_contents_a_passphrase_with_a_word_on_each_line_is_hidden() -> None:
+    """P7: such a phrase has up to 24 words. What stands below stays."""
+    ends = ("ment", "ble", "dic", "ster", "ral", "nost")
+    words = [f"{one}{two}" for one in ("mo", "ra", "tilo", "ve") for two in ends]
+    text = "\n".join(["passphrase:", *words, "port: 1", "name: x"])
+    shown = secret_lines.hide_secrets(text)
+    assert not [word for word in words if word in shown]
+    assert shown.endswith("\nport: 1\nname: x")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<password><![CDATA[Tr0ub4dor9x7Kq\n2mP9wL7bX3nV5c</password>",
+        "<password><![CDATA[Tr0ub4dor9x7Kq\n2mP9wL7bX3nV5c]] ></password>",
+        "<a><![CDATA[b]]></a>\n<password><![CDATA[Tr0ub4dor9x7Kq\n2mP9wL7bX3nV5c</password>",
+        "<password>\n<![CDATA[Tr0ub4dor9x7Kq\n2mP9wL7bX3nV5c\n</password>",
+    ],
+    ids=["open", "mistyped", "below_a_closed_one", "own_line"],
+)
+def test_file_contents_a_value_in_an_open_cdata_is_hidden(text: str) -> None:
+    """P7: a mark that is never closed hides no value from the check."""
+    shown = secret_lines.hide_secrets(f"<x>\n{text}\n</x>\n")
+    assert "Tr0ub4dor9x7Kq" not in shown
+    assert "2mP9wL7bX3nV5c" not in shown
+
+
+def test_file_contents_empty_texts_behind_names_are_not_refused() -> None:
+    """P13: two single quotes may open a text, or be an empty one."""
+    limit = ModelCheckTimeLimit(most_seconds=20, seconds_for_a_character=0)
+    text = "x_token = ''\ny = 1\n" * 2500
+    assert secret_lines.hide_secrets(text, limit) == text
+
+
+def test_file_contents_a_long_line_above_a_key_costs_little() -> None:
+    """P13: the words above a hidden line are not looked for in a very long line."""
+    pick = random.Random(0)
+    keys = ["".join(pick.choices(f"{_FIRST}{_RANDOM}", k=64)) for _ in range(26)]
+    lines = [f"x = '{'abcdefghij' * 25_000}'"]
+    for at in range(0, 26, 2):
+        lines += ["# token:", f"# {keys[at]}", f"# {keys[at + 1]}"]
+    start = time.thread_time()
+    shown = secret_lines.hide_secrets("\n".join(lines))
+    assert time.thread_time() - start < 3
+    assert not [key for key in keys if key in shown]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "auth = L48EOZXCLDUU\nRGDC0NDJCJJP\nCGNZVMTGT7UI\nZ8HQ2B9KX3LM\n",
+        "cat > token.txt <<EOF\nL48eOzXC\nldU$rgDC\n0NdjCJJP\nCGNZvmtG\nEOF\n",
+        "## Token\n\nL48eOzXC\nldUUrgDC\n0NdjCJJP\n==\n",
+        '$x = "a" + `\n    "b"\nauthorization = `L48eOzXCldUUrgDC\n0NdjCJJPCGNZvmtG\nt7UIZ8hQ2`\n',
+    ],
+    ids=["beside_its_name", "another_sign", "signs_at_the_end", "back_quotes"],
+)
+def test_file_contents_no_line_of_a_short_key_is_left(text: str) -> None:
+    """P7: the first line, one with another sign, and the last one belong to it."""
+    shown = secret_lines.hide_secrets(f"x = 1\n{text}\nport = 1\n")
+    for piece in re.findall(r"[\w$]{8,}|==", text):
+        assert piece not in shown or piece in ("authorization", "token.txt")
+    assert shown.startswith("x = 1\n")
+    assert shown.endswith("\nport = 1\n")
+
+
+@pytest.mark.parametrize("wide", [16, 28])
+def test_file_contents_a_key_in_pieces_of_a_list_is_hidden(wide: int) -> None:
+    """P7: entries that look random are no ids, whatever the name above calls them."""
+    pick = random.Random(wide)
+    keys = ["".join(pick.choices(f"{_FIRST}{_RANDOM}", k=wide)) for _ in range(14)]
+    lines = ["client.set_api_key(join([", *(f'    "{key}",' for key in keys), "]))"]
+    shown = secret_lines.hide_secrets("\n".join([*lines, "port = 1"]))
+    assert not [key for key in keys if key in shown]
+    assert shown.endswith("\nport = 1")
+
+
+def test_file_contents_words_far_below_a_name_stay() -> None:
+    """P8: a list of words does not end with the value. Only the near ones are hidden."""
+    words = [f"word{at}" for at in range(30)]
+    shown = secret_lines.hide_secrets("\n".join(["password:", "Tr0ub4dor9", *words]))
+    assert "Tr0ub4dor9" not in shown
+    assert shown.split("\n")[9:] == words[7:]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_file_contents_an_element_made_by_rule_is_hidden_to_its_last_line(
+    seed: int,
+) -> None:
+    """P7: its tag may stand alone, have attributes, or be in a comment."""
+    pick = random.Random(seed)
+    for _ in range(300):
+        name = pick.choice(("password", "private_key", "db.authToken", "ns:secret"))
+        tag = name + pick.choice(("", "", ' type="text"'))
+        size = pick.randint(1, 12)
+        if "pass" in name:
+            parts = pick.choices(("Tr0ub4dor9", "correct-horse", "battery9"), k=size)
+        else:
+            parts = [
+                "".join(pick.choices(f"{_FIRST}{_RANDOM}", k=64)) for _ in range(size)
+            ]
+        opens, closes = pick.choice((("", ""), ("<![CDATA[", "]]>")))
+        deeper, alone, ends = pick.choice(("", "  ")), pick.random() < 0.7, "\n"
+        lines = [f"<{tag}>{ends if alone else ''}{opens}{parts[0]}"]
+        lines += [deeper + part for part in parts[1:]]
+        lines[-1] += closes + pick.choice(("", "\n")) + f"</{name}>"
+        sign = pick.choice(("", "", "# ", "// ", "  "))
+        value = [sign + line for line in "\n".join(lines).split("\n")]
+        above = pick.choice(_LINES_ABOVE)
+        shown = secret_lines.hide_secrets(f"{above}{ends.join(value)}\nz = 1\n")
+        assert not [part for part in parts if part in shown], (above, value)
+        assert shown.endswith("\nz = 1\n"), (above, value)
+
+
+#: A name that stands alone on its line, and its value on lines below. ``@`` is the value.
+_NAME_ALONE = {
+    "heading": "## Token\n\n@",
+    "fence": "## private_key\n\n```\n@\n```",
+    "bold": "**API token:**\n\n@",
+    "text": "The token:\n@",
+    "section": "[api_token]\n@",
+    "here_document": "read -r API_TOKEN <<EOF\n@\nEOF",
+    "flag": "tool --token \\\n@",
+    "yaml_entry": "- name: API_TOKEN\n  value: |\n@",
+    "yaml_question": "? api_token\n: |\n@",
+    "variable": 'variable "api_token" {\n  default = <<EOT\n@\nEOT\n}',
+    "element": "<private_key>\n@\n</private_key>",
+    "element_name": "<name>api_token</name>\n<value>\n@\n</value>",
+    "comment": "# the token:\n@",
+}
+
+
+@pytest.mark.parametrize("size", [1, 3, 8, 12, 40])
+@pytest.mark.parametrize("layout", _NAME_ALONE)
+def test_file_contents_a_key_over_many_lines_is_hidden_to_its_end(
+    layout: str, size: int
+) -> None:
+    """P7: lines of one length, and a shorter last one."""
+    pick = random.Random(size)
+    sign = "# " if layout == "comment" else "  "
+    lines = ["".join(pick.choices(f"{_FIRST}{_RANDOM}", k=64)) for _ in range(size)]
+    lines += ["x9Yb3Kq1zw=="] if size > 1 else []
+    value = "\n".join(sign + line for line in lines)
+    shown = secret_lines.hide_secrets(
+        _NAME_ALONE[layout].replace("@", value) + "\nport = 1\n"
+    )
+    assert not [line for line in lines if line in shown]
+    assert shown.endswith("\nport = 1\n")
+
+
+#: What may stand around each line of a long key. ``@`` is the line, ``0`` its number.
+_AROUND_A_LINE = [
+    *("> @", ">> @", "| @ |", "; @", ";@", "REM @", ":: @", "! @", "dnl @", "$ @"),
+    *("0. @", "[0] @", "00: @", "%  @", "' @", "&gt; @", "#| @", "//! @", "<br>@"),
+    *("@<br>", "@</p>", "<p>@</p>", "<li>@</li>", "@ |", "@ //", "@;", "@\\n", "@\\r"),
+    *('"@\\n"', '"@" +', "+@", "-@", "  @  ", "\t@", "(@)", "{@}", "~ @", "=> @"),
+]
+
+
+@pytest.mark.parametrize("name", ["api_token:", "The token is:", "## Token\n"])
+@pytest.mark.parametrize("around", _AROUND_A_LINE)
+def test_file_contents_a_long_key_with_a_sign_on_each_line_is_hidden(
+    around: str, name: str
+) -> None:
+    """P7: the same signs stand on each of its lines."""
+    for size, wide in ((12, 64), (40, 76), (9, 44)):
+        pick = random.Random(size)
+        keys = [
+            "".join(pick.choices(f"{_FIRST}{_RANDOM}", k=wide)) for _ in range(size)
+        ]
+        keys.append("x9Yb3Kq1zw==")
+        lines = [
+            around.replace("0", str(at + 1)).replace("@", key)
+            for at, key in enumerate(keys)
+        ]
+        shown = secret_lines.hide_secrets(
+            "\n".join(["x = 1", name, *lines, "port = 1", ""])
+        )
+        assert not [key for key in keys if key in shown]
+        assert shown.startswith("x = 1\n")
+        assert shown.endswith("\nport = 1\n")
+
+
+@pytest.mark.parametrize("name", ["read -r API_TOKEN <<EOF", "## Token\n"])
+@pytest.mark.parametrize("at", [0, 1, 5])
+def test_file_contents_the_plain_lines_of_a_wrapped_key_are_hidden(
+    at: int, name: str
+) -> None:
+    """P7: a line of it need not look random itself."""
+    pick = random.Random(at)
+    keys = ["".join(pick.choices(f"{_FIRST}{_RANDOM}", k=64)) for _ in range(12)]
+    keys[at] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" * 2
+    shown = secret_lines.hide_secrets("\n".join([name, *keys, "EOF", "port = 1", ""]))
+    assert not [key for key in keys if key in shown]
+    assert shown.endswith("\nEOF\nport = 1\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'string password = @"Tr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2";',
+        'string password = $@"Tr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2";',
+        f'string password = @"Tr0ub4dor9\n{"correct-horse\n" * 10}m4Nz8Qw2";',
+        'val password = raw"""Tr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2"""',
+        'auto password = R"(Tr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2)";',
+        'let password = r#"Tr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2"#;',
+        'let password = #"""\nTr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2\n"""#',
+        "$password = @'\nTr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2\n'@",
+        "password = %q(Tr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2)",
+        "password = [==[\nTr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2\n]==]",
+        "password = ''\nTr0ub4dor9\nx7Kq2mP9wL7bX3nV5cJ8\nm4Nz8Qw2\n'';",
+        '$password = "Tr0ub4dor9" + `\n  "x7Kq2mP9wL7bX3nV5cJ8" + `\n  "m4Nz8Qw2"',
+        'password = "Tr0ub4dor9"\npassword += "x7Kq2mP9"\npassword += "m4Nz8Qw2"',
+        "password=Tr0ub4dor9\npassword+=x7Kq2mP9\npassword+=m4Nz8Qw2",
+        '$password = "Tr0ub4dor9";\n$password .= "x7Kq2mP9";\n$password .= "m4Nz8Qw2";',
+        'password = "Tr0ub4dor9"\npassword = password + "x7Kq2mP9"\n',
+        f'RUN echo "{_FIRST}\\\nx7Kq2mP9wL7bX3nV5cJ8\\\nm4Nz8Qw2Er6Ty0Ui3Op5" > /run/token',
+    ],
+)
+def test_file_contents_a_value_in_the_ways_of_other_languages_is_hidden(
+    text: str,
+) -> None:
+    """P7: texts with a mark before the quote, and a value that grows line by line."""
+    shown = secret_lines.hide_secrets(f"x = 1\n{text}\nport = 1\n")
+    pieces = ("Tr0ub4dor9", "x7Kq2mP9", "correct-horse", "m4Nz8Qw2", _FIRST)
+    assert not [piece for piece in pieces if piece in shown]
+    assert shown.startswith("x = 1\n")
+    assert shown.endswith("\nport = 1\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "count = 1\ncount += 2\nmonkey_count += 3\n",
+        'text = "a" + `\n  "b"\n',
+        "key = make(\n    left,\n    right,\n)\n",
+        "> token: see below\n> The first line of a mail\n> and the second line\n",
+        "| token | what it is |\n| --- | --- |\n| one | a part of a text |\n",
+    ],
+)
+def test_file_contents_such_a_text_without_a_secret_stays(text: str) -> None:
+    """P8."""
+    assert secret_lines.hide_secrets(text) == text
+
+
+@pytest.mark.parametrize("value", ["Tr0ub4dor9", "Tr0ub4dor\ncorrect-horse\nbattery9"])
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "- name: DB_PASSWORD\n  value: |\n    @",
+        "- name: DB_PASSWORD\n  value:\n    @",
+        '{\n  "name": "db_password",\n  "value":\n    "@"\n}',
+        'variable "db_password" {\n  default = <<EOT\n@\nEOT\n}',
+        "<name>db_password</name>\n<value>\n@\n</value>",
+        "<key>db_password</key>\n<string>@</string>",
+        "<dt>Password</dt>\n<dd>@</dd>",
+        "<tr>\n<td>Password</td>\n<td>@</td>\n</tr>",
+        '<property name="db_password">\n@\n</property>',
+        '<db_password\n  type="text">\n@\n</db_password>',
+        "<db_password>\n  <value>\n@\n  </value>\n</db_password>",
+        "# <key>db_password</key>\n# <string>@</string>",
+        "**private_key:**\n\n@",
+        "**private_key:**\n```\n@\n```",
+        "? private_key\n: |\n  @",
+        "password:\n@",
+        "password:\n\n  @",
+    ],
+)
+def test_file_contents_a_value_beside_its_name_is_hidden(
+    layout: str, value: str
+) -> None:
+    """P7: the name is the value of a field or an element of its own."""
+    before = layout[: layout.index("@")].rpartition("\n")[2]
+    lead = before if not before.strip(" #") else "# " if before[0] == "#" else ""
+    placed = layout.replace("@", value.replace("\n", "\n" + lead))
+    shown = secret_lines.hide_secrets(f"{placed}\nport = 1\n")
+    assert not [part for part in value.split("\n") if part in shown]
+    assert shown.endswith("\nport = 1\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<key>size</key>\n<string>large</string>\n",
+        "<td>Password</td>\n<td></td>\n",
+        "<name>db_password</name>\n<city>Rome</city>\n",
+        "- name: CITY\n  value: |\n    Rome\n",
+        "- name: DB_PASSWORD\n  value:\nport: 1\n",
+        "<credentials>\n  <user>bob</user>\n  <city>Rome</city>\n</credentials>\n",
+        "<authors>\n  Ana and Bo wrote this.\n</authors>\n",
+        "<token>\n\nThe list of parts\n",
+        '<key name="size"/>\n  a line\n</key>\n',
+    ],
+)
+def test_file_contents_an_element_without_a_secret_stays(text: str) -> None:
+    """P8."""
+    assert secret_lines.hide_secrets(text) == text
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_file_contents_the_second_step_only_adds_lines(
+    seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P7: what the first step hides stays hidden, also in texts that make no sense."""
+    pick = random.Random(seed)
+    texts = []
+    for _ in range(300):
+        above, value, below = _made_value(pick)
+        lines = [*above.split("\n"), *value, *below.split("\n")]
+        pick.shuffle(lines)
+        texts.append("\n".join(lines))
+    both = [secret_lines.hide_secrets(text).split("\n") for text in texts]
+    monkeypatch.setattr(secret_lines, "_what_goes_on", lambda *_: set())
+    for text, shown in zip(texts, both, strict=True):
+        first = secret_lines.hide_secrets(text).split("\n")
+        for line, one, two in zip(text.split("\n"), first, shown, strict=True):
+            assert one == line or two != line, text
+
+
+@pytest.mark.parametrize(
+    ("before", "line"),
+    [
+        ('"one\\n"\n"two\\n"', f'"{_FIRST}"'),
+        ('"one " +\n"two " +', f'"{_FIRST}"'),
+        ('if [ "$MODE" != "x" ]; then', f': "{_FIRST}"'),
+        ('"""\none\n"""', f'"{_FIRST}"'),
+        ('# "one"\nx = 1', f'# "sk-proj-{_RANDOM}"'),
+        ('docker run "one" \\', f'  -e "x=sk-proj-{_RANDOM}"'),
+    ],
+)
+def test_file_contents_what_stands_above_a_key_stays(
+    tmp_path: Path, before: str, line: str
+) -> None:
+    """P8."""
+    shown = _read(tmp_path, f"let token\n\n{before}\n{line}\nx = 1\n")["result"]
+    assert line not in shown
+    assert before in shown
+
+
+def test_file_contents_a_value_over_lines_never_reaches_the_model_through_the_hook(
+    machine: _Machine, project: Path
+) -> None:
+    """P7, the whole way."""
+    layouts = [
+        *("bracket_from_first_line", "plus", "backslash", "list", "yaml_plain"),
+        *("yaml_quoted", "three_quotes_from_first_line", "shell_quotes", "ini"),
+        *("back_quotes", "xml_element", "c_define"),
+        *("known_key_and_more", "address", "name_in_an_object", "behind_a_flag"),
+    ]
+    for at, layout in enumerate(layouts):
+        above, rest = _LINES_ABOVE[1 + at % 4], _REST[at % 3]
+        (project / f"{layout}.txt").write_text(
+            above + _with_values(layout, rest) + _AFTER
+        )
+    for some in (layouts[:8], layouts[8:]):
+        bodies = machine.prompt(
+            project, *(("read_file", f"{layout}.txt") for layout in some)
+        )
+        read = machine.model.read()
+        assert len(read) == len(some)
+        assert all("still here" in one for one in read)
+        sent = json.dumps(bodies)
+        assert [piece for piece in (_FIRST, *_REST) if piece in sent] == []
+
+
 @pytest.mark.parametrize(
     "code",
     [
@@ -963,6 +1788,8 @@ _MANY = 256 * 1024
 _WIDE_TABLE = "a," * 40 + "pwd\n" + "," * 40 + "\nx\n"
 _SLOW = {
     "spaces": ":" + " " * (_MANY - 9) + "x",
+    "spaces_above_many_lines": f"x = sk-proj-{_RANDOM} a{' ' * (_MANY // 2)}\n"
+    + " y\n" * (_MANY // 7),
     "dashes": "-" * (_MANY - 9) + " x y:",
     "names": "key" * (_MANY // 3),
     "names_with_signs": "password=" * (_MANY // 9),
@@ -997,6 +1824,14 @@ _SLOW = {
     "table_of_short_keys": "a,api_key\n" + "a,ab12cd\n" * (_MANY // 9),
     "table_of_keys": "name,api_key\n" + f"a,{_RANDOM}\n" * (_MANY // 39),
     "flags_in_lists": '"--password", ' * (_MANY // 14),
+    "flags_and_values": "".join(
+        f'run(["--password", "a{at}b"])\n' for at in range(_MANY // 31)
+    ),
+    "flags_and_short_values": '"--pwd","1",\n' * (_MANY // 13),
+    "flags_in_yaml_lists": "".join(
+        f"- --password\n- a{at}\n- -x\n" for at in range(_MANY // 27)
+    ),
+    "keys_in_one_line": '{"key":1,' + f'"h":"{_FIRST}",' * (_MANY // 27),
     "flags_and_spaces": '"--password",' + " " * (_MANY - 14),
     "returns": "key:\r" * (_MANY // 5),
     "addresses": f"://{_RANDOM}\n" * (_MANY // 40),

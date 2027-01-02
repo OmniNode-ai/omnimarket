@@ -63,6 +63,8 @@ def _publisher_limits() -> Schema:
 def _relationships(root: Schema, schema: Schema, doc: Schema) -> Schema:
     """Rules checked by model validators that JSON Schema cannot express."""
     match schema.get("title"):
+        case "ModelRsdDigitRule":
+            doc.update(control=[0, 1], v11=[2, 3], v2=[4, 5, 6, 7, 8, 9])
         case "ModelMvpLaunchOverlay":
             return overlay_dict()
         case "ModelFactoryFloorCostSetting":
@@ -127,6 +129,9 @@ def _relationships(root: Schema, schema: Schema, doc: Schema) -> Schema:
 
 def _value(root: Schema, field: Schema, name: str = "") -> Any:
     schema = _resolve(root, field)
+    if name == "lab_unit_longest_wait_seconds":
+        # Stored as raw JSON, so the schema declares no type.
+        return 1
     if "const" in schema:
         return schema["const"]
     if "enum" in schema:
@@ -159,6 +164,12 @@ def _value(root: Schema, field: Schema, name: str = "") -> Any:
         case "null":
             return None
         case "string":
+            if name == "landing_ruling":
+                return _STAMP
+            if name == "route_band":
+                return "B1"
+            if name == "route_dims":
+                return "A1" * 7
             if name == "captured_at" or schema.get("format") == "date-time":
                 return _STAMP
             if name in {"directory", "remote_dir", "history_root"}:

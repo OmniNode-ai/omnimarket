@@ -37,6 +37,7 @@ from textual.worker import Worker
 
 from omnimarket.enums.enum_dashboard_start_fault import is_dashboard_sentence
 from omnimarket.handlers.adapter_terminal_environment import over_ssh
+from omnimarket.nodes.node_onex_setup_effect.cli_feedback import SlowJob
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import SelectList
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     FULL_WIDTH,
@@ -427,9 +428,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
     NOTE: ClassVar[str] = ""
     _busy: bool = False
     #: Whether Esc may stop the running action (a read or a test, never a save).
-    _stoppable: bool = False
-    #: The running action's worker, for Esc to stop.
+    stoppable: bool = False
+    #: The running action's worker, for Esc to stop, and its chip.
     _action: Worker[None] | None = None
+    slow: SlowJob
 
     def on_resize(self) -> None:
         if self.query("#too-small"):
@@ -561,9 +563,9 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         it and the tab stays open; while a save runs, it keeps running."""
         if self._busy:
             action = self._action
-            if self._stoppable and action is not None:
+            if self.stoppable and action is not None:
                 # Once stopped, a second Esc waits for it to unwind.
-                self._stoppable = False
+                self.stoppable = False
                 action.cancel()
                 self._note(_say("action_stopped"), "warning")
                 return
@@ -639,16 +641,17 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         "working" note and no chip (operator 2026-12-05: one busy sign).
         ``stoppable`` is for a read or a test: Esc stops it and the tab stays
         open. A save is never stoppable: stopped part-way it could leave the
-        setup half written (OMN-26611 amendment 4)."""
+        setup half written (OMN-26611 amendment 4); a yes that turns a test into
+        one goes through HandlerSetupSaveOnItsWay."""
         app = self.app
         if self._busy or not isinstance(app, OnexApp):
             return
         self._busy = True
-        self._stoppable = stoppable
+        self.stoppable = stoppable
         self._note("" if spot else _say("working_note"))
 
         async def go() -> None:
-            slow = _slow_job(
+            slow = self.slow = _slow_job(
                 self,
                 job,
                 spot or self._note_widget,
@@ -658,7 +661,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             try:
                 outcome = await action(app)
                 # The action has ended; Esc must not stop the read that shows it.
-                self._stoppable = False
+                self.stoppable = False
                 try:
                     self._selection = await app.load_selection()
                     self._show_selection()
@@ -683,8 +686,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             finally:
                 slow.stop()
                 self._busy = False
-                self._stoppable = False
-                self._action = None
+                self.stoppable = False
 
         self._action = self.run_worker(go(), exclusive=True, group="tab-action")
 
@@ -842,7 +844,7 @@ class SignInScreen(Screen[None]):
             self.call_after_refresh(self._begin)
         else:
             app = cast(OnexApp, self.app)
-            self.say(_say(app.gate_notice or "gate_please"), quiet=not app.gate_notice)
+            self.say(app.gate_notice or _say("gate_please"), quiet=not app.gate_notice)
             app.gate_notice = ""
             self._choices(True)
 
@@ -1120,9 +1122,11 @@ class SignedInScreen(ModalScreen[str | None]):
 
 
 class YesNoScreen(ModalScreen[bool]):
-    """A question over the page, at the bottom, answered "no" by default and by Esc."""
+    """A question over the page, at the bottom, answered "no" by default and by Esc. The
+    messages of the app would lie over its text there, so they are not drawn meanwhile."""
 
     CSS = """
+    YesNoScreen Toast { visibility: hidden; }
     YesNoScreen { align: center bottom; background: $background 60%; }
     YesNoScreen > Vertical { width: 100%; height: auto; border: round $border; padding: 0 2; margin: 0 1 1 1; background: $background; }
     YesNoScreen .ask-keys { color: $text-muted; }
@@ -1174,11 +1178,20 @@ class StaySignedInScreen(YesNoScreen):
 
 class KeyInCloudScreen(YesNoScreen):
     """A provider's key passed its test: use it for cloud tasks too, Not now by
-    default (OMN-27629 AC16)."""
+    default (OMN-27629 AC16), in the words of `onex models cloud add` (OMN-28737)."""
 
     NAME = "in-cloud"
-    SAYS = ("in_cloud_question", "in_cloud_about", "in_cloud_team")
+    SAYS = ("in_cloud_box",)
     CHOICES = {"no": "in_cloud_not_now", "yes": "in_cloud_yes"}
+
+
+class ComputerOnPageScreen(YesNoScreen):
+    """What everyone in the account will see of this computer, before its first list leaves
+    (OMN-28737 AC10). Esc closes it too, and then nothing leaves."""
+
+    NAME = "on-page"
+    SAYS = ("on_page_box",)
+    CHOICES = {"yes": "on_page_ok"}
 
 
 class KeyScreen(ModalScreen[str | None]):

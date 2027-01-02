@@ -54,6 +54,13 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 
+lab_proof_surface:
+  runs_by: command
+  reason: "The board's steps call the node in process; it subscribes to no topic and no runtime consumes it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 runtime:
   overlay:
     overlay_id: node_source_read_cache_effect

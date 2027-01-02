@@ -150,6 +150,31 @@ class ModelPrLandingGithubRequest(BaseModel):
         ),
     )
 
+    window_number: int | None = Field(
+        default=None,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "arm_auto_merge only: the number of the one-target window this command "
+            "belongs to. Set with dispatch_id; such a command always takes the window road."
+        ),
+    )
+    dispatch_id: str | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda value: value is None,
+        description="arm_auto_merge only: the identity of the window's dispatch.",
+    )
+    grant_revision: int | None = Field(
+        default=None,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "arm_auto_merge only: the revision of the landing_window document the "
+            "grant was read at. Set with window_number."
+        ),
+    )
+
     comment_body: str | None = Field(
         default=None,
         min_length=1,
@@ -237,6 +262,16 @@ class ModelPrLandingGithubRequest(BaseModel):
             raise ValueError(
                 f"frozen_base_ref and frozen_base_sha are not used by {op.value}"
             )
+        window_fields = (self.window_number, self.dispatch_id, self.grant_revision)
+        if len({value is None for value in window_fields}) != 1:
+            raise ValueError(
+                "window_number, dispatch_id and grant_revision are set together"
+            )
+        if self.window_number is not None and (
+            op is not EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+            or self.merge_method != "SQUASH"
+        ):
+            raise ValueError("a window command is one squash arm_auto_merge")
         if self.etag is not None and op not in _CONDITIONAL_READS:
             raise ValueError(
                 f"etag is only valid on read_head_checks and read_pr_state, not {op.value}"

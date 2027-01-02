@@ -19,10 +19,16 @@ description: >
   One pass over the rolling ledger, read over the bus. Each source event is one typed item with a deterministic id:
   a lane TERMINAL whose outcome is blocked or partial and that no later CLAIM for its ticket or PR follows, a RULING
   whose mechanism is pending until a CORRECTION names it, a MISSING verdict of the plan owner check, and an
-  operator-capture ask until a row closes it. Each item carries its source, first-seen time, revision, accountable
+  operator-capture ask until a row closes it, and an open row of the open-work tracker (its text is on the request) that
+  has a next step, keyed by its row id: its owner cell is not ownership, only a live CLAIM naming the row id or the
+  item's cause is, a closed or operator-parked row is no item, and its age counts from the node's kind=item row for it.
+  A CLAIM no TERMINAL closed counts as live only for the overlay's claim_live_hours. The ledger reads are paged by
+  the overlay's page_size and followed by next_cursor, and
+  of the STATUS rows only those carrying an item= cell are asked for.
+  Each item carries its source, first-seen time, revision, accountable
   owner and running lane, read from the node's own state=owned transitions, the owner lane's CLAIM and TERMINAL, and
   any live CLAIM whose cause cell names the item. An item with no running lane past the overlay's bound gets one owner
-  lane per (item, revision, generation): the brief goes through the lane-brief check, only a passing brief goes to the
+  lane per (item, revision, unowned since, generation): the brief goes through the lane-brief check, only a passing brief goes to the
   remote-lane runner with cause=item:<id>, and after the lane started the node appends the state=owned row with the
   revision, the generation and the run id. A TERMINAL of the owner lane ends that binding and leaves the accountable
   owner, so the next pass past the bound gives the next generation's lane. The reading appends FINDING when an item has
@@ -62,7 +68,7 @@ descriptor:
 input_model:
   name: ModelItemOwnerRequest
   module: omnimarket.nodes.node_item_owner_dispatch_effect.models.model_item_owner
-  description: The run id written on the owner rows, and whether the pass is a dry run.
+  description: The run id written on the owner rows, whether the pass is a dry run, and the open-work tracker's text.
 output_model:
   name: ModelItemOwnerResult
   module: omnimarket.nodes.node_item_owner_dispatch_effect.models.model_item_owner

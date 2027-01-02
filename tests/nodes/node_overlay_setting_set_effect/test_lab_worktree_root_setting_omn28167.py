@@ -130,7 +130,7 @@ async def test_lab_worktree_root_can_be_removed_from_that_hosts_row_only() -> No
 
 
 @pytest.mark.parametrize(
-    "key", ["hosts.host-b.unit_slots", "hosts.host-b.lab_worktree_rootx"]
+    "key", ["hosts.host-b.penalty", "hosts.host-b.lab_worktree_rootx"]
 )
 async def test_undeclared_lab_worktree_root_neighbours_are_refused(key: str) -> None:
     handler, bus, _ = build({OVERLAY_ID: hosts_record()})

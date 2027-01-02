@@ -128,6 +128,7 @@ from omnimarket.models.delegation.wire.model_response_source_attempt import (
 )
 from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
+from omnimarket.models.priced_spend import OTHER_MODEL_ANSWERED
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     budget_cancelled_result,
     current_dispatch_progress,
@@ -691,14 +692,26 @@ def _as_usage_source(value: object) -> EnumUsageSource | None:
         return EnumUsageSource.UNKNOWN
 
 
-def _cost_measured(attempts: Sequence[ModelDelegateSkillAttemptRecord]) -> bool | None:
+def _cost_measured(
+    attempts: Sequence[ModelDelegateSkillAttemptRecord],
+    result: Mapping[str, object] | None = None,
+) -> bool | None:
     """Whether the delegation's cost was measured, from its rungs' sources.
 
     OMN-20717 AC2. True when any rung's cost was measured; False when rungs
     reported a source and none was measured, so the call was not priced and a
     zero cost means unknown rather than free; None when no rung reported a
     source, in which case the cost is taken as given.
+
+    OMN-26688 AC3: False too when the local dispatch marked a rung whose cost is the
+    price of another model than the one that answered. The run's cost holds that amount,
+    so a measured rung beside it does not make the whole measured.
     """
+    rungs = result.get("attempts") if result else None
+    if isinstance(rungs, list) and any(
+        isinstance(rung, dict) and rung.get(OTHER_MODEL_ANSWERED) for rung in rungs
+    ):
+        return False
     sources = [a.usage_source for a in attempts if a.usage_source is not None]
     if not sources:
         return None
@@ -1515,7 +1528,10 @@ def _response_from_result(
         # OMN-21264: no answer was accepted, so nothing was saved, whatever the
         # baseline or the pricing state.
         cost_savings_usd: float | None = 0.0
-    elif baseline.state == "BASELINE_UNRESOLVED" or _cost_measured(attempts) is False:
+    elif (
+        baseline.state == "BASELINE_UNRESOLVED"
+        or _cost_measured(attempts, result) is False
+    ):
         # OMN-21260: savings against an unpriced cost would be the full baseline
         # price, counted as measured. Unknown cost, unknown savings.
         cost_savings_usd = None
@@ -1653,7 +1669,7 @@ def _response_from_result(
             tokens_to_compliance=_as_int(result.get("tokens_to_compliance")),
             compliance_attempts=_as_int(result.get("compliance_attempts")),
             cost_usd=actual_cost_usd,
-            cost_measured=_cost_measured(attempts),
+            cost_measured=_cost_measured(attempts, result),
             cost_savings_usd=cost_savings_usd,
             frontier_costs_usd=_frontier_cost_estimates(result),
             premium_counterfactual=_premium_counterfactual(

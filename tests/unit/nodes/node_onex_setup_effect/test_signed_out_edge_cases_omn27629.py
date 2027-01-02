@@ -95,7 +95,7 @@ import types
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -152,6 +152,7 @@ at_both_sizes = pytest.mark.parametrize("size", sup.SIZES, ids=["80x24", "140x40
 
 #: The real rules, taken before the folder's conftest stands a signed-in person in.
 STORED_ACCOUNT = cli_tui.signed_in_account
+WHO_AND_HOW = cli_tui.who_and_how
 SIGN_IN_REQUIRED = cli_tui.sign_in_required
 
 NAME = "person"
@@ -406,6 +407,7 @@ def world(
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(cli_tui, "signed_in_account", STORED_ACCOUNT)
+    monkeypatch.setattr(cli_tui, "who_and_how", WHO_AND_HOW)
     monkeypatch.setattr(cli_tui, "sign_in_required", SIGN_IN_REQUIRED)
     monkeypatch.setattr(
         cli_tui, "HandlerOnexCommand", lambda: _FailingRead([_status_doc("off")], 0)
@@ -443,7 +445,8 @@ async def _until(pilot: Pilot[int], seen: Callable[[], bool]) -> None:
         if seen():
             return
         await pilot.pause(0.05)
-    raise AssertionError("not seen within 15 seconds")
+    shown = sup.screen_text(cast(OnexTui, pilot.app))
+    raise AssertionError(f"not seen within 15 seconds, but:\n{shown}")
 
 
 def _who(app: OnexTui) -> str:
@@ -465,7 +468,7 @@ def _toasts(app: OnexTui) -> str:
 
 def _says_cloud_went_off(app: OnexTui, where: str = "DEV") -> bool:
     """The one line that says why tasks no longer go to the cloud."""
-    line = f"You are not signed in to {where}, so tasks run on this computer"
+    line = f"Cloud is off: not signed in to {where}. Type /login."
     return line in _toasts(app)
 
 
@@ -512,6 +515,7 @@ def _one_bad_look(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
         with monkeypatch.context() as saving:
             if glance:
                 saving.setattr(cli_tui, "signed_in_account", lambda: None)
+                saving.setattr(cli_tui, "who_and_how", lambda _node: (None, "left"))
             look(app, again=again, glance=glance)
         if glance:
             opened.append(app.gated())
@@ -1154,6 +1158,7 @@ async def test_signed_out_edge_cases_other_window_one_bad_look(
         await pilot.pause()
         with monkeypatch.context() as saving:
             saving.setattr(cli_tui, "signed_in_account", lambda: None)
+            saving.setattr(cli_tui, "who_and_how", lambda _node: (None, "left"))
             app.sync_gate()  # as a status read does when it lands
         await pilot.pause()
         world.shoot(app, "other_window_one_bad_look")

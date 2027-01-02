@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24939
 title: 'alarm routing: page only what needs a person, digest the rest, drop the noise'
 summary: Every lab alarm source carries one declared severity in node_lab_alarm's contract; the delivery of the node's conditions goes through a severity router that wraps the existing delivery's episode and ledger rules, holds DIGEST sources for one daily digest message, never posts DROP sources and lists FIX-CAUSE sources in one STATUS row.
-delivers: [AC8]
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -144,4 +144,22 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24939 --kind test -- sh -c 'uv run --frozen pytest tests/nodes/node_consumer_group_guard_effect/test_consumer_no_progress.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn24939-ac8-gone-partition
+  description: A partition a successful read no longer holds leaves its group's alarm, so a later stall of the group is posted and another group's recovery is said. A partition offset answered in error leaves the group unread.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_consumer_group_guard_effect/test_consumer_no_progress.py -q --no-cov -n 0 -p no:randomly -k "gone or every_offset_deleted or read_in_error"
+    cwd: .
+- id: dod-omn24939-ac5-dlq-depth
+  description: The dead-letter depth source is a declared fix-cause source. It is posted once when records arrive in a dead-letter topic, cleared once, and listed in the daily STATUS row.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_dlq_depth.py -q --no-cov -n 0 -p no:randomly -k alarm_fix_cause
     cwd: .

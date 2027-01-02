@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Map a delegation terminal to one canonical append request."""
 
+import json
 import re
+from collections.abc import Mapping
 from datetime import UTC
 from typing import Literal
 from urllib.parse import quote
@@ -11,7 +13,11 @@ from uuid import NAMESPACE_URL, uuid5
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
+from omnibase_core.enums.enum_delegation_traffic_class import EnumDelegationTrafficClass
 
+from omnimarket.models.boundary_failure_terminal import (
+    PUBLISHER_MALFORMED_FAILURE_CLASS,
+)
 from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
 from omnimarket.models.delegation.delegation_failed_check_names import (
     failed_check_names,
@@ -22,7 +28,9 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
+    terminal_event_time,
 )
+from omnimarket.models.model_code_job_event import ModelCodeJobTraced
 from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
 from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation_ledger_reason import (
     ModelDelegationLedgerReason,
@@ -49,8 +57,184 @@ class HandlerWorkLedgerDelegationMirror:
     def handler_category(self) -> Literal["COMPUTE"]:
         return "COMPUTE"
 
+    def handle_payload(
+        self,
+        payload: Mapping[str, object],
+        *,
+        completed_topic: bool,
+        command_topic: str,
+    ) -> ModelWorkLedgerAppendRequest:
+        """Recognize a command refusal before validating ordinary run fields."""
+        if payload.get("kind") == "code_job_traced":
+            traced_payload = {k: v for k, v in payload.items() if k != "_envelope"}
+            return self._code_job_row(ModelCodeJobTraced.model_validate(traced_payload))
+        status = payload.get("status")
+        if (status == "completed") != completed_topic:
+            raise ValueError("delegation terminal status disagrees with topic")
+        if status == "failed" and not payload.get("task_type"):
+            failure_class = payload.get("failure_class")
+            code = payload.get("failure_code")
+            if (
+                failure_class != PUBLISHER_MALFORMED_FAILURE_CLASS
+                or payload.get("origin_topic") != command_topic
+            ):
+                # The host reports consume failures separately. They can share
+                # a correlation with the run whose terminal still needs its row.
+                detail = " ".join(
+                    quote(value, safe="-_.")
+                    for value in (failure_class, code)
+                    if isinstance(value, str) and value.strip()
+                )
+                raise ValueError(
+                    f"delegation boundary failure: {detail or 'missing task_type'}"
+                )
+            # Only the ledger needs a row. Keep the original terminal taskless
+            # for the customer projection and copy no run or tenant attributes.
+            refusal = ModelDelegateSkillTerminalProjection.from_payload(
+                {
+                    "status": "failed",
+                    "correlation_id": payload.get("correlation_id"),
+                    "emitted_at": terminal_event_time(payload),
+                    "task_type": "unreported",
+                    "attempts_count": 0,
+                    "terminal_failure_cause": EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+                    "terminal_failure_reason": code
+                    if isinstance(code, str) and code.strip()
+                    else None,
+                }
+            )
+            return self._append_request(
+                refusal,
+                [
+                    "task_type=unreported",
+                    "customer_run=false",
+                    f"traffic_class={self._refusal_traffic_class(payload)}",
+                ],
+            )
+        return self.handle(ModelDelegateSkillTerminalProjection.from_payload(payload))
+
+    def _code_job_row(self, event: ModelCodeJobTraced) -> ModelWorkLedgerAppendRequest:
+        name = "onex:work-ledger:code-job:" + event.correlation_id
+        if event.segment > 1:
+            # Two resumes of one receipt share the number; anything else in the event tells them apart.
+            said = event.model_dump(mode="json", exclude_defaults=True)
+            for key in ("emitted_at", "observed_at"):
+                said[key] = getattr(event, key).astimezone(UTC).isoformat()
+            name = "onex:work-ledger:code-job-segment:v1:" + json.dumps(
+                said, sort_keys=True
+            )
+        request_id = uuid5(NAMESPACE_URL, name)
+        lane = event.caller_lane
+        if lane is None or caller_lane_refusal(lane) is not None:
+            lane = "rsd"
+        stamp = event.emitted_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        safe = "-_.:/"
+        cells = [
+            stamp,
+            "STATUS",
+            f"lane={quote(lane, safe=safe)}",
+            "src=rsd",
+            "step=code-edit",
+            f"run={quote(event.correlation_id, safe=safe)}",
+            *([f"segment={event.segment}"] if event.segment > 1 else []),
+            f"outcome={quote(str(event.status), safe=safe)}",
+            f"end={quote(str(event.end), safe=safe)}",
+            f"parent_tests={quote(event.parent_tests, safe=safe)}",
+            f"attempts={len(event.attempts)}",
+            f"cut_off_calls={event.cut_off_calls}",
+            f"models={self._code_job_models(event)}",
+            f"tokens_in={sum(a.tokens_in for a in event.attempts)}",
+            f"tokens_out={sum(a.tokens_out for a in event.attempts)}",
+            f"attempt_list={self._code_job_attempt_list(event)}",
+            f"checks={self._code_job_checks(event)}",
+            *(
+                [f"other_checks={self._code_job_others(event)}"]
+                if event.other_checks
+                else []
+            ),
+            f"req={request_id}",
+            "via=bus:delegation",
+        ]
+        if event.ticket and ticket_id_refusal(event.ticket) is None:
+            cells.append(f"ticket={quote(event.ticket, safe=safe)}")
+        cells.append("RSD step ended")
+        return ModelWorkLedgerAppendRequest(
+            request_id=request_id,
+            rows=" | ".join(cells),
+            requested_by_lane=lane,
+            requesting_host="delegation-bus",
+            requested_at=event.emitted_at,
+        )
+
+    @staticmethod
+    def _code_job_models(event: ModelCodeJobTraced) -> str:
+        seen: list[str] = []
+        for attempt in event.attempts:
+            if attempt.model and attempt.model not in seen:
+                seen.append(attempt.model)
+        if not seen:
+            return "unreported"
+        return ",".join(quote(m, safe="-_.:/") for m in seen)
+
+    @staticmethod
+    def _code_job_attempt_list(event: ModelCodeJobTraced) -> str:
+        if not event.attempts:
+            return "none"
+        entries = []
+        for a in event.attempts:
+            model = quote(a.model, safe="-_.:/") if a.model else "unreported"
+            entries.append(
+                ",".join(
+                    [
+                        str(a.attempt),
+                        quote(a.run_id, safe="-_.:/") or "unreported",
+                        model,
+                        f"{a.tokens_in}/{a.tokens_out}",
+                        quote(a.outcome, safe="-_.:/"),
+                    ]
+                )
+            )
+        return ";".join(entries)
+
+    @staticmethod
+    def _code_job_checks(event: ModelCodeJobTraced) -> str:
+        if not event.checks:
+            return "none"
+        return ",".join(
+            f"{quote(c.name, safe='-_.:/')}:{quote(c.status, safe='-_.:/')}"
+            for c in event.checks
+        )
+
+    @staticmethod
+    def _code_job_others(event: ModelCodeJobTraced) -> str:
+        return ",".join(
+            f"{c.turn}:{quote(c.name, safe='-_.:/')}:{quote(c.status, safe='-_.:/')}"
+            for c in event.other_checks
+        )
+
+    @staticmethod
+    def _refusal_traffic_class(payload: Mapping[str, object]) -> str:
+        """Read only a declared class, even if the rest of the request is invalid."""
+        for source in (payload.get("request"), payload):
+            if not isinstance(source, Mapping):
+                continue
+            provenance = source.get("provenance")
+            if isinstance(provenance, Mapping) and "traffic_class" in provenance:
+                source = provenance
+            if "traffic_class" in source:
+                value = source["traffic_class"]
+                if isinstance(value, str) and value in EnumDelegationTrafficClass:
+                    return value
+                return "unknown"
+        return "unknown"
+
     def handle(
         self, request: ModelDelegateSkillTerminalProjection
+    ) -> ModelWorkLedgerAppendRequest:
+        return self._append_request(request, self._run_dimensions(request))
+
+    def _append_request(
+        self, request: ModelDelegateSkillTerminalProjection, dimensions: list[str]
     ) -> ModelWorkLedgerAppendRequest:
         # The run, rather than the delivery envelope or time, is the identity.
         # Both terminal topics share it, including re-enveloped redeliveries.
@@ -77,7 +261,7 @@ class HandlerWorkLedgerDelegationMirror:
             f"req={request_id}",
             "via=bus:delegation",
         ]
-        cells.extend(self._run_dimensions(request))
+        cells.extend(dimensions)
         if request.ticket_id and ticket_id_refusal(request.ticket_id) is None:
             cells.append(f"ticket={request.ticket_id}")
         # A returned-to-caller disposition deliberately preserves the caller's

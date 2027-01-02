@@ -9,9 +9,15 @@ from omnimarket.nodes.node_pr_landing_github_effect.protocols.protocol_landing_m
 from omnimarket.nodes.node_pr_landing_github_effect.protocols.protocol_pr_landing_github_transport import (
     ProtocolPrLandingGithubTransport,
 )
+from omnimarket.nodes.node_pr_landing_github_effect.protocols.protocol_pr_landing_window_store import (
+    ProtocolPrLandingWindowStore,
+    ProtocolStoredRow,
+)
 
 __all__ = [
     "LandingIdentityRefusedError",
     "ProtocolLandingMutationTransportSource",
     "ProtocolPrLandingGithubTransport",
+    "ProtocolPrLandingWindowStore",
+    "ProtocolStoredRow",
 ]

@@ -65,11 +65,11 @@ def test_check_missing_fail_window(
                 status=(
                     EnumRungEvalStatus.UNRESOLVED
                     if rung == rungs[0] and (night != THROUGH or recent_unresolved)
-                    else EnumRungEvalStatus.ERROR
+                    else EnumRungEvalStatus.FAILED
                 ),
                 score=0.0,
                 passed=False,
-                detail="environment unset or call failed",
+                detail="environment unset or answer graded wrong",
             )
             for rung in rungs
             for case in cases

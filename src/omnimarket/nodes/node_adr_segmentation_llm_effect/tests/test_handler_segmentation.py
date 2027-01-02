@@ -9,7 +9,8 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -38,6 +39,10 @@ from omnimarket.nodes.node_adr_segmentation_llm_effect.models.model_segmentation
     ModelDocumentSegment,
     ModelLLMCallEvidence,
     ModelSegmentationResult,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+    ModelTransportResponse,
 )
 
 # ---------------------------------------------------------------------------
@@ -435,7 +440,7 @@ async def test_real_handler_forces_adr_qwen_json_protocol_regardless_of_prompt_w
             model_configs={
                 "qwen3-coder": {
                     "transport": "http",
-                    "base_url": "https://inference.example.test",
+                    "base_url": "http://127.0.0.1:8000",
                     "model_id": "Qwen3.6-35B-A3B",
                 }
             }
@@ -444,27 +449,26 @@ async def test_real_handler_forces_adr_qwen_json_protocol_regardless_of_prompt_w
     response = MagicMock()
     response.raise_for_status = MagicMock()
     response.json.return_value = {"choices": [{"message": {"content": _GOOD_RESPONSE}}]}
-    client = AsyncMock()
-    client.post.return_value = response
-    client_context = MagicMock()
-    client_context.__aenter__ = AsyncMock(return_value=client)
-    client_context.__aexit__ = AsyncMock(return_value=False)
+    sent: list[dict[str, Any]] = []
+
+    def _post(*, payload: dict[str, Any], **_: Any) -> ModelTransportResponse:
+        sent.append(payload)
+        return ModelTransportResponse(
+            status_code=200, json_body=response.json(), latency_ms=1
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", _post)
+    monkeypatch.setattr(transport, "get_served_model_ids", lambda *_, **__: None)
     monkeypatch.setattr(
         segmentation_handler_module,
         "_SYSTEM_PROMPT_TEMPLATE",
         "This wording intentionally has no ADR protocol marker.",
     )
 
-    with patch(
-        "omnimarket.inference.adapter_inference_bridge.httpx.AsyncClient",
-        return_value=client_context,
-    ):
-        result = await HandlerSegmentation(inference_bridge=bridge).handle(
-            _make_request()
-        )
+    result = await HandlerSegmentation(inference_bridge=bridge).handle(_make_request())
 
     assert result.success is True
-    payload = client.post.call_args.kwargs["json"]
+    payload = sent[-1]
     assert payload["messages"][1]["content"].startswith("/no_think\n")
     assert payload["chat_template_kwargs"] == {"enable_thinking": False}
     assert payload["response_format"] == {"type": "json_object"}

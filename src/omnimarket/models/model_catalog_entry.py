@@ -61,7 +61,7 @@ class ModelCatalogEntry(BaseModel):
     metadata_stale: bool = False
     #: When the provider's own list this entry came from was read (ISO UTC).
     provider_listed_at: str | None = None
-    #: The provider's kept list has expired, so models.dev fills this model's facts.
+    #: The provider's kept list has expired; its facts stay, named with their date.
     provider_list_expired: bool = False
     #: OMN-26620 AC189: the settings file this model is written in; None: added in onex.
     kept_in: str | None = None
