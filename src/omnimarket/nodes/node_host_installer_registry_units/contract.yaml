@@ -383,6 +383,10 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
       - ONEX_STATE_DIR
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # --install refuses a root that does not hold what the tick reads there: an overlay under each overlay root, a config
+    # file under the workspace config root's config/ (OMN-28012).
+    overlay_root_environment: [ONEX_SKILL_OVERLAY_ROOTS]
+    config_root_environment: [ONEX_WORKSPACE_CONFIG_ROOT]
     environment:
       # The settings store is found from the store loader's settings document in the clone the host row declares.
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
