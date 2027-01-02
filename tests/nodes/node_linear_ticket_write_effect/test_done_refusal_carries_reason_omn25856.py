@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import cast
 from uuid import UUID, uuid4
@@ -94,6 +95,16 @@ async def test_the_writer_log_is_one_bounded_line_without_a_credential(
     assert len(line) < 700
 
 
+async def test_the_writer_log_stops_at_the_first_line_of_the_cause(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Short enough that the length bound alone would keep the second line.
+    line, _ = await _logged("first line\nsecond line", caplog)
+    assert "first line" in line
+    assert "second line" not in line
+    assert "\n" not in line
+
+
 async def test_a_verifier_stopped_by_the_writers_wait_says_how_long(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -125,7 +136,19 @@ async def test_a_verifier_failure_that_is_no_timeout_is_left_as_it_is(
     assert decision.reason.endswith("(exit_code=2): no such node")
 
 
-def test_the_sprint_closers_error_carries_the_cause() -> None:
+async def _writer_reply(cause: str) -> dict[str, JsonValue]:
+    """The whole reply body the real writer gives for one refused Done write."""
+    handler = writer.HandlerLinearTicketWriteEffect(
+        handler_factory=lambda _lane: _Refusing(cause)
+    )
+    result = await handler.handle(_done_request(uuid4()))
+    return cast("dict[str, JsonValue]", result.model_dump(mode="json"))
+
+
+async def _closer_error(cause: str) -> str:
+    """The text the sprint closer raises for that reply."""
+    body = await _writer_reply(cause)
+
     def refused(request: ModelTicketWriteRequest) -> ModelScmTerminal:
         return ModelScmTerminal(
             receipt=ModelScmBusReceipt(
@@ -135,25 +158,41 @@ def test_the_sprint_closers_error_carries_the_cause() -> None:
                 terminal_topic="t",
             ),
             failed=True,
-            payload=cast(
-                "dict[str, JsonValue]",
-                {
-                    "outcome": "failed",
-                    "reason": "done_write_refused",
-                    "finding_codes": ["done_write_gate_refused"],
-                    "terminal_failure_cause": _CAUSE,
-                },
-            ),
+            payload=body,
         )
 
     with pytest.raises(RuntimeError) as raised:
-        BusTicketCall(call=refused, approval=approval_of(_TICKET))(
+        await asyncio.to_thread(
+            BusTicketCall(call=refused, approval=approval_of(_TICKET)),
             {
                 "operation": "transition",
                 "ticket_id": _TICKET,
                 "state": "Done",
                 "idempotency_key": "k",
-            }
+            },
         )
-    assert "done_write_refused" in str(raised.value)
-    assert _CAUSE in str(raised.value)
+    return str(raised.value)
+
+
+async def test_the_sprint_closers_error_carries_the_cause() -> None:
+    error = await _closer_error(_CAUSE)
+    assert "done_write_refused" in error
+    assert _CAUSE in error
+
+
+async def test_a_row_cut_at_500_keeps_the_reason_the_code_and_a_300_character_cause() -> (
+    None
+):
+    cause = "c" * 299 + "!"
+    # The sprint closer's recorded rows keep the first 500 characters.
+    row = (await _closer_error(cause))[:500]
+    assert "done_write_refused" in row
+    assert "done_write_gate_refused" in row
+    assert cause in row
+
+
+async def test_a_cause_too_long_for_the_row_is_what_gets_cut() -> None:
+    error = await _closer_error("c" * 2000)
+    assert error.index("done_write_refused") < error.index("done_write_gate_refused")
+    assert error.index("done_write_gate_refused") < error.index("ccc")
+    assert error.endswith("c" * 2000)
