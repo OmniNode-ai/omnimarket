@@ -189,10 +189,13 @@ def test_a_worker_ended_by_a_signal_keeps_the_signal(lab: Lab) -> None:
     lab.fenced_host()
     done, record = lab.guard('echo x > "$OUT/new"; kill -KILL $$')
 
-    assert done.returncode == 137, done.stderr
-    assert record is not None, done.stderr
-    assert record.cause is EnumLaneGuardEndCause.SIGNAL
-    assert record.refused_writes == (str(lab.outside / "new"),)
+    # The hosted verifier keeps only the first line of a failed assertion: everything read goes on one line.
+    cause = record.cause if record is not None else None
+    seen = f"returncode={done.returncode} cause={cause} stderr={done.stderr!r}"
+    assert done.returncode == 137, seen
+    assert record is not None, seen
+    assert record.cause is EnumLaneGuardEndCause.SIGNAL, seen
+    assert record.refused_writes == (str(lab.outside / "new"),), seen
 
 
 def test_the_declared_paths_stay_writable_and_leave_no_record(lab: Lab) -> None:
