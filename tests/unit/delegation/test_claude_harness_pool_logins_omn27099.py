@@ -66,6 +66,7 @@ class FakePool(PoolTokenStoreReader):
     """The store's pool logins, by label; records the labels read, never a value."""
 
     def __init__(self, tokens: dict[str, str], *, declared: bool = True) -> None:
+        super().__init__()
         self._tokens = tokens
         self._declared = declared
         self.read: list[str] = []
