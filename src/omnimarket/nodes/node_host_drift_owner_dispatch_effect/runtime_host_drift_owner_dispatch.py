@@ -117,7 +117,12 @@ def _build_runtime(
         else FileSilentHosts(
             root / silent.fleet_path, root / silent.manifest_path, silent.drift_units
         ),
-        items=FileDriftOpenItems(root / overlay.state_path),
+        items=FileDriftOpenItems(
+            root / overlay.state_path,
+            also=root / overlay.failed_units_path
+            if overlay.failed_units_path
+            else None,
+        ),
         live=LedgerQueryLiveLanes(
             tuple(
                 part.replace(REGISTRY_ROOT_TOKEN, str(root))

@@ -9,6 +9,8 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, field_validator
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+#: The kind of an open item that is a lab unit's failed run, written by the host's unit-failure command (OMN-28112).
+FAILED_UNIT_KIND = "failed-unit"
 
 
 class _Frozen(BaseModel):
@@ -46,4 +48,4 @@ class ModelDriftState(_Frozen):
     items: tuple[ModelDriftOpenItem, ...]
 
 
-__all__ = ["ModelDriftOpenItem", "ModelDriftState"]
+__all__ = ["FAILED_UNIT_KIND", "ModelDriftOpenItem", "ModelDriftState"]

@@ -25,7 +25,10 @@ description: >
   lines), runs the lane-brief check on the written bytes, and only a brief that passed the check, which leaves the stamp
   the runner reads, goes to the remote-lane runner (a brief the check refused is a typed lane entry with brief_checked
   false, never handed over and not recorded). A request with dry_run true starts nothing and records nothing, runs the
-  check, and names the lane, the command it would run and the sha256 the check stamped. A placement that fails is a
+  check, and names the lane, the command it would run and the sha256 the check stamped. A pass starts at most the
+  overlay's max_lanes_per_pass lanes (a dry run counts what it would start); a cause past the limit is a deferred lane
+  entry, is not recorded and is placed by a later pass. An overlay that names failed_units_path must name the limit. A
+  placement that fails is a
   typed lane entry with started false and is not recorded, so the next pass retries it. With the overlay's
   lane_follow_up section the record's lane is read on each pass: no CLAIM past the bound, or a partial or failed
   TERMINAL, gets a successor (capped per cause per window); a blocked one gets one message and no successor. Every bound, actor, path,

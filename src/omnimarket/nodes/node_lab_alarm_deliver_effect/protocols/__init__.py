@@ -6,12 +6,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.models.model_unit_failure_alarm import (
+    ModelUnitLog,
 )
 
 
@@ -86,6 +90,20 @@ class ProtocolProbePost(Protocol):
         ...
 
 
+class ProtocolUnitLog(Protocol):
+    def read(
+        self,
+        *,
+        unit: str,
+        error_log: Path | None,
+        invocation_id: str,
+        mark: int | None,
+        tail_bytes: int,
+    ) -> ModelUnitLog:
+        """The ended run's lines, from ``mark`` in the unit's error log or from the journal."""
+        ...
+
+
 __all__ = [
     "FiveWhysStartError",
     "LedgerAppendError",
@@ -97,4 +115,5 @@ __all__ = [
     "ProtocolDeliveryStateStore",
     "ProtocolFiveWhysStarter",
     "ProtocolProbePost",
+    "ProtocolUnitLog",
 ]

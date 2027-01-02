@@ -162,6 +162,8 @@ class ModelAlarmDelivery(BaseModel):
     fallback_request_id: str = ""
     #: The five whys lane start of a placement outage episode; NOT_DUE for every other condition.
     five_whys: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
+    #: How often a counted condition's open episode has been raised; zero for every other condition.
+    occurrences: int = 0
     failure: str = ""
 
     def line(self) -> str:

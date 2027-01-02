@@ -54,6 +54,8 @@ class AlarmOwners:
     owner_required_after_hours: float
     redispatch_after_hours: float
     once_per_window: frozenset[str] = frozenset()
+    #: Conditions whose open episode is counted on each repeat and never posted or routed again (OMN-28112).
+    counted: frozenset[str] = frozenset()
 
     def owner(
         self,

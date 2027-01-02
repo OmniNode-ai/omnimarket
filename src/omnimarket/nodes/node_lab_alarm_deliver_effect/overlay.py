@@ -25,6 +25,9 @@ from pydantic import (
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
 from omnimarket.models.lab_alarm_delivery import PLACEMENT_OUTAGE_CONDITION
+from omnimarket.nodes.node_lab_alarm_deliver_effect.models.model_unit_failure_alarm import (
+    ModelUnitFailureAlarmConfig,
+)
 
 NODE_NAME = "node_lab_alarm_deliver_effect"
 
@@ -133,6 +136,8 @@ class ModelResponderOwners(BaseModel):
     conditions: frozenset[str]
     #: Conditions whose owner row is written once per redispatch window (OMN-26322).
     once_per_window: frozenset[str] = frozenset()
+    #: Conditions whose repeat is counted and not sent again (OMN-28112).
+    counted: frozenset[str] = frozenset()
     #: The two bounds of the responder's policy.
     owner_required_after_hours: float = Field(gt=0)
     redispatch_after_hours: float = Field(gt=0)
@@ -229,6 +234,20 @@ def load_responder_owners() -> ModelResponderOwners:
     )
 
 
+def load_unit_failure_alarm() -> tuple[str, ModelUnitFailureAlarmConfig]:
+    """The contract's request topic and its ``config.unit_failure_alarm``."""
+    text = (
+        resources.files(f"omnimarket.nodes.{NODE_NAME}") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+    contract = yaml.safe_load(text)
+    return (
+        str(contract["topics"]["delivery_requested"]),
+        ModelUnitFailureAlarmConfig.model_validate(
+            contract["config"]["unit_failure_alarm"]
+        ),
+    )
+
+
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDeliveryOverlay:
     return load_structured_overlay(NODE_NAME, ModelDeliveryOverlay, environ)
 
@@ -245,4 +264,5 @@ __all__ = [
     "ModelResponderOwners",
     "load_overlay",
     "load_responder_owners",
+    "load_unit_failure_alarm",
 ]

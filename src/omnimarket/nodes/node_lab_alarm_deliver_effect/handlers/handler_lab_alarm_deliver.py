@@ -76,6 +76,7 @@ _OWNER_DISPATCHED = "owner_dispatched"
 _FALLBACK_PENDING = "fallback_pending"
 _FALLBACK_LAST = "fallback_last"
 _REPEATED = "repeated"
+_OCCURRENCES = "occurrences"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _FAILURE_LIMIT = 300
 _ROW_BREAKERS = re.compile(r"\s+")
@@ -277,13 +278,29 @@ class HandlerLabAlarmDeliver:
             key: dict(entry)
             for key, entry in dict(loaded.get(_FALLBACK_PENDING, {})).items()
         }
+        occurrences: dict[str, int] = dict(loaded.get(_OCCURRENCES, {}))
         #: The subjects whose post this run failed, with the alarm and the reason.
         unposted: dict[str, tuple[ModelLabAlarm, str]] = {}
         prefix = f"{request.condition}:"
         steps: dict[str, ModelAlarmDelivery] = {}
         cleared: list[str] = []
+        # A notice that names subjects or scopes ends those episodes only (OMN-28112); one that names none ends
+        # every episode of the condition. Named episodes end only here, so a refused notice leaves them open.
+        named = bool(
+            request.recovery_detail
+            and (request.cleared_subjects or request.cleared_scopes)
+        )
         if request.outcome is EnumDeliveryCondition.OK:
-            ended = [key for key in active if key.startswith(prefix)]
+            ended = [
+                key
+                for key in active
+                if key.startswith(prefix)
+                and (
+                    not named
+                    or key.removeprefix(prefix) in request.cleared_subjects
+                    or key.removeprefix(prefix).startswith(request.cleared_scopes)
+                )
+            ]
             if ended and request.recovery_detail:
                 # One notice per request, however many episodes it ends.
                 channel, channel_ref, failure = self._send(
@@ -317,7 +334,7 @@ class HandlerLabAlarmDeliver:
             )
             if subject.startswith(request.cleared_scopes) and subject not in kept
         ]
-        for subject in (*request.cleared_subjects, *gone):
+        for subject in () if named else (*request.cleared_subjects, *gone):
             key = f"{prefix}{subject}"
             owner_open.pop(key, None)
             if key in active:
@@ -365,6 +382,11 @@ class HandlerLabAlarmDeliver:
                     )
                     if steps[key].channel is EnumDeliveryStep.FAILED:
                         unposted[key] = (alarm, steps[key].failure)
+                    if alarm.condition in self._owners.counted:
+                        occurrences[key] = occurrences.get(key, 1) + 1
+                        steps[key] = steps[key].model_copy(
+                            update={"occurrences": occurrences[key]}
+                        )
                     continue
                 channel, channel_ref, failure = self._post(alarm)
                 if channel is EnumDeliveryStep.FAILED:
@@ -492,6 +514,10 @@ class HandlerLabAlarmDeliver:
         }
         if open_marks:
             saved[_REPEATED] = open_marks
+        # Only an open episode keeps its count: one that ended starts over at its next raise.
+        open_counts = {k: n for k, n in occurrences.items() if k in active}
+        if open_counts:
+            saved[_OCCURRENCES] = open_counts
         self._state.save(saved)
         deliveries = tuple(steps.values())
         failed = [d for d in deliveries if d.failure]
@@ -638,7 +664,12 @@ class HandlerLabAlarmDeliver:
         """
         channel, channel_ref, failure = EnumDeliveryStep.SUPPRESSED, "", ""
         minutes = self._overlay.repeat_interval_minutes
-        if minutes is not None and self._repeats(alarm.condition):
+        # A counted condition's repeat is counted and not sent again (OMN-28112).
+        if (
+            minutes is not None
+            and self._repeats(alarm.condition)
+            and alarm.condition not in self._owners.counted
+        ):
             interval = timedelta(minutes=minutes)
             opened = _parse(since)
             open_alarm = alarm.model_copy(
