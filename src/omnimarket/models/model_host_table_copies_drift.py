@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Typed models of the host table copies drift read: the command, each difference, the run (OMN-22809)."""
+"""Typed models of the host table copies drift read: the command, each difference, the run (OMN-22809).
+
+The two sides are the settings store's record and the copy a host has loaded, each a revision and a digest (OMN-27592).
+"""
 
 from __future__ import annotations
 
@@ -18,6 +21,15 @@ class ModelHostTableDriftCommand(BaseModel):
 
     correlation_id: str = Field(min_length=1)
     write: bool = True
+
+
+class ModelCopyVersion(BaseModel):
+    """One side's version of the compared document; ``revision`` is None when the side records none."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    revision: int | None = Field(default=None, ge=1)
+    digest: str = Field(min_length=64, max_length=64)
 
 
 class ModelCopyValue(BaseModel):
@@ -55,10 +67,10 @@ class ModelHostTableDriftResult(BaseModel):
     hosts_compared: int = 0
     differing_hosts: int = 0
     differences: tuple[ModelFieldDifference, ...] = ()
-    #: Differences the overlay declares intentional and that match their declaration exactly.
-    declared: tuple[ModelFieldDifference, ...] = ()
-    #: Declarations (host.field) that match no difference in the copies: a declaration gone stale.
-    stale_declarations: tuple[str, ...] = ()
+    #: The settings store's newest record of the compared document, when it was read.
+    record: ModelCopyVersion | None = None
+    #: The copy this host has loaded, when it was read.
+    loaded: ModelCopyVersion | None = None
     row_key: str = ""
     ledger: str = "not-written"
     row: str | None = None
@@ -75,6 +87,7 @@ class ModelHostTableDriftResult(BaseModel):
 
 __all__ = [
     "ModelCopyValue",
+    "ModelCopyVersion",
     "ModelFieldDifference",
     "ModelHostTableDriftCommand",
     "ModelHostTableDriftResult",

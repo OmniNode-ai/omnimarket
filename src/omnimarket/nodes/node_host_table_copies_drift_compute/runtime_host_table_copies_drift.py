@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: MIT
 """``python -m omnimarket.nodes.node_host_table_copies_drift_compute <verb>``.
 
-``daily``  read every declared copy of the lab host table and append the reading row.
+``daily``  read the settings store's record of the lab host table and this host's loaded copy, append the reading row.
 ``probe``  the same read, appending nothing.
 
-The copy paths come from the node's overlay; with no overlay the run is refused (exit 3). Output is one
-``READING`` line, then one ``DIFF`` line per differing field naming the host, the field and the value in each copy.
+With no overlay the run is refused (exit 3). Output is one ``READING`` line, one ``VERSION`` line per side read
+(revision and digest), then one ``DIFF`` line per differing field naming the value on each side.
 
 Exit codes: 0 the read ran and its row was written (a reading of NOT WORKING is still 0: a reading
-changes nothing and refuses nothing); 1 the read or its row failed (an unreadable copy, an append that
+changes nothing and refuses nothing); 1 the read or its row failed (an unreadable side, an append that
 did not land); 3 a deployment fact is missing (INDETERMINATE).
 """
 
@@ -28,7 +28,7 @@ from omnimarket.models.model_host_table_copies_drift import (
     ModelHostTableDriftCommand,
 )
 from omnimarket.nodes.node_host_table_copies_drift_compute.adapters.copy_source import (
-    LocalCopySource,
+    HostCopySource,
 )
 from omnimarket.nodes.node_host_table_copies_drift_compute.handlers.handler_host_table_copies_drift import (
     HandlerHostTableCopiesDrift,
@@ -60,7 +60,7 @@ def build_handler(
     handler = HandlerHostTableCopiesDrift(
         overlay=overlay,
         host=host,
-        source=LocalCopySource(overlay.copies, environ),
+        source=HostCopySource(overlay, environ),
         appender=build_appender(overlay.ledger_append, overlay.publish.lane, environ)
         if write
         else None,
@@ -85,18 +85,21 @@ def _run(write: bool) -> int:
         f"READING host={result.host} verdict={result.verdict.value} "
         f"outcome={result.outcome.value} copies={','.join(result.copies)} "
         f"hosts={result.hosts_compared} differing_hosts={result.differing_hosts} "
-        f"differing_fields={len(result.differences)} "
-        f"declared_fields={len(result.declared)} ledger={result.ledger} "
+        f"differing_fields={len(result.differences)} ledger={result.ledger} "
         f"key={result.row_key} reason={','.join(result.reasons)}\n"
     )
+    for name, version in (
+        ("store-record", result.record),
+        ("loaded-copy", result.loaded),
+    ):
+        if version is not None:
+            sys.stdout.write(
+                f"VERSION side={name} host={result.host} "
+                f"revision={version.revision} digest={version.digest}\n"
+            )
     for item in result.differences:
         shown = " ".join(f"{value.copy_name}={value.value}" for value in item.values)
         sys.stdout.write(f"DIFF host={item.host} field={item.field} {shown}\n")
-    for item in result.declared:
-        shown = " ".join(f"{value.copy_name}={value.value}" for value in item.values)
-        sys.stdout.write(f"DECLARED host={item.host} field={item.field} {shown}\n")
-    for name in result.stale_declarations:
-        sys.stdout.write(f"STALE-DECLARATION {name}\n")
     return 1 if result.failed else 0
 
 

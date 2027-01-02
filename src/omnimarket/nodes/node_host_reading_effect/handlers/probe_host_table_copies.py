@@ -1,12 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The declared copies of the lab host table agree on every field of every host (OMN-24558).
+"""Each lab host holds the lab host table its settings store records (OMN-24558, OMN-27592).
 
-The lab host table lives in several copies, and the copies and their paths are the drift node's
-overlay's, nothing here names one. This probe runs that node's read in probe mode and maps its
-result to a host reading row, so a copy that changed alone is visible beside the host's other
-probes. Named break: change one field of one host in one declared copy, or add a copy that
-differs. It reads only: it never writes a row of the drift node, a gate, a stop or an admission.
+This probe runs the drift node's read in probe mode on the running host and maps its result to a host reading row:
+the store record's revision and digest against those of the copy this host has loaded. Named break: leave a host
+holding an older revision. It reads only: it never writes a row of the drift node, a gate, a stop or an admission.
 """
 
 from __future__ import annotations
@@ -52,14 +50,8 @@ def _unknown(reason: str, drill: bool) -> ModelProbeReading:
 
 
 def _cells(result: ModelHostTableDriftResult, drill: bool) -> dict[str, str]:
-    """The measured counts and the drill cell the hourly overlay's source requires; never a copy's field value."""
-    return {
-        "drill": _drill(drill),
-        "copies": str(len(result.copies)),
-        "hosts": str(result.hosts_compared),
-        "differing_hosts": str(result.differing_hosts),
-        "differing_fields": str(len(result.differences)),
-    }
+    """The result's own cells and the drill cell the hourly source requires."""
+    return {"drill": _drill(drill), **HandlerHostTableCopiesDrift.cells(result)}
 
 
 def read_host_table_copies(
@@ -69,7 +61,7 @@ def read_host_table_copies(
     *,
     drill: bool = False,
 ) -> ModelProbeReading:
-    """Run the declared copies' drift read on ``host`` in probe mode and map its result."""
+    """Run the record against loaded read on ``host`` in probe mode and map its result."""
     try:
         overlay = copies.overlay()
     except NodeOverlayNotFoundError:

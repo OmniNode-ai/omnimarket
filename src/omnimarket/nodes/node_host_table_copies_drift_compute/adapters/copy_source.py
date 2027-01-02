@@ -1,73 +1,51 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The declared copies, in memory and on disk."""
+"""The two sides on a host, both answered by the store reader's own handler."""
 
 from __future__ import annotations
 
-import os
-import re
+import asyncio
 from collections.abc import Mapping
-from pathlib import Path
 
+from omnimarket.models.model_host_table_copies_drift import ModelCopyVersion
 from omnimarket.nodes.node_host_table_copies_drift_compute.overlay import (
-    ModelCopySettings,
+    COMPARED_OVERLAY_ID,
+    ModelHostTableCopiesDriftOverlay,
+    load_store_read_overlay,
 )
 from omnimarket.nodes.node_host_table_copies_drift_compute.protocols import (
+    STORE_RECORD,
     CopyReadError,
 )
-
-_VARIABLE = re.compile(r"\$(?:\{(?P<braced>\w+)\}|(?P<bare>\w+))")
-
-
-class InMemoryCopySource:
-    """Copies held in memory. ``read_errors`` injects an unreadable copy by name."""
-
-    def __init__(self, texts: Mapping[str, str]) -> None:
-        self.texts = dict(texts)
-        self.read_errors: dict[str, str] = {}
-
-    def text(self, name: str) -> str:
-        if name in self.read_errors:
-            raise CopyReadError(f"{name}: {self.read_errors[name]}")
-        if name not in self.texts:
-            raise CopyReadError(f"{name}: no such copy")
-        return self.texts[name]
+from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
+    build_handler,
+)
 
 
-def expand_path(path: str, environ: Mapping[str, str]) -> Path:
-    """The overlay path with each ``$NAME`` or ``${NAME}`` read from the environment; an unset one refuses."""
-
-    def replace(match: re.Match[str]) -> str:
-        variable = match.group("braced") or match.group("bare")
-        value = environ.get(variable, "").strip()
-        if not value:
-            raise CopyReadError(f"{variable} is not set")
-        return value
-
-    return Path(_VARIABLE.sub(replace, path))
-
-
-class LocalCopySource:
-    """The copies as files on this host, at the paths the overlay declares."""
+class HostCopySource:
+    """The store's newest record and the snapshot this host holds of it."""
 
     def __init__(
-        self,
-        copies: tuple[ModelCopySettings, ...],
-        environ: Mapping[str, str] | None = None,
+        self, overlay: ModelHostTableCopiesDriftOverlay, environ: Mapping[str, str]
     ) -> None:
-        self._copies = {copy.name: copy.path for copy in copies}
-        self._environ = os.environ if environ is None else environ
+        self._host_env = overlay.ledger_append.host_env
+        self._environ = environ
 
-    def text(self, name: str) -> str:
-        if name not in self._copies:
-            raise CopyReadError(f"{name}: no such copy")
+    def version(self, name: str) -> ModelCopyVersion:
         try:
-            where = expand_path(self._copies[name], self._environ)
-        except CopyReadError as exc:
-            raise CopyReadError(f"{name}: {exc}") from None
-        try:
-            return where.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            raise CopyReadError(f"{name}: file-missing") from None
-        except (OSError, UnicodeDecodeError) as exc:
-            raise CopyReadError(f"{name}: {type(exc).__name__}") from None
+            settings = load_store_read_overlay(self._environ)
+            host = self._environ.get(self._host_env, "")
+            reader = build_handler(
+                settings, {**self._environ, settings.host_name_env: host}
+            )
+            if name == STORE_RECORD:
+                record = asyncio.run(reader.store_record(COMPARED_OVERLAY_ID))
+                if record is None:
+                    raise CopyReadError("no-record")
+                revision, digest = record.revision or None, record.digest
+            else:
+                revision, digest = reader.loaded_version(COMPARED_OVERLAY_ID)
+        except Exception as exc:
+            cause = str(exc) if isinstance(exc, CopyReadError) else type(exc).__name__
+            raise CopyReadError(f"{name}: {cause}") from None
+        return ModelCopyVersion(revision=revision, digest=digest)

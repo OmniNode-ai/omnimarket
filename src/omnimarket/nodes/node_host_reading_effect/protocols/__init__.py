@@ -81,10 +81,9 @@ class ProtocolGraphVerdictSource(Protocol):
 
 
 class ProtocolHostTableCopies(Protocol):
-    """The host table copies drift node's own overlay and the source of the copies it names.
+    """The host table copies drift node's own overlay and the source of the two versions it compares.
 
-    ``overlay`` raises ``NodeOverlayError`` when the drift node's overlay is missing or invalid; the
-    copies, and their paths, are that overlay's and nothing here names one.
+    ``overlay`` raises ``NodeOverlayError`` when the drift node's overlay is missing or invalid.
     """
 
     def overlay(self) -> ModelHostTableCopiesDriftOverlay: ...

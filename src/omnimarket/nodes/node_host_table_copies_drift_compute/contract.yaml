@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - Host Table Copies Drift Compute (OMN-22809, OMN-22478)
 #
-# Reads every declared copy of the lab host table (the paths are the overlay's, with no default)
-# and names each field that differs for a host with its value in each copy, then appends one
-# reading row. It writes reading rows and nothing else: a reading is never a gate, a stop or an
+# Reads the settings store's record of the lab host table and the copy this host has loaded, names
+# a differing revision or digest with its value on each side, then appends one reading row. It writes reading rows and nothing else: a reading is never a gate, a stop or an
 # admission.
 name: node_host_table_copies_drift_compute
 contract_name: node_host_table_copies_drift_compute
@@ -16,10 +15,10 @@ lifecycle: experimental
 runtime_profiles: []
 
 description: >
-  The drift read of the copies of the lab host table. Copies that agree on every field of every
-  host read WORKING; a field that differs for a host reads NOT WORKING and is named with the host
-  and its value in each copy; a host missing from some copies is a difference of its own; a copy
-  that cannot be read reads UNKNOWN. Without its overlay the run is refused.
+  The drift read of the lab host table: the settings store's record of it against the copy this host
+  has loaded, each by revision and document digest. Equal on both reads WORKING; a differing revision
+  or digest reads NOT WORKING and names the host and both values; a side that cannot be read reads
+  UNKNOWN. Without its overlay the run is refused.
 
 handler:
   module: omnimarket.nodes.node_host_table_copies_drift_compute.handlers.handler_host_table_copies_drift
