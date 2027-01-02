@@ -29,7 +29,8 @@ snapshot effect reads from the deployment overlay (private repositories are name
 authored file needs shared intent. Stack ancestors and descendants are skipped, and the caller reads the new
 branch's diff from the newest open pull request head it contains, so ``judged_commits`` are the branch's own. The
 answer names them: ``judged_commits`` in the JSON, ``Judged N commits`` in the message. A draft without a live
-owner CLAIM supplies evidence-only notes for lines, title and cause; the same head branch still refuses.
+owner CLAIM supplies evidence-only notes for lines, title and cause; the same head branch still refuses. The
+asking lane's own CLAIM never makes it the owner of another open draft.
 
 Two pull requests on the same file that change different lines, with unrelated titles, are not duplicates:
 they pass, and the overlap is reported in ``notes``. A pull request whose diff was not read passes on its
@@ -544,6 +545,7 @@ class HandlerPrDuplicateGuard:
         own_rows = [
             row for row in live if request.lane and claim_lane(row) == request.lane
         ]
+        others = tuple(row for row in live if row not in own_rows)
         wanted = _wanted_causes(request, repo, own_rows)
         new_tickets = tickets(
             request.head_ref,
@@ -655,7 +657,7 @@ class HandlerPrDuplicateGuard:
                         detail=f"{ref} cites the same check or cause: {names}",
                     )
                 )
-            if not _owned(pr, repo, live):
+            if not _owned(pr, repo, others):
                 notes.extend(
                     f"{ref} is a draft with no live owner CLAIM and {item.detail}: evidence only, adopt or supersede it, not a refusal"
                     for item in evidence[start:]

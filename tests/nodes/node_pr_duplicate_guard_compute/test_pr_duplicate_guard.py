@@ -979,3 +979,43 @@ def test_intent_contract_owns_ticket_pattern_and_similarity_threshold() -> None:
     source = Path(handler_module.__file__).read_text()
     assert "OMN-" not in source
     assert "0.6" not in source
+
+
+# ---- the asking lane's own CLAIM owns no other draft (OMN-21631)
+
+
+def own_claim_run(
+    *claim_lanes: str, head_ref: str = "omn-21533-new"
+) -> ModelPrDuplicateGuardResult:
+    """Lane ``me`` asks beside an older draft on OMN-21533 that only the given lanes' CLAIMs name."""
+    return run(
+        repo="omnibase_core",
+        head_ref=head_ref,
+        base="dev",
+        lane="me",
+        touch=RENAME,
+        ledger_text="".join(
+            f"2026-10-30T00:30:00Z | CLAIM | lane={lane} | ticket=OMN-21533\n"
+            for lane in claim_lanes
+        ),
+        open_prs=(CORE_2159.model_copy(update={"draft": True}),),
+    )
+
+
+def test_own_claim_does_not_own_an_older_draft_on_its_ticket() -> None:
+    result = own_claim_run("me")
+    assert result.state == "clear"
+    assert result.evidence == ()
+    assert "is a draft with no live owner CLAIM" in result.notes[0]
+
+
+def test_own_claim_leaves_the_same_head_branch_refused() -> None:
+    result = own_claim_run("me", head_ref=CORE_2159.head_ref)
+    assert result.state == "adopt"
+    assert result.evidence[0].kind is EnumDuplicateEvidence.BRANCH
+
+
+def test_own_claim_beside_another_lanes_claim_still_refuses() -> None:
+    result = own_claim_run("me", "owner")
+    assert result.state == "adopt"
+    assert result.evidence[0].kind is EnumDuplicateEvidence.LINES
