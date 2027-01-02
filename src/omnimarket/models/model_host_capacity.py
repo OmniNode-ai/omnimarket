@@ -61,13 +61,23 @@ class ModelHostCapacityLimits(BaseModel):
 class ModelHostCapacityBars(ModelHostCapacityLimits):
     """What the capacity node judges with: the overlay's bars and the shared pressure limits (OMN-28225).
 
-    A host whose reading carries both PSI ``some`` avg60 pressures is refused only by a pressure over its bar
-    (OMN-24927); load per core judges a reading without them. The overlay does not hold these two: they are the
-    shared admission limits of the settings store.
+    Both PSI readings together replace the load per core check. The write limit
+    applies independently. These three limits come from the settings store.
     """
 
     max_cpu_psi: float = Field(gt=0, le=100)
     max_io_psi: float = Field(gt=0, le=100)
+    max_lane_write_depth: float = Field(gt=0, allow_inf_nan=False, strict=True)
+
+
+class ModelLaneWriteDepth(BaseModel):
+    """The deepest write queue among the drives holding lane work."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    device: str = Field(min_length=1)
+    depth: float = Field(ge=0, allow_inf_nan=False)
+    window_seconds: float = Field(gt=0, allow_inf_nan=False)
 
 
 class ModelHostCapacityReading(BaseModel):
@@ -91,6 +101,7 @@ class ModelHostCapacityReading(BaseModel):
     #: then load per core judges the host.
     cpu_psi_avg60: float | None = Field(default=None, ge=0)
     io_psi_avg60: float | None = Field(default=None, ge=0)
+    lane_write_depth: ModelLaneWriteDepth | None = None
 
 
 class ModelHostCapacityRequest(BaseModel):

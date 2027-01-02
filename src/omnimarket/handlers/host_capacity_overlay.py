@@ -4,8 +4,8 @@
 
 Shape only here; the values are the deployment owner's, in ``<root>/host_capacity/overlay.yaml``. Every
 key is required except ``hosts``, so a missing limit refuses naming the key and nothing falls back to a
-number written in code. The CPU and I/O pressure bars are not the overlay's: they are the shared admission
-limits of the settings store (OMN-28225).
+number written in code. The shared CPU and I/O pressure limits and per-drive write limit come from the
+settings store.
 """
 
 from __future__ import annotations
@@ -25,13 +25,13 @@ OVERLAY_ID = "host_capacity"
 def load_host_capacity_limits(
     environ: Mapping[str, str] | None = None,
 ) -> ModelHostCapacityBars:
-    """Load and validate the overlay and the shared pressure limits; refuses naming the missing or invalid key."""
+    """Load the overlay and shared pressure and write limits, naming any unread key."""
     document = load_structured_overlay(OVERLAY_ID, ModelHostCapacityLimits, environ)
-    bars = load_admit_bars(environ)
     return ModelHostCapacityBars.model_validate(
         {
             **document.model_dump(),
-            "max_cpu_psi": bars.max_cpu_psi,
-            "max_io_psi": bars.max_io_psi,
+            **load_admit_bars(environ).model_dump(
+                include={"max_cpu_psi", "max_io_psi", "max_lane_write_depth"}
+            ),
         }
     )

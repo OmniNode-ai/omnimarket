@@ -66,6 +66,10 @@ settings:
       type: float
       unit: percent, I/O pressure some avg60
       meaning: a host over it takes no unit
+    admit.max_lane_write_depth:
+      type: float
+      unit: outstanding write requests per lane drive
+      meaning: a host over it on any lane drive takes no unit regardless of CPU or I/O pressure
     admit.max_swap_out_kb_s:
       type: float
       unit: KB per second swapped out

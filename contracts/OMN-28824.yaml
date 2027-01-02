@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28824
+title: Judge placement by the write depth of the lane drives
+summary: >-
+  One body_chmod_AB fault retained 748,853,648 logical bytes in 19,342 regular files.
+  The parent volume busy time in handler_host_capability.py and the host pressure,
+  load, memory and swap checks in handler_host_capacity.py measure different quantities
+  from write depth on a nested mount. The capacity advertiser measures the drives
+  holding the work folders separately. AC2 awaits a refusal read back from dev.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [public_api]
+requirements:
+  - id: req-omn28824-lane-write-depth
+    statement: Measure a planted fault and exercise the drive admission rule through placement.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: isolated: what one planted fault run writes is measured and why placement does not count a full write queue is named -- falsifier: the report lacks a measured size or the file of the placement rule
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28824-lane-write-depth
+    description: >-
+      Check the measured case totals and the admission boundary from drive counters
+      through the advertised refusal to the pool placement verdict.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen --no-sync pytest tests/unit/lab_work/test_lane_write_depth.py -q --no-cov -n 0 -p no:randomly
+        cwd: "."
+  - id: dod-omn28824-deploy-head-content
+    description: Check the setting declaration and its connection to the Linux capacity advertiser.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: command
+        check_value: "grep -F 'admit.max_lane_write_depth:' src/omnimarket/nodes/node_host_capability_compute/contract.yaml"
+        cwd: "."
+      - check_type: command
+        check_value: "grep -F 'self._measure_writes(folders, request.cadence_seconds)' src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_host_capacity_advertise_effect.py"
+        cwd: "."
+  - id: dod-omn28824-integration-proof
+    description: >-
+      On the dev lab runner, exercise the capacity publisher and placement caller
+      at the pushed revision with isolated drive counters. This does not attest a live refusal.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28824 --kind test --
+          uv run --frozen pytest tests/unit/lab_work/test_lane_write_depth.py
+          -q --no-cov -n 0 -p no:randomly
+        cwd: "."
