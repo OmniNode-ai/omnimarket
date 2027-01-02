@@ -43,7 +43,6 @@ from omnimarket.models.function_generation import (
     ModelGenerationState,
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
-    ModelTestRunCompleted,
     ModelTestRunRequest,
     ModelTypedValue,
     ModelTypeIdentity,
@@ -107,6 +106,7 @@ class Run:
                 max_tries_without_progress=max_tries,
                 max_unserved_calls=2,
                 max_call_wait_seconds=60,
+                max_test_wait_seconds=600,
             )
         )
         self.state: ModelGenerationState | None = None
@@ -432,6 +432,7 @@ def _limits_for_run() -> ModelFunctionGenerationOverlay:
         max_tries_without_progress=3,
         max_unserved_calls=2,
         max_call_wait_seconds=60,
+        max_test_wait_seconds=600,
     )
 
 
@@ -515,8 +516,12 @@ def test_a_call_nobody_answers_ends_the_run_as_unserved() -> None:
     )
     assert run.state is not None
     assert not first & set(run.state.pending)
+    # The silent calls are tests: they end the run at the stored longest test wait, not by their number.
     for seconds in (61, 121, 182):
         run.feed(_tick(seconds))
+    assert run.state is not None
+    assert run.state.outcome is None
+    run.feed(_tick(600))
     assert run.state is not None
     assert run.state.outcome is EnumRunOutcome.UNSERVED
     ended = [e for e in run.sent if isinstance(e, ModelGenerationEnded)]
@@ -1132,6 +1137,7 @@ def test_stuck_is_named_by_the_limit_the_settings_store_holds() -> None:
         "max_tries_without_progress": 7,
         "max_unserved_calls": 5,
         "max_call_wait_seconds": 11,
+        "max_test_wait_seconds": 90,
     }
     read = load_limits({}, store=_Store(held))
     assert read is not None
@@ -2263,6 +2269,9 @@ def test_ready_before_first_call_a_lost_proof_is_sent_again_then_named() -> None
     assert run.feed(run_tests(lost)).dropped
     run.feed(_tick(63))
     run.feed(_tick(124))
+    assert not run.ended()
+    # A lost test is named once the stored longest test wait from the first tick is over.
+    run.feed(_tick(601))
     (end,) = run.ended()
     assert end.outcome is EnumRunOutcome.UNSERVED
     assert end.function == "line_total"
@@ -3510,26 +3519,22 @@ def test_stuck_is_named_and_a_row_stored_before_refusals_still_loads() -> None:
     assert StateIoCodec().decode(stored).refused is None
 
 
-def _unrun(test_run: ModelTestRunRequest) -> ModelTestRunCompleted:
-    return ModelTestRunCompleted(
-        correlation_id=test_run.correlation_id,
-        run_id=test_run.run_id,
-        contract_hash=test_run.contract_hash,
-        request_digest=test_run.digest(),
-        unrun="the test runner is away",
-    )
-
-
-@pytest.mark.parametrize("failed", [(0,), (1,), (2,), (3,), (0, 1, 2, 3)])
+@pytest.mark.parametrize("failed", [(0,), (1,), (2,), (0, 1, 2)])
 def test_stuck_is_named_one_run_out_call_ends_the_run_and_sends_nothing(
     failed: tuple[int, ...],
 ) -> None:
     rows, request = _Rows(), run_request()
     first = rows.deliver(_admitted(request, readable=True))
-    sent = [e for e in first.emissions if isinstance(e, ModelTestRunRequest)]
-    assert len(sent) == 4
+    proofs_out = [e for e in first.emissions if isinstance(e, ModelTestRunRequest)]
+    assert len(proofs_out) == 4
+    for proof in proofs_out:
+        told = rows.deliver(run_tests(proof))
+    # Model calls: only these end a run by their number, a silent test never does.
+    sent = [e for e in told.emissions if isinstance(e, ModelDelegationRequest)]
+    assert len(sent) == 3
     for slot in failed:
-        rows.deliver(_unrun(sent[slot]))
+        empty = answer(sent[slot].correlation_id, "").model_dump()
+        rows.deliver(ModelGenerationAnswered.model_validate(empty))
     before = rows.staged[-1].run
     assert before is not None
     run_out = {k: c for k, c in before.pending.items() if c.unserved_calls}
@@ -3541,7 +3546,11 @@ def test_stuck_is_named_one_run_out_call_ends_the_run_and_sends_nothing(
         )
     (end,) = [e for e in out.emissions if isinstance(e, ModelGenerationEnded)]
     assert end.outcome is EnumRunOutcome.UNSERVED
-    assert not [e for e in out.emissions if isinstance(e, ModelTestRunRequest)]
+    assert not [
+        e
+        for e in out.emissions
+        if isinstance(e, ModelTestRunRequest | ModelDelegationRequest)
+    ]
     named = min(run_out)
     assert end.function == run_out[named].function
     listed = end.error.split("; calls cancelled: ")[1]

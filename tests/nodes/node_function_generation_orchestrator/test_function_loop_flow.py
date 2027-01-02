@@ -8,6 +8,7 @@ import importlib
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from omnibase_infra.enums import EnumMessageCategory
 from pydantic import BaseModel
@@ -21,11 +22,13 @@ from omnimarket.models.function_generation import (
     ModelGenerationAnswered,
     ModelGenerationCallSent,
     ModelGenerationEnded,
+    ModelGenerationRow,
     ModelGenerationRunAdmitted,
     ModelGenerationStateReduced,
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
     ModelTestRunRequest,
+    job_key_of,
 )
 from omnimarket.nodes import node_function_generation_orchestrator as node_package
 from omnimarket.nodes.node_function_generation_orchestrator.handlers import (
@@ -36,12 +39,13 @@ from omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_fun
 )
 from tests.nodes.node_function_generation_orchestrator.loop_bus import LoopBus
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
+    AT,
     RIGHT,
     answer,
     run_request,
     run_tests,
 )
-from tests.nodes.node_function_generation_reducer.test_function_loop import Run
+from tests.nodes.node_function_generation_reducer.test_function_loop import Run, _Store
 
 _CONTRACT = yaml.safe_load(
     (Path(node_package.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
@@ -259,3 +263,56 @@ def test_next_part_starts_only_by_passing_what_it_was_given() -> None:
                 for e in emissions
                 if isinstance(e, ModelDelegationRequest | ModelTestRunRequest)
             ]
+
+
+@pytest.mark.parametrize("whole", [None, 0, -1, "unreadable", 1, 37])
+def test_start_needs_the_test_wait_in_the_store(whole: int | str | None) -> None:
+    """Only the store is a stand-in. The loader, admission and stored row are real."""
+    document = {
+        "max_tries_without_progress": 7,
+        "max_unserved_calls": 5,
+        "max_call_wait_seconds": 11,
+    }
+    if whole is not None:
+        document["max_test_wait_seconds"] = whole
+    store = _Store(document)
+    handler = HandlerFunctionGenerationOrchestrator(
+        limits=lambda: overlay.load_limits({}, store=store),
+        clock=lambda: AT,
+    )
+    request = run_request()
+    (admission,) = handler.handle(request)
+    assert isinstance(admission, ModelGenerationRunAdmitted)
+    bus = LoopBus()
+    out = bus.deliver(admission)
+    row = ModelGenerationRow.model_validate_json(
+        bus.rows[job_key_of(request.correlation_id)]
+    )
+    if isinstance(whole, int) and whole > 0:
+        assert admission.limits is not None, "the loader rejected a complete record"
+        assert row.run is not None
+        assert row.run.limits.model_dump() == document
+        assert any(isinstance(m, ModelTestRunRequest) for m in out)
+    else:
+        assert admission.limits is None, (
+            "a missing or invalid whole wait admitted a run"
+        )
+        assert row.run is None
+        assert row.refused is not None
+        assert out == [row.refused]
+        assert row.refused.outcome is EnumRunOutcome.REFUSED
+        assert "settings store" in row.refused.error
+
+
+def test_start_needs_the_test_wait_without_a_default() -> None:
+    fields = overlay.ModelFunctionGenerationOverlay.model_fields
+    assert "max_test_wait_seconds" in fields, "the whole wait must be a stored setting"
+    field = fields["max_test_wait_seconds"]
+    assert field.annotation is int
+    assert field.is_required(), "the setting must have no default"
+    keys = {entry["name"]: entry for entry in _CONTRACT["settings"]["keys"]}
+    assert "max_test_wait_seconds" in keys
+    setting = keys["max_test_wait_seconds"]
+    assert (setting["type"], setting["unit"]) == ("int", "seconds")
+    assert "default" not in setting
+    assert "value" not in setting

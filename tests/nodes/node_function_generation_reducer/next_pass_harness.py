@@ -194,6 +194,7 @@ class Loop:
             max_tries_without_progress=self.max_tries,
             max_unserved_calls=2,
             max_call_wait_seconds=600,
+            max_test_wait_seconds=1800,
         )
 
     def _reduce(self, handler: Any, message: Any) -> Any:

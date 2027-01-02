@@ -135,7 +135,8 @@ def test_a_call_whose_answer_is_lost_is_counted_as_unserved_after_the_restart() 
     drive = _Drive(bus)
     drive.take(bus.deliver(run_request()))
     bus.restart()
-    for index in range(6):
+    # The lost calls are test commands: they end the run once the stored longest test wait is over.
+    for index in range(12):
         drive.take(bus.deliver(tick(AT, index)))
 
     assert [e.outcome for e in drive.ends()] == [EnumRunOutcome.UNSERVED]
