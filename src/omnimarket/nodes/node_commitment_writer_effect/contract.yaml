@@ -17,7 +17,8 @@ runtime_profiles: []
 description: >
   Records a commitment: an ask or promise with its owner, check and optional due time. The handler appends the row once
   per request id through the injected ledger appender and answers accepted, duplicate,
-  refused or not_appended. The command line prints the row without appending it.
+  refused or not_appended. The command line runs the same handler: it prints the row, and appends it
+  only when given --append.
 
 handler:
   module: omnimarket.nodes.node_commitment_writer_effect.handlers.handler_commitment_append
@@ -27,8 +28,8 @@ handler:
 # Not a runtime-dispatched handler: the node runs through its own command line, called by the ledger skills.
 
 dependency_ownership:
-  ledger: "Owned by the caller that invokes the append handler; it passes the commitment ledger handler."
-  appender: "Owned by the caller that invokes the append handler; it passes the ledger appender built from its append route."
+  ledger: "The command line passes the commitment ledger handler to the append handler."
+  appender: "With --append the command line passes the ledger appender built from the route in this node's overlay."
 
 descriptor:
   node_archetype: effect
@@ -49,7 +50,7 @@ output_model:
 
 runtime_dispatch:
   external_trigger: "python -m omnimarket.nodes.node_commitment_writer_effect, called by the ledger skills."
-  # The append handler has no composing caller yet: until one exists its focused test exercises it, run on demand.
+  # The command line calls the append handler; these tests run both, on demand.
   on_demand:
     command: uv run pytest tests/nodes/node_commitment_writer_effect -q
     owner: OmniNode Platform Team

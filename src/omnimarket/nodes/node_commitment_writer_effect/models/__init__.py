@@ -5,6 +5,11 @@
 from omnimarket.nodes.node_commitment_writer_effect.models.model_commitment_append import (
     ModelCommitmentAppendRequest,
     ModelCommitmentAppendResult,
+    ModelCommitmentWriterRoutes,
 )
 
-__all__ = ["ModelCommitmentAppendRequest", "ModelCommitmentAppendResult"]
+__all__ = [
+    "ModelCommitmentAppendRequest",
+    "ModelCommitmentAppendResult",
+    "ModelCommitmentWriterRoutes",
+]
