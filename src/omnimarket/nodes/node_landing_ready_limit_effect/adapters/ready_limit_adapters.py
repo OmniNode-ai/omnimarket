@@ -112,13 +112,14 @@ def _change(record: Mapping[str, Any]) -> ModelReadyChange:
         body=facts.get("body") or "",
         author=facts["author"],
         draft=facts["draft"],
-        labels=tuple(facts.get("labels") or ()),
+        labels=facts.get("labels") or (),
         created_at=_aware(facts["created_at"]),
-        queued=bool(record.get("queued")),
-        conflicted=(record.get("review") or {}).get("merge_state") == "DIRTY",
+        queued=record.get("queued", False),
+        merge_state=(record.get("review") or {}).get("merge_state"),
         red_checks=len(checks.get("red") or ()),
         pending_checks=len(checks.get("pending") or ()),
         total_checks=checks.get("total") or 0,
+        check_runs=checks.get("runs", ()),
         checks_read=checks.get("sha") == facts["head_sha"],
     )
 

@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-27100"
 title: "A declared number of our own changes stays ready in each repository, in the declared order"
 summary: "Adds the settings record landing_priority (classes, ready limit per repository, switch) and node_landing_ready_limit_effect, its timer unit and the draft default of onex scm pr-create. AC1 and AC2 are delivered for which changes stay ready, not yet for the order of merges and worker dispatch, so neither is claimed here."
-delivers: ["AC5"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,10 @@ context:
         proposed_by: "lane=q-readywriter27100-1630"
         accepted_by: "lane=q-rd9436b-0440"
         accepted_at: "2026-12-28T10:05:52Z"
+    dod-omn27100-proven-unlabelled:
+      - label: "AC6"
+        criterion_hash: "7bdca9f52c48a1096c4c480d68a624ecde45d51880d7d76bc630b1aa51c108d9"
+        proposed_by: "lane=q-provenready27100-1735"
 requirements:
   - id: "req-omn27100-ready-limit"
     statement: "The landing workflow keeps the declared number of our own changes ready, highest class first."
@@ -25,6 +29,11 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: a unit gated on the pull request state writer starts when the state file its node reads carries a last_tick under the declared age and is skipped when that state is older, missing or unreadable, and only one declared host runs it -- falsifier: uv run pytest tests/unit/nodes/node_host_installer_registry_units -k state_writer -q fails at the merge base on fresh state beside an old tick file"
+  - id: "req-omn27100-proven-unlabelled"
+    statement: "A draft of ours without the label that is proven at its head comes back under the same limit."
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: with room under the limit, one pass brings back a draft of ours that carries no label when its body has a passing Lab line naming the present head and it has no conflict, no unaccepted new binding, no statement that it is not ready and no HOLD; a draft with any one of those, or with a fact unread, is not touched -- falsifier: uv run pytest tests -q -k ready_limit_proven_unlabelled fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "The decision, its replay over the 60 changes of 2026-12-25, the pass, the adapters and the create default pass."
@@ -57,6 +66,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_host_installer_registry_units -k state_writer -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27100-proven-unlabelled"
+    description: "Binds AC6: a proven draft without the label comes back with room, each exclusion and unread fact keeps it a draft, and a full limit brings none; fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_ready_limit_effect -k ready_limit_proven_unlabelled -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27100-integration-proof-lab"
     description: "Runs the ready limit tests and the workflow step test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."

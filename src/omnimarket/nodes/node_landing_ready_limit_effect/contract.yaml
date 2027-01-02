@@ -19,10 +19,16 @@ description: >
   limit the lowest ready changes become drafts and carry the declared label; with
   room the highest labelled drafts get their base brought in and come back, a few
   a pass; a waiting draft takes the place of a ready change of a lower class.
+  A draft of ours without the label waits too when the newest Lab line of its
+  body passes at its head, no sentence says it is not ready or stays a draft, it
+  has no conflict, repo-evidence / dod-verify passed at that head and the ticket
+  contract there, read from the local clone, carries a second lane's acceptance
+  of every criterion it delivers and every binding it adds; it then gets the
+  label and comes back the same way. A fact not read leaves it a draft and is
+  said. A labelled draft that adds a binding nobody accepted stays a draft.
   Never moved: a change of an author the record does not list, one a ledger HOLD
   names, one in a merge queue, one whose ticket was not read, a ready one whose
-  run is near its end, and a draft without the label, which a person or a lane
-  made. The limit, the order and every bound live in the settings record
+  run is near its end, and a draft without the label and without that proof. The limit, the order and every bound live in the settings record
   landing_priority only. With no record, act false, or one read that fails, the
   pass writes nothing and says so. A draft made by hand has no label: an
   install step names each one once (--label-draft repository#number), and a draft

@@ -29,6 +29,21 @@ class ModelReadyChange(BaseModel):
     created_at: AwareDatetime
     queued: bool = False
     conflicted: bool = False
+    merge_state: str | None = Field(
+        default=None,
+        description="How the watcher read the merge with the base; None when not read.",
+    )
+    check_runs: tuple[tuple[str | None, ...], ...] = Field(
+        default=(), description="The head's check runs: name, status, conclusion, when."
+    )
+    accepted: bool | None = Field(
+        default=None,
+        description="A second lane accepted every criterion the contract at the head delivers; None when not read.",
+    )
+    unaccepted: tuple[str, ...] = Field(
+        default=(),
+        description="Bindings the change adds that no second lane accepted.",
+    )
     red_checks: int = Field(default=0, ge=0)
     pending_checks: int = Field(default=0, ge=0)
     total_checks: int = Field(default=0, ge=0)
@@ -65,6 +80,9 @@ class ModelReadyRow(BaseModel):
     priority_class: str | None = Field(description="None when its ticket was unread.")
     move: ReadyMove
     why: str
+    labelled: bool = Field(
+        default=True, description="False when the draft does not carry the label yet."
+    )
 
 
 class ModelReadyPlan(BaseModel):

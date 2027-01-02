@@ -79,8 +79,23 @@ def _read(path: Path, state: object) -> Any:
 def test_the_watchers_record_becomes_a_change(tmp_path: Path) -> None:
     (change,) = _read(tmp_path / "state.json", _state())[REPO]
     assert (change.number, change.head_sha, change.labels) == (7, HEAD, (LABEL,))
-    assert (change.queued, change.conflicted, change.checks_read) == (True, True, True)
+    assert (change.queued, change.merge_state, change.checks_read) == (
+        True,
+        "DIRTY",
+        True,
+    )
     assert (change.red_checks, change.pending_checks, change.total_checks) == (0, 1, 9)
+
+
+def test_ready_limit_proven_unlabelled_adapter_carries_the_check_runs(
+    tmp_path: Path,
+) -> None:
+    """Without the runs no evidence check is ever read, and nothing comes back."""
+    run = ["repo-evidence / dod-verify", "completed", "success", "2026-12-25T11:00:00Z"]
+    state = _state()
+    state["prs"][f"{REPO}#7"]["ci"]["runs"] = [run]
+    (change,) = _read(tmp_path / "state.json", state)[REPO]
+    assert change.check_runs == (tuple(run),)
 
 
 def test_a_closed_change_and_another_repository_are_left_out(tmp_path: Path) -> None:
