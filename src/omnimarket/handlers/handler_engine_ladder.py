@@ -27,9 +27,7 @@ def ladder_from_document(document: object, source: str) -> ModelEngineLadder:
     config = document.get("config")
     if not isinstance(config, dict) or "engine_ladder" not in config:
         raise ValueError(f"{source}: config.engine_ladder is not configured")
-    return ModelEngineLadder.model_validate(
-        {"entries": config["engine_ladder"]},
-    )
+    return ModelEngineLadder.model_validate(config)
 
 
 @lru_cache(maxsize=1)

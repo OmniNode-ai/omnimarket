@@ -71,6 +71,15 @@ handler_routing:
       handler:
         name: "HandlerDelegateAnswer"
         module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer"
+    # OMN-28279: the two closing events of one code job; no topic reaches it.
+    - operation: "close_code_job"
+      handler:
+        name: "HandlerCodeJobClose"
+        module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_code_job_close"
+    - operation: "resolve_delegate_pin"
+      handler:
+        name: "HandlerDelegatePin"
+        module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_pin"
 descriptor:
   node_archetype: orchestrator
   purity: effectful
@@ -100,6 +109,7 @@ event_bus:
     - onex.evt.omnimarket.delegated-code-edit-failed.v1
     - onex.evt.omnimarket.code-job-planned.v1
     - onex.evt.omnimarket.code-job-ended.v1
+    - onex.evt.omnimarket.code-job-traced.v1
 input_subscriptions:
   - topic: "onex.cmd.omnimarket.delegated-code-edit-requested.v1"
     operation: "run_delegated_code_edit"
@@ -111,6 +121,7 @@ externally_consumed_topics:
   - onex.evt.omnimarket.delegated-code-edit-failed.v1
   - onex.evt.omnimarket.code-job-planned.v1
   - onex.evt.omnimarket.code-job-ended.v1
+  - onex.evt.omnimarket.code-job-traced.v1
 broker_acl_grants:
   - principal: "${ONEX_ACL_CODE_EDIT_PRINCIPAL}"
     grants:
@@ -124,7 +135,9 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-planned.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: DESCRIBE}
-# OMN-28279: one event before a code job's first model call, one when it ends.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-traced.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-traced.v1, operation: DESCRIBE}
+# OMN-28279: one event before a code job's first model call, one when it ends, and one traced event after it.
 # Where those two events are published. The values live in the settings store, none
 # in this contract; without a record neither is published and the receipt says so.
 overlay:

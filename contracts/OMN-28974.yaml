@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2027 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28974
+title: Test broker harness never hands the broker its own ports as the external port
+summary: 'The SASL broker harness published whatever port the kernel offered, and bound the same number inside
+  the broker container. When that number was one the broker listens on itself, docker run succeeded and the broker
+  exited with "address already in use". The harness now draws again when the offered port is one of the broker''s
+  own: 8081, 8082, 9092, 9644 or 33145. Test code only.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+requirements:
+- id: req-omn28974-own-ports
+  statement: The harness never publishes a port the broker binds itself.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: the sasl harness excludes the broker''s own ports, with a test that forces port 33145
+      -- falsifier: the forced port is handed out and the broker fails to start'
+  - id: AC2
+    statement: 'AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is run
+      and its output is read back -- falsifier: pytest on the lab host fails, or no lab run row names the commit'
+evidence_requirements:
+- kind: tests
+  description: The harness topology tests pass at the pushed head.
+  command: uv run pytest tests/unit/docker/test_omn18012_harness_runner_topology.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28974-ac1
+  description: Each of the broker's own ports, 33145 among them, is forced as the first port offered and the harness
+    publishes the next one.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/docker/test_omn18012_harness_runner_topology.py -q --no-cov -k broker_binds_itself
+    cwd: .
+- id: dod-omn28974-ac2
+  description: 'Hosted proxy for AC2: the whole slice passes. The lab run at the pushed head is read and named in
+    the pull request.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/docker/test_omn18012_harness_runner_topology.py -q --no-cov
+    cwd: .
+- id: dod-omn28974-integration-proof
+  description: The slice runs on a lab host at the pushed head; only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse
+      HEAD)" --lane dod-integration-proof-28974 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+      tests/unit/docker/test_omn18012_harness_runner_topology.py -q --no-cov
+    cwd: .

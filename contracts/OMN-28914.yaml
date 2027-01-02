@@ -1,0 +1,48 @@
+schema_version: 1.0.0
+ticket_id: OMN-28914
+title: The installer check no longer reads a unit's drop-in directory as the unit's own file
+summary: A script that only reads a file out of a unit's drop-in directory, and writes its own log and state files, was read as code
+  that installs a unit, because the directory name x.service.d begins with the unit file name x.service. A drop-in directory is now
+  not a declared unit file. A script that writes into a drop-in directory, or that keeps a table of unit files and writes, is still
+  read as an installer. AC1 of the ticket is not delivered by this change.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC2
+requirements:
+- id: req-omn28914-lab-run
+  statement: The pytest of this slice is run on a lab host at the resulting commit and its output is read back.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is run and its output is
+      read back -- falsifier: pytest on the lab host fails, or no lab run row names the commit'
+evidence_requirements:
+- kind: tests
+  description: The installer scan's own classification of files it is handed.
+  command: uv run pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28914-drop-in-read
+  description: The scan is handed a script that reads a file from a drop-in directory and writes its own files, and answers that it
+    installs nothing. That case fails at the merge base. A write into a drop-in directory and a table of unit files stay installers.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py::test_reading_a_drop_in_and_writing_an_unrelated_file_classifies_none src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py::test_a_drop_in_write_and_a_unit_file_table_stay_installer_code -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28914-integration-proof
+  description: Run the slice's test file at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse
+      HEAD)" --lane dod-integration-proof-28914 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q -n 0 --no-cov
+      -p no:cacheprovider'
+    cwd: .

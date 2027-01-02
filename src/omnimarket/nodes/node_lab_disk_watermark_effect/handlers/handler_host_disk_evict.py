@@ -18,6 +18,7 @@ from omnimarket.models.model_host_disk_orchestrator import (
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelHostDiskEvictInput,
+    ModelHostDiskRemovalRecord,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.protocols.protocol_host_disk_folder_checks import (
     ProtocolHeldPaths,
@@ -33,7 +34,8 @@ class HandlerHostDiskEvict:
 
     A command for another host, past its deadline, for a class with no root here, or made of anything but folders is
     refused whole, and so is any command while the ledger cannot be read or no folder checks are wired. In practice
-    mode nothing is removed.
+    mode nothing is removed. Where the input names a records file, each removal and would-removal is appended to it
+    first, and a folder whose record cannot be written is kept.
     """
 
     #: The clock the deadline is read against.
@@ -113,6 +115,15 @@ class HandlerHostDiskEvict:
 
         shutil.rmtree(path, onexc=make_writable)
 
+    @staticmethod
+    def append_record(records_file: Path, record: ModelHostDiskRemovalRecord) -> None:
+        """Append one record as a JSON line and sync it to the drive."""
+        records_file.parent.mkdir(parents=True, exist_ok=True)
+        with records_file.open("a", encoding="utf-8") as stream:
+            stream.write(record.model_dump_json() + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
     def handle(
         self, request: ModelHostDiskEvictInput
     ) -> ModelHostDiskEvictCompleted | ModelHostDiskEvictFailed:
@@ -151,7 +162,15 @@ class HandlerHostDiskEvict:
             return failed(refused, "not a command of whole folders")
         if checks.jobs(tuple(t.package for t in command.targets), settings) is None:
             return failed(refused, "the ledger could not be read")
-        root = Path(root_text)
+        # The process table names a working directory by its real path, so the root is resolved before it is compared.
+        declared_root = Path(root_text)
+        root = declared_root.resolve()
+        class_roots = tuple(Path(text) for text in request.roots.values())
+        search_file = (
+            None
+            if request.reading_file is None
+            else checks.borrower_search_file(request.reading_file)
+        )
         removed = 0
         freed = 0
         notes: list[str] = []
@@ -179,16 +198,30 @@ class HandlerHostDiskEvict:
             if jobs is None:
                 return "the ledger could not be read"
             refs = checks.process_references()
+            # Last of all, so that what changed during the checks above is read again before the removal.
+            borrows = checks.read_borrows(
+                class_roots,
+                settings,
+                state_file=search_file,
+            )
             for member, own_work in zip(members, own_works, strict=True):
                 path = root / member
                 why = self.folder_refusal(
                     name=member,
                     is_symlink=path.is_symlink(),
-                    held=refs is None or self.is_held(path, refs),
+                    held=refs is None
+                    or self.is_held(path, refs)
+                    or self.is_held(declared_root / member, refs),
                     own_work=own_work,
                     open_names=frozenset(jobs[1]),
                     owner=checks.job_of(member, settings.job_name_patterns),
                 )
+                if not why:
+                    borrowed = checks.borrowed(path, borrows)
+                    if borrowed:
+                        why = "borrowed by another clone"
+                    elif borrowed is None:
+                        why = "borrowers of its git objects not known"
                 if why:
                     return why if member == name else f"its companion {member}: {why}"
             return ""
@@ -209,6 +242,27 @@ class HandlerHostDiskEvict:
             if why:
                 notes.append(f"{name}: kept, {why}")
                 continue
+            if request.records_file is not None:
+                record = ModelHostDiskRemovalRecord(
+                    host_name=command.host_name,
+                    drive=str(
+                        next(p for p in (path, *path.parents) if os.path.ismount(p))
+                    ),
+                    class_name=command.class_name,
+                    path=str(path),
+                    bytes=target.bytes,
+                    reason=str(target.reason),
+                    owner=checks.job_of(name, settings.job_name_patterns),
+                    practice_mode=evict.practice_mode,
+                    recorded_at=self.now(),
+                    run_id=evict.run_id,
+                    idempotency_key=evict.idempotency_key,
+                )
+                try:
+                    self.append_record(Path(request.records_file), record)
+                except OSError as exc:
+                    errors.append(f"{name}: kept, not recorded ({type(exc).__name__})")
+                    continue
             if not evict.practice_mode:
                 try:
                     self.delete(path)

@@ -3,7 +3,7 @@
 ---
 # ONEX Node Contract - this computer answers its account's cloud tasks (OMN-28703)
 #
-# The onex CLI uses this node, and the onex TUI will use the same functions of its handlers, so the
+# The onex CLI and the /config page of the onex TUI use the same functions of its handlers, so the
 # two cannot show a different state.
 name: node_own_computer_connect_effect
 contract_name: node_own_computer_connect_effect
@@ -69,7 +69,7 @@ event_bus:
 dependency_ownership:
   container: "Built by create_own_computer_container in the onex CLI or TUI process; no shared runtime constructs these handlers."
 runtime_dispatch:
-  external_trigger: "onex cloud connect builds the handler in process and holds it until the person stops it."
+  external_trigger: "onex cloud connect, or n on a model server's row of /config in the onex TUI, builds the handler in process and holds it until the person ends it."
   on_demand:
     command: "onex cloud connect"
     owner: OmniNode Platform Team
@@ -105,13 +105,15 @@ config:
   # How long the cloud still counts a computer whose disconnect it did not confirm.
   still_counted_seconds: 900
   still_counted: "The cloud did not confirm the disconnect: it may count this computer as connected for up to {seconds} seconds, and tasks sent to it in that time end with an error."
-  question: "Cloud tasks of this account will go to this computer first, and {model} will answer them. Connect?"
+  question: "Cloud tasks of this account can go to this computer, and {model} will then answer them. Connect?"
   # Sent in place of the server's own error text, which can hold its address or its key, and of an
   # answer the cloud refuses, as one that is too large. The cloud makes own-machine-failed of it.
   failed_answer: "The connected computer gave no usable answer to this task."
   # Said for a cloud task that needed the person's own computer, in place of the cloud's code.
   task_notes:
     own_machine_away: "Your connected computer was away, so another model answered this task."
+    own_machine_away_failed: "Your connected computer was away, and this task failed."
+    another_computer: "Another computer of this account answered this task."
     own-machine-offline: "Your connected computer was away, so its model did not answer this task."
     own-machine-timeout: "Your connected computer did not answer this task in time."
     own-machine-failed: "Your connected computer gave no usable answer to this task."
@@ -121,18 +123,18 @@ config:
     not_agreed: "This computer was not connected. Nothing was sent."
     already_connected: "This computer is already connected. Run onex cloud disconnect first to change the server or the model."
     not_offered_here: "Connecting this computer works in cloud dev only for now: run onex --dev cloud connect."
-    switched_off: "In this version of onex, connecting this computer is switched off."
-    sign_in_ended: "This computer is not connected: your sign-in has ended. Run {sign_in}, then onex cloud connect."
-    other_account: "This computer is not connected: another account is signed in now. Run onex cloud connect again."
-    no_account: "This computer is not connected: your sign-in owns no OmniNode account in {where}."
-    account_not_active: "This computer is not connected: your OmniNode account in {where} is not active."
+    switched_off: "In this version of onex, connecting this computer is switched off. Update onex and try again."
+    sign_in_ended: "This computer is not connected: your sign-in has ended. Run {sign_in}, then {connect}."
+    other_account: "This computer is not connected: another account is signed in now. Run {connect} again."
+    no_account: "This computer is not connected: your sign-in owns no OmniNode account in {where}. Sign in with one that does: run {sign_in} --again."
+    account_not_active: "This computer is not connected: your OmniNode account in {where} is not active. Sign in with an active one: run {sign_in} --again."
     cloud_away: "This computer is not connected: {where} did not take the connection. onex keeps trying while it is open."
     server_away: "This computer is not connected: {server} does not answer. Start it and check that it is running."
-    server_silent: "This computer is not connected: {server} is running but did not list its models. It may be busy; run onex cloud connect again when it is free."
-    server_refused_key: "This computer is not connected: {server} refused its saved key."
-    server_no_list: "This computer is not connected: {server} does not list its models, so onex cannot check {model}."
-    not_served: "This computer is not connected: {server} does not serve {model} now."
-    server_changed: "This computer is not connected: the saved server {server} was changed or removed. Run onex cloud connect again."
+    server_silent: "This computer is not connected: {server} is running but did not list its models. It may be busy; run {connect} again when it is free."
+    server_refused_key: "This computer is not connected: {server} refused its saved key. Save {server} again with its new key."
+    server_no_list: "This computer is not connected: {server} does not list its models, so onex cannot check {model}. Choose a server that lists them."
+    not_served: "This computer is not connected: {server} does not serve {model} now. Load {model} there, or run {connect} with another saved model."
+    server_changed: "This computer is not connected: the saved server {server} was changed or removed. Run {connect} again."
     stopped_abruptly: "This computer is not connected: onex ended without a disconnect. For up to 900 seconds the cloud can still send it tasks, which then end with an error."
 
 descriptor:

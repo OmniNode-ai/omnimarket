@@ -938,6 +938,7 @@ def test_the_units_contract_holds_the_declared_sweep_policy() -> None:
         "temporal-worker-systemd",
         "agent-message-relay-systemd",
         "test-selector-collect-serve-systemd",
+        "host-disk-evict-serve-systemd",
         "host-gpu-watch-systemd",
         "k3s-agent-systemd",
     }

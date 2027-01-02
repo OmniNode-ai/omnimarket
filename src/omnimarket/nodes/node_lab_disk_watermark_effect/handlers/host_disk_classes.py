@@ -333,11 +333,7 @@ class HostDiskClassReader:
                 status="unread",
                 unread_reason="class root not declared in the overlay",
             )
-        entries_dir = (
-            Path(root.path) / root.entries_subdir
-            if root.entries_subdir
-            else Path(root.path)
-        )
+        entries_dir = Path(root.path) / root.entries_subdir  # "" adds nothing
         try:
             entries = [
                 child
@@ -444,6 +440,7 @@ class HostDiskClassReader:
         return ModelDiskClassReading(
             class_name=name,
             status="read",
+            root_path=str(entries_dir),
             total_bytes=total,
             entry_count=len(entries) - self._skipped.get(name, 0),
             revision_count=len(groups),
