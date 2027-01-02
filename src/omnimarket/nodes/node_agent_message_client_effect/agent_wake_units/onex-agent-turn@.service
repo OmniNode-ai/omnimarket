@@ -12,3 +12,13 @@ StandardOutput=socket
 StandardError=journal
 ExecStart=/opt/onex-agent/wake/venv/bin/python -I -m omnimarket.nodes.node_agent_message_client_effect.runtime_agent_turn_command --timeout 590 @TURN@
 RuntimeMaxSec=600
+# What one turn may reach. These bound the turn's own processes, not everything else the account runs.
+NoNewPrivileges=yes
+PrivateTmp=yes
+# A private user namespace: without it the account can read into any process with the same user number, a container's included.
+PrivateUsers=yes
+ProtectSystem=strict
+ReadWritePaths=@HOME@
+InaccessiblePaths=-@HOME@/.ssh
+IPAddressDeny=any
+IPAddressAllow=@NETWORK@

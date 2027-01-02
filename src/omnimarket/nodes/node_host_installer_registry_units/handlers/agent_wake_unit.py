@@ -50,7 +50,9 @@ def load_host(path: str, host_name: str) -> ModelAgentWakeHost:
     return host
 
 
-def _fill_turn(template: str, turn: ModelAgentTurnUnit, agent: str) -> str:
+def _fill_turn(
+    template: str, turn: ModelAgentTurnUnit, agent: str, loopback: str
+) -> str:
     for key, value in (
         ("@AGENT@", agent),
         ("@USER@", turn.user),
@@ -58,6 +60,7 @@ def _fill_turn(template: str, turn: ModelAgentTurnUnit, agent: str) -> str:
         ("@LISTEN@", turn.listen),
         ("@ACCESS@", "\n".join(turn.access)),
         ("@TURN@", turn.turn),
+        ("@NETWORK@", " ".join([loopback, *turn.network_allow])),
     ):
         template = template.replace(key, value)
     return template
@@ -73,12 +76,13 @@ def render_files(
         return (templates / name).read_text(encoding="utf-8")
 
     files: dict[str, str] = {}
+    loopback = str(unit["turn_loopback"])
     for agent, turn in host.turns.items():
         files[f"{units}/onex-{agent}-turn.socket"] = _fill_turn(
-            template("onex-agent-turn.socket"), turn, agent
+            template("onex-agent-turn.socket"), turn, agent, loopback
         )
         files[f"{units}/onex-{agent}-turn@.service"] = _fill_turn(
-            template("onex-agent-turn@.service"), turn, agent
+            template("onex-agent-turn@.service"), turn, agent, loopback
         )
     if host.wakers:
         files[f"{units}/onex-agent-wake@.service"] = template(
