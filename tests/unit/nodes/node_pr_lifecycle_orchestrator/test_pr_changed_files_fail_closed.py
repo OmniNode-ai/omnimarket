@@ -20,6 +20,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecyc
     ChangedFilesUnavailableError,
     HandlerPrLifecycleOrchestrator,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 _REPO = "OmniNode-ai/omnimarket"
 
@@ -30,7 +31,9 @@ class _RecordingBus:
 
 
 def _make_handler() -> HandlerPrLifecycleOrchestrator:
-    return HandlerPrLifecycleOrchestrator(event_bus=_RecordingBus())
+    return HandlerPrLifecycleOrchestrator(
+        event_bus=_RecordingBus(), container=sweep_container()
+    )
 
 
 def _completed(

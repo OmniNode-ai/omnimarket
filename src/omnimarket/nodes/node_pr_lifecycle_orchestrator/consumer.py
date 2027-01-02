@@ -44,6 +44,19 @@ _DEFAULT_GROUP = "local.omnimarket.pr-lifecycle-orchestrator.consume.v1"
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
+# The fields of the orchestrator's result that the completed event carries.
+_COMPLETED_RESULT_FIELDS = {
+    "prs_inventoried",
+    "prs_merged",
+    "prs_not_confirmed",
+    "conclusions",
+    "prs_fixed",
+    "prs_skipped",
+    "final_state",
+    "error_message",
+}
+
+
 def _parse_command(raw: dict[str, Any]) -> dict[str, Any]:
     envelope_payload = raw.get("payload")
     if isinstance(envelope_payload, dict):
@@ -86,12 +99,12 @@ async def _invoke_pr_lifecycle(cmd: dict[str, Any]) -> dict[str, Any]:
         ProtocolEventBusPublisher,
     )
 
-    from omnimarket.nodes.node_pr_lifecycle_orchestrator.container.container_inmemory import (
-        bind_event_bus,
-    )
     from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
         HandlerPrLifecycleOrchestrator,
         ModelPrLifecycleStartCommand,
+    )
+    from omnimarket.nodes.node_pr_lifecycle_orchestrator.plugin import (
+        bind_run_ports,
     )
 
     command = ModelPrLifecycleStartCommand(
@@ -107,21 +120,15 @@ async def _invoke_pr_lifecycle(cmd: dict[str, Any]) -> dict[str, Any]:
         use_dag_ordering=cmd["use_dag_ordering"],
     )
 
-    bus = bind_event_bus()
-    await bus.start()
+    bus, container = await bind_run_ports()
     result = await HandlerPrLifecycleOrchestrator(
-        event_bus=cast(ProtocolEventBusPublisher, bus)
+        event_bus=cast(ProtocolEventBusPublisher, bus), container=container
     ).handle(command)
 
     return {
+        **result.model_dump(mode="json", include=_COMPLETED_RESULT_FIELDS),
         "correlation_id": str(cmd["correlation_id"]),
         "run_id": cmd["run_id"],
-        "prs_inventoried": result.prs_inventoried,
-        "prs_merged": result.prs_merged,
-        "prs_fixed": result.prs_fixed,
-        "prs_skipped": result.prs_skipped,
-        "final_state": result.final_state,
-        "error_message": result.error_message,
         "completed_at": datetime.now(tz=UTC).isoformat(),
     }
 

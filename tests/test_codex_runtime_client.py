@@ -95,6 +95,7 @@ from omnimarket.nodes.node_ticket_pipeline.models.model_pipeline_start_command i
     ModelPipelineStartCommand,
 )
 from omnimarket.testing.publisher_contract_fixture import publisher_event_type
+from tests.helpers.pr_merge_round import sweep_container
 from tests.sweep_corpus_fixture import init_fixture_repo
 
 
@@ -687,6 +688,7 @@ async def _install_pr_lifecycle_adapter_worker(
                 triage=_PatternBTriageHandler(),
                 reducer=_PatternBReducerHandler(),
                 event_bus=bus,
+                container=sweep_container(),
             ).handle(command)
             terminal = ModelDispatchBusTerminalResult(
                 correlation_id=envelope.payload.correlation_id,

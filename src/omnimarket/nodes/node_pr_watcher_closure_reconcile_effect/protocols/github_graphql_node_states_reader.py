@@ -14,12 +14,13 @@ from typing import Any, Final
 from omnimarket.github_api import graphql
 from omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.models.model_pr_watcher_closure_reconcile import (
     ModelPrNodeState,
+    ModelPrNodeStatesAnswered,
 )
 
 NODE_STATES_QUERY: Final[str] = """
 query($ids: [ID!]!) {
   nodes(ids: $ids) {
-    ... on PullRequest { id state mergedAt closedAt }
+    ... on PullRequest { id state mergedAt closedAt number baseRefName repository { nameWithOwner } }
   }
 }
 """
@@ -40,22 +41,9 @@ class GithubGraphqlNodeStatesReader:
         nodes = data.get("nodes")
         if not isinstance(nodes, list) or len(nodes) != len(ids):
             raise ValueError("nodes(ids:) answered a list of the wrong shape")
-        out: dict[str, ModelPrNodeState | None] = {}
-        for node_id, node in zip(ids, nodes, strict=True):
-            if not isinstance(node, dict) or node.get("state") not in (
-                "OPEN",
-                "MERGED",
-                "CLOSED",
-            ):
-                out[node_id] = None
-                continue
-            out[node_id] = ModelPrNodeState(
-                node_id=node_id,
-                state=node["state"],
-                merged_at=node.get("mergedAt"),
-                closed_at=node.get("closedAt"),
-            )
-        return out
+        return ModelPrNodeStatesAnswered.model_validate(
+            {"node_ids": ids, "nodes": nodes}
+        ).states
 
 
 __all__ = ["NODE_STATES_QUERY", "GithubGraphqlNodeStatesReader"]

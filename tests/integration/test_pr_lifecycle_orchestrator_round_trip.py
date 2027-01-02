@@ -10,8 +10,12 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
 from omnimarket.nodes.node_pr_arm_gate_compute.models.model_arm_gate_policy import (
     EnumArmActionMode,
+)
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_result import (
+    ModelPrMergeResult,
 )
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     TOPIC_COMPLETED,
@@ -35,6 +39,11 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.verify_target_mapping import (
     EnumVerificationOutcome,
     EnumVerificationTarget,
+)
+from tests.helpers.pr_merge_round import (
+    LandedReads,
+    answered_merge,
+    sweep_container,
 )
 from tests.runtime_local_compat import LocalRuntimeBusAdapter
 
@@ -162,6 +171,7 @@ async def test_event_bus_round_trip_reaches_terminal_topic(
             ),
             fix=_MockFix(),
             event_bus=integration_event_bus,
+            container=sweep_container(),
         )
         adapter = LocalRuntimeBusAdapter(
             handler=_TypedHandlerWrapper(orchestrator),
@@ -213,21 +223,17 @@ async def test_event_bus_round_trip_reaches_terminal_topic(
 # hooks and the injected sub-handler collaborators — never subprocess.
 
 
-class _MergeOutcome:
-    """Minimal per-PR merge result — the orchestrator reads ``.merged``."""
-
-    def __init__(self, merged: bool) -> None:
-        self.merged = merged
-
-
 class _MockMerge:
-    """Merge sub-handler that reports every PR as merged (or not)."""
+    """Merge sub-handler that answers every PR as merged now (or failed)."""
 
     def __init__(self, merged: bool = True) -> None:
         self._merged = merged
 
-    async def handle(self, command: Any) -> _MergeOutcome:
-        return _MergeOutcome(self._merged)
+    async def handle(self, command: Any) -> ModelPrMergeResult:
+        action = (
+            EnumPrMergeAction.MERGED_NOW if self._merged else EnumPrMergeAction.FAILED
+        )
+        return answered_merge(command, action)
 
 
 class _ParamOrchestrator(_TestOrchestrator):
@@ -267,6 +273,7 @@ def _green_pr(pr_number: int, repo: str = "OmniNode-ai/omnimarket") -> PrRecord:
         # arm gate.
         is_draft=False,
         merge_state_status="CLEAN",
+        base_ref="main",
     )
 
 
@@ -456,6 +463,7 @@ async def test_pr_lifecycle_round_trip_multiparam(
             fix=_MockFix(),
             event_bus=integration_event_bus,
             verification_outcome=spec["verify_outcome"],
+            container=sweep_container(LandedReads()),
         )
         adapter = LocalRuntimeBusAdapter(
             handler=_TypedHandlerWrapper(orchestrator),

@@ -17,6 +17,11 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_receipt import (
+    ModelPrMergeReceipt,
+)
+
 logger = logging.getLogger(__name__)
 
 _ENABLE_AUTO_MERGE_MUTATION = (
@@ -65,23 +70,27 @@ class GitHubMergeQueueAdapter:
         repo: str,
         pr_number: int,
         use_merge_queue: bool,
-    ) -> str:
+    ) -> ModelPrMergeReceipt:
         node_id = await self._fetch_pr_node_id(repo, pr_number)
         await self._enable_auto_merge(node_id, repo, pr_number)
 
-        if not use_merge_queue:
-            return f"auto-merge enabled for {repo}#{pr_number}"
-
-        enqueued, position, skipped_no_queue = await self._enqueue_pr(node_id)
-        if skipped_no_queue:
-            return f"auto-merge enabled for {repo}#{pr_number}; repo has no merge queue"
-        if position is None:
-            return f"auto-merge enabled and already queued {repo}#{pr_number}"
-        if not enqueued:
-            raise RuntimeError(f"enqueuePullRequest did not enqueue {repo}#{pr_number}")
-        return (
-            f"auto-merge enabled and enqueued {repo}#{pr_number} at position {position}"
-        )
+        action = EnumPrMergeAction.AUTO_MERGE_ARMED
+        detail = f"auto-merge enabled for {repo}#{pr_number}"
+        if use_merge_queue:
+            enqueued, position, skipped_no_queue = await self._enqueue_pr(node_id)
+            if skipped_no_queue:
+                detail += "; repo has no merge queue"
+            elif position is None:
+                action = EnumPrMergeAction.ALREADY_QUEUED
+                detail = f"auto-merge enabled and already queued {repo}#{pr_number}"
+            elif enqueued:
+                action = EnumPrMergeAction.ENQUEUED
+                detail = f"auto-merge enabled and enqueued {repo}#{pr_number} at position {position}"
+            else:
+                raise RuntimeError(
+                    f"enqueuePullRequest did not enqueue {repo}#{pr_number}"
+                )
+        return ModelPrMergeReceipt(node_id=node_id, action=action, detail=detail)
 
     async def post_pr_comment(
         self,
@@ -259,11 +268,14 @@ class GitHubMergeQueueAdapter:
             )
         return rc, stdout, stderr
 
-    def _queue_stall_state_file(self) -> Path:
+    def _state_root(self) -> Path:
         base = self._state_dir
         if base is None:
             base = Path(os.environ.get("ONEX_STATE_DIR", ".onex_state"))
-        return base / "merge-sweep" / "queue-stall-remediation.json"
+        return base
+
+    def _queue_stall_state_file(self) -> Path:
+        return self._state_root() / "merge-sweep" / "queue-stall-remediation.json"
 
     def _read_queue_stall_attempt_state(self) -> dict[str, list[str]]:
         state_file = self._queue_stall_state_file()
@@ -274,11 +286,11 @@ class GitHubMergeQueueAdapter:
         if not isinstance(payload, dict):
             return {}
 
-        state: dict[str, list[str]] = {}
-        for key, value in payload.items():
-            if isinstance(key, str) and isinstance(value, list):
-                state[key] = [v for v in value if isinstance(v, str)]
-        return state
+        return {
+            key: [v for v in value if isinstance(v, str)]
+            for key, value in payload.items()
+            if isinstance(key, str) and isinstance(value, list)
+        }
 
     def _write_queue_stall_attempt_state(self, state: dict[str, list[str]]) -> None:
         state_file = self._queue_stall_state_file()
@@ -314,10 +326,7 @@ class GitHubMergeQueueAdapter:
         return f"{repo}#{pr_number}"
 
     def _file_queue_stall_friction(self, repo: str, pr_number: int) -> None:
-        base = self._state_dir
-        if base is None:
-            base = Path(os.environ.get("ONEX_STATE_DIR", ".onex_state"))
-        friction_dir = base / "friction"
+        friction_dir = self._state_root() / "friction"
         friction_dir.mkdir(parents=True, exist_ok=True)
         slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", f"{repo}-{pr_number}").strip("-")
         now = datetime.now(tz=UTC)

@@ -69,7 +69,7 @@ class TestGitHubMergeQueueAdapter:
         adapter = GitHubMergeQueueAdapter()
         result = await adapter.merge_pr("OmniNode-ai/omnimarket", 42, True)
 
-        assert "enqueued OmniNode-ai/omnimarket#42 at position 2" in result
+        assert "enqueued OmniNode-ai/omnimarket#42 at position 2" in result.detail
         assert calls[0] == [
             "gh",
             "pr",
@@ -99,7 +99,7 @@ class TestGitHubMergeQueueAdapter:
         adapter = GitHubMergeQueueAdapter()
         result = await adapter.merge_pr("OmniNode-ai/omnimarket", 42, False)
 
-        assert result == "auto-merge enabled for OmniNode-ai/omnimarket#42"
+        assert result.detail == "auto-merge enabled for OmniNode-ai/omnimarket#42"
         assert len(calls) == 2
         assert not any("enqueuePullRequest" in " ".join(call) for call in calls)
 
@@ -121,7 +121,7 @@ class TestGitHubMergeQueueAdapter:
         result = await adapter.merge_pr("OmniNode-ai/small-repo", 7, True)
 
         assert (
-            result
+            result.detail
             == "auto-merge enabled for OmniNode-ai/small-repo#7; repo has no merge queue"
         )
 
@@ -143,7 +143,7 @@ class TestGitHubMergeQueueAdapter:
         result = await adapter.merge_pr("OmniNode-ai/onex_change_control", 3555, True)
 
         assert (
-            result
+            result.detail
             == "auto-merge enabled and already queued OmniNode-ai/onex_change_control#3555"
         )
 

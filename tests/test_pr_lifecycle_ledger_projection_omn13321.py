@@ -358,6 +358,7 @@ class TestOrchestratorEmitsLedgerPerIteration:
         )
 
         # Reuse the golden-chain test harness (real reducer, stubbed gh CLI).
+        from tests.helpers.pr_merge_round import LandedReads, sweep_container
         from tests.test_golden_chain_pr_lifecycle_orchestrator import (
             MockInventory,
             MockTriage,
@@ -406,6 +407,7 @@ class TestOrchestratorEmitsLedgerPerIteration:
             reducer=HandlerPrLifecycleStateReducer(),
             event_bus=bus,
             projection_db=db,
+            container=sweep_container(LandedReads()),
         )
 
         sweep_id = "20260626-orch-it"

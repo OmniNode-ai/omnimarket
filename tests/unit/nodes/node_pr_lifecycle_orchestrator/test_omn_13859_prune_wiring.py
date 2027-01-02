@@ -36,6 +36,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     PruneResult,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 
 class SpyPruneHandler:
@@ -60,7 +61,9 @@ class SpyPruneHandler:
 
 def _orchestrator(prune: Any) -> HandlerPrLifecycleOrchestrator:
     bus = MagicMock(spec=ProtocolEventBusPublisher)
-    return HandlerPrLifecycleOrchestrator(prune=prune, event_bus=bus)
+    return HandlerPrLifecycleOrchestrator(
+        prune=prune, event_bus=bus, container=sweep_container()
+    )
 
 
 @pytest.mark.unit

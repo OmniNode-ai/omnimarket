@@ -313,7 +313,18 @@ outputs:
     description: "Total PRs collected by inventory handler"
   prs_merged:
     type: int
-    description: "PRs successfully merged"
+    description: >
+      PRs confirmed as merged over all passes: the merge step's own result may have merged them and the read after
+      the round says merged into the expected target branch.
+  prs_not_confirmed:
+    type: list
+    description: >
+      Changes of a merge round that were not confirmed, each by repo and pr_number.
+  conclusions:
+    type: list
+    description: >
+      One entry per change of the merge rounds of the invocation, confirmed ones included: repo, pr_number,
+      confirmed and, when not confirmed, the reason.
   prs_fixed:
     type: int
     description: "PRs where fix was dispatched"
@@ -366,6 +377,23 @@ sub_handler_dependencies:
     protocol: omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_handlers.ProtocolStateReducerHandler
     default_impl: omnimarket.nodes.node_pr_lifecycle_state_reducer.handlers.handler_pr_lifecycle_state_reducer.HandlerPrLifecycleStateReducer
     optional: true
+
+  # Resolved from the container, registered by this node's plugin.py (OMN-28672).
+  # A run that cannot resolve all three ends before it merges anything.
+  - name: merged_reader
+    protocol: omnimarket.protocols.protocol_pr_sweep_merged_reader.ProtocolPrSweepMergedReader
+    default_impl: omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.handlers.handler_pr_node_states_live.HandlerPrNodeStatesLive
+    optional: false
+
+  - name: batched_read
+    protocol: omnimarket.protocols.protocol_pr_sweep_batched_read.ProtocolPrSweepBatchedRead
+    default_impl: omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.handlers.handler_pr_node_states_batched.HandlerPrNodeStatesBatched
+    optional: false
+
+  - name: conclusion
+    protocol: omnimarket.protocols.protocol_pr_sweep_conclusion.ProtocolPrSweepConclusion
+    default_impl: omnimarket.nodes.node_pr_sweep_conclusion_compute.handlers.handler_pr_sweep_conclusion.HandlerPrSweepConclusion
+    optional: false
 
 terminal_event: onex.evt.omnimarket.pr-lifecycle-orchestrator-completed.v1
 

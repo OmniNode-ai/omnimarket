@@ -19,12 +19,16 @@ from uuid import UUID, uuid4
 import pytest
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.handlers.handler_pr_lifecycle_merge import (
     HandlerPrLifecycleMerge,
     ProtocolGitHubMergeAdapter,
 )
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_command import (
     ModelPrMergeCommand,
+)
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_receipt import (
+    ModelPrMergeReceipt,
 )
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_result import (
     ModelPrMergeResult,
@@ -47,12 +51,16 @@ class _RecordingGitHubMergeAdapter:
         repo: str,
         pr_number: int,
         use_merge_queue: bool,
-    ) -> str:
+    ) -> ModelPrMergeReceipt:
         self.calls.append(
             {"repo": repo, "pr_number": pr_number, "use_merge_queue": use_merge_queue}
         )
         strategy = "queue" if use_merge_queue else "squash"
-        return f"auto-merge enabled ({strategy}) for {repo}#{pr_number}"
+        return ModelPrMergeReceipt(
+            node_id=f"PR_{pr_number}",
+            action=EnumPrMergeAction.AUTO_MERGE_ARMED,
+            detail=f"auto-merge enabled ({strategy}) for {repo}#{pr_number}",
+        )
 
     async def post_pr_comment(
         self,
@@ -71,7 +79,7 @@ class _FailingGitHubMergeAdapter:
         repo: str,
         pr_number: int,
         use_merge_queue: bool,
-    ) -> str:
+    ) -> ModelPrMergeReceipt:
         msg = "GitHub API error: PR not mergeable"
         raise RuntimeError(msg)
 
@@ -92,8 +100,12 @@ class _AlreadyQueuedGitHubMergeAdapter:
         repo: str,
         pr_number: int,
         use_merge_queue: bool,
-    ) -> str:
-        return f"auto-merge enabled and already queued {repo}#{pr_number}"
+    ) -> ModelPrMergeReceipt:
+        return ModelPrMergeReceipt(
+            node_id=f"PR_{pr_number}",
+            action=EnumPrMergeAction.ALREADY_QUEUED,
+            detail=f"auto-merge enabled and already queued {repo}#{pr_number}",
+        )
 
     async def post_pr_comment(
         self,
@@ -160,7 +172,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
         assert result.correlation_id == cid
         assert result.pr_number == 101
         assert result.repo == "OmniNode-ai/omnimarket"
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.AUTO_MERGE_ARMED
         assert result.error is None
         assert "squash" in result.merge_action
 
@@ -181,7 +193,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.AUTO_MERGE_ARMED
         assert result.error is None
         assert "queue" in result.merge_action
         assert adapter.calls[0]["use_merge_queue"] is True
@@ -200,7 +212,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is False
+        assert result.action is EnumPrMergeAction.ALREADY_QUEUED
         assert result.error is None
         assert "already queued" in result.merge_action
 
@@ -213,7 +225,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
             command = _make_command(triage_verdict=verdict)
             result = await handler.handle(command)
 
-            assert result.merged is False
+            assert result.action is EnumPrMergeAction.FAILED
             assert result.error is not None
             assert verdict in result.merge_action
 
@@ -226,7 +238,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is False
+        assert result.action is EnumPrMergeAction.FAILED
         assert result.error is not None
         assert "GitHub API error" in result.error
 
@@ -237,7 +249,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.PREVIEW
         assert "[noop]" in result.merge_action
         assert result.error is None
 
@@ -248,7 +260,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is False
+        assert result.action is EnumPrMergeAction.FAILED
         assert result.error is not None
         assert "requires an injected GitHub merge adapter" in result.error
         assert "missing GitHub merge adapter" in result.merge_action
@@ -261,7 +273,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.PREVIEW
         assert "[noop]" in result.merge_action
         assert result.error is None
         assert len(adapter.calls) == 0
@@ -314,7 +326,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.AUTO_MERGE_ARMED
         assert len(adapter.comments) == 1
         comment = adapter.comments[0]
         assert comment["pr_number"] == 303
@@ -327,8 +339,12 @@ class TestPrLifecycleMergeEffectGoldenChain:
         class _CommentFailingAdapter:
             async def merge_pr(
                 self, repo: str, pr_number: int, use_merge_queue: bool
-            ) -> str:
-                return f"auto-merge enabled for {repo}#{pr_number}"
+            ) -> ModelPrMergeReceipt:
+                return ModelPrMergeReceipt(
+                    node_id=f"PR_{pr_number}",
+                    action=EnumPrMergeAction.AUTO_MERGE_ARMED,
+                    detail=f"auto-merge enabled for {repo}#{pr_number}",
+                )
 
             async def post_pr_comment(
                 self, repo: str, pr_number: int, body: str
@@ -340,7 +356,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.AUTO_MERGE_ARMED
         assert result.error is None
 
     async def test_ticket_id_optional(self) -> None:
@@ -351,7 +367,7 @@ class TestPrLifecycleMergeEffectGoldenChain:
 
         result = await handler.handle(command)
 
-        assert result.merged is True
+        assert result.action is EnumPrMergeAction.AUTO_MERGE_ARMED
 
 
 @pytest.mark.unit
@@ -386,7 +402,7 @@ class TestPrLifecycleMergeEffectEventBus:
                 "correlation_id": str(result.correlation_id),
                 "pr_number": result.pr_number,
                 "repo": result.repo,
-                "merged": result.merged,
+                "action": result.action.value,
                 "merge_action": result.merge_action,
             }
             merge_events.append(event)
@@ -410,7 +426,7 @@ class TestPrLifecycleMergeEffectEventBus:
         )
 
         assert len(merge_events) == 1
-        assert merge_events[0]["merged"] is True
+        assert merge_events[0]["action"] == "auto_merge_armed"
         assert merge_events[0]["pr_number"] == 777
 
         history = await event_bus.get_event_history(

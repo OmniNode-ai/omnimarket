@@ -1,0 +1,23 @@
+name: node_pr_sweep_conclusion_compute
+version: "1.0.0"
+description: "Pure compute that says which changes of a merge round were confirmed as landed"
+pack: pr_lifecycle
+node_role: compute
+display_name: "PR Sweep Conclusion"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_pr_sweep_conclusion_compute: "omnimarket.nodes.node_pr_sweep_conclusion_compute"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "pr-lifecycle"]

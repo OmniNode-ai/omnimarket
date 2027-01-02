@@ -31,7 +31,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecyc
     ModelPrLifecycleStartCommand,
 )
 
-from .container.container_inmemory import bind_event_bus
+from .plugin import bind_run_ports
 
 EVENT_TYPE_PR_LIFECYCLE_START = "omnimarket.pr-lifecycle-orchestrator-start"
 
@@ -48,10 +48,9 @@ def _parse_command(input_json: str) -> ModelPrLifecycleStartCommand:
 
 
 async def _run(command: ModelPrLifecycleStartCommand) -> ModelPrLifecycleResult:
-    bus = bind_event_bus()
-    await bus.start()
+    bus, container = await bind_run_ports()
     handler = HandlerPrLifecycleOrchestrator(
-        event_bus=cast(ProtocolEventBusPublisher, bus)
+        event_bus=cast(ProtocolEventBusPublisher, bus), container=container
     )
     return await handler.handle(command)
 

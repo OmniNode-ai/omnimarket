@@ -31,6 +31,9 @@ import pytest
 from omnimarket.nodes.node_pr_arm_gate_compute.models.model_arm_gate_policy import (
     EnumArmActionMode,
 )
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_result import (
+    ModelPrMergeResult,
+)
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     ChangedFilesUnavailableError,
     HandlerPrLifecycleOrchestrator,
@@ -44,7 +47,6 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     EnumReducerIntent,
     FixResult,
     InventoryResult,
-    MergeResult,
     PrRecord,
     PrTriageResult,
     ReducerIntent,
@@ -55,6 +57,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.verify_target_mapping impor
     EnumVerificationOutcome,
     EnumVerificationTarget,
 )
+from tests.helpers.pr_merge_round import LandedReads, answered_merge, sweep_container
 
 _REPO = "OmniNode-ai/omnimarket"
 
@@ -136,9 +139,9 @@ class _MockMerge:
     def __init__(self) -> None:
         self.merged_pr_numbers: list[int] = []
 
-    async def handle(self, command: Any) -> MergeResult:
+    async def handle(self, command: Any) -> ModelPrMergeResult:
         self.merged_pr_numbers.append(int(command.pr_number))
-        return MergeResult(prs_merged=1, prs_failed=0)
+        return answered_merge(command)
 
 
 class _MockFix:
@@ -224,6 +227,7 @@ def _make_orch(
         fix=_MockFix(),
         event_bus=_RecordingBus(),
         pr_evidence_readback=_VerifiedPrEvidenceReadback(),
+        container=sweep_container(LandedReads()),
     )
 
 
@@ -477,6 +481,7 @@ async def test_gh_error_fetching_changed_files_blocks_code_pr() -> None:
         merge=merge,
         fix=_MockFix(),
         event_bus=_RecordingBus(),
+        container=sweep_container(),
     )
 
     result = await orch.handle(

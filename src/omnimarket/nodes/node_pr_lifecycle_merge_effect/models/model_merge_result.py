@@ -15,6 +15,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
+
 
 class ModelPrMergeResult(BaseModel):
     """Result from the pr_lifecycle merge effect."""
@@ -24,8 +26,11 @@ class ModelPrMergeResult(BaseModel):
     correlation_id: UUID = Field(..., description="Merge run correlation ID.")
     pr_number: int = Field(..., description="PR number that was merged.")
     repo: str = Field(..., description="GitHub repo slug (owner/repo).")
-    merged: bool = Field(
-        ..., description="Whether the merge was executed (or would be in dry_run)."
+    action: EnumPrMergeAction = Field(
+        ..., description="What the merge step did with this change."
+    )
+    node_id: str | None = Field(
+        default=None, description="GitHub node id of the change, when it was read."
     )
     merge_action: str = Field(
         ..., description="Human-readable description of the merge action taken."

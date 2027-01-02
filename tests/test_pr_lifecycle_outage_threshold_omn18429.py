@@ -48,6 +48,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     ReducerIntent,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import LandedReads, sweep_container
 from tests.test_golden_chain_pr_lifecycle_orchestrator import (
     MockFix,
     MockInventory,
@@ -81,6 +82,7 @@ def _green() -> tuple[PrRecord, TriageRecord, ReducerIntent]:
             review_status="approved",
             is_draft=False,
             merge_state_status="CLEAN",
+            base_ref="main",
         ),
         TriageRecord(pr_number=_GREEN_PR, repo=_REPO, category=EnumPrCategory.GREEN),
         ReducerIntent(pr_number=_GREEN_PR, repo=_REPO, intent=EnumReducerIntent.MERGE),
@@ -153,6 +155,7 @@ async def _run(
         event_bus=cast(ProtocolEventBusPublisher, raw_bus),
         pr_evidence_readback=_LandedStampReadback(),
         outage_recovery_probe=None,
+        container=sweep_container(LandedReads()),
     )
     command = _make_command(
         action_mode=EnumArmActionMode.ENFORCE,
