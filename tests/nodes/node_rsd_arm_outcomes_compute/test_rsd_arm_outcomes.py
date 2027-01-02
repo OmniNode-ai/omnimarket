@@ -411,6 +411,39 @@ def test_blocked_outcomes_name_their_missing_item() -> None:
     )
 
 
+def test_closing_cause_reading_is_carried_on_the_blocked_outcome() -> None:
+    long_cause = "lab placement refused " + "x" * 200
+    cells = {
+        "OMN-28006": " | blocker=Lab placement refused; next: rerun the unit",
+        "OMN-28007": " | blocker=lab placement refused | reason=the head is stale",
+        "OMN-28008": " | next=rerun the unit",
+        "OMN-28009": f" | reason={long_cause}",
+    }
+    rows: list[str] = []
+    for ticket, extra in cells.items():
+        rows += _lane(
+            ticket, D1, 1.0, "rsd", "blocked", None, extra=extra, text="free words"
+        )
+    blocked = _arm(
+        _handler().handle(_request(rows, None, None)), EnumRsdArm.RSD
+    ).blocked
+    assert sorted(
+        (b.ticket, b.missing_item, b.cause_label, b.source_cell, b.cause_state.value)
+        for b in blocked
+    ) == [
+        (
+            "OMN-28006",
+            "Lab placement refused",
+            "lab placement refused",
+            "blocker",
+            "named",
+        ),
+        ("OMN-28007", "ambiguous: cannot tell", "", "", "ambiguous"),
+        ("OMN-28008", "cannot tell", "", "", "cannot-tell"),
+        ("OMN-28009", long_cause[:160], long_cause, "reason", "named"),
+    ]
+
+
 def test_merges_reds_median_time_and_spend_come_from_their_sources() -> None:
     result = _result()
     rsd, control = _arm(result, EnumRsdArm.RSD), _arm(result, EnumRsdArm.CONTROL)

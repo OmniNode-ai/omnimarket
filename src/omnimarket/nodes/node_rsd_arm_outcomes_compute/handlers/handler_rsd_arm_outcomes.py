@@ -19,13 +19,18 @@ from __future__ import annotations
 import re
 import statistics
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.handlers.ledger_row_grammar import parse_row
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
     decide_closing_row,
+)
+from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_closing_cause import (
+    EnumClosingCauseState,
+    ModelClosingCause,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes import (
     EnumClosingRefusal,
@@ -98,12 +103,166 @@ class _Row(BaseModel):
         str, ...
     ] = ()  # read in row order before the cells become a map, so a repeated name is kept
     line: int = 0  # 1-based place in the lines read
+    cause: ModelClosingCause | None = (
+        None  # TERMINAL rows only, read from the ordered cells
+    )
 
     def tickets(self) -> tuple[str, ...]:
         raw = self.cells.get("tickets") or self.cells.get("ticket", "")
         return tuple(
             t for t in (c.strip() for c in raw.split(",")) if _TICKET_RE.fullmatch(t)
         )
+
+
+# In the order that names the source cell when several hold the same cause.
+_CAUSE_CELLS = ("blocker", "cause", "reason")
+# The spellings a cell uses to say it holds nothing, as the lane result sweep reads them.
+_EMPTY = frozenset({"", "none", "-", "n/a", "null"})
+_STATUS_WORDS = frozenset(
+    {
+        "blocked",
+        "failed",
+        "partial",
+        "done",
+        "unknown",
+        "partial-unstated",
+        "blocked-unstated",
+    }
+)
+# A clause that opens with one of these is an instruction, unless it goes on to say what failed.
+_VERBS = (
+    "run|rerun|re-run|read|re-read|confirm|apply|open|wait|install|get|decide|add|send|rebase|retry|verify|ask|write|"
+    "finish|prove|measure|update"
+)
+# These also open a cause ("merge conflict", "commit hook refused"), so they are an instruction only before an object.
+_NOUN_VERBS = (
+    "arm|build|check|commit|deploy|dispatch|file|fix|hand|land|merge|post|publish|push|repair|replay|restart|trigger|"
+    "flip|mark|set|close|reopen|remove|change|move|bump|switch|start|stop|enable|declare|register|provide|create|clear|"
+    "resolve|give|place|grant"
+)
+_OBJECT = r"(?:the|a|an|this|that|these|those|it|its|them|and|both|all|each|again|(?:PR\s+)?[\w./-]*#\d+)"
+# A commit id named as the thing to act on. Only what reads on as a step may follow it, so that "commit <id> is not
+# pushed" stays a cause.
+_COMMIT = (
+    r"(?:(?:head|commit|sha|revision|branch)\s+)?`?(?=[0-9a-f]*\d)[0-9a-f]{7,40}`?"
+    r"(?=$|\s*[,(]|\s+(?:to|from|and|then)(?![\w-]))"
+)
+_PREPOSITION = r"(?:for|on|to|until|whether|if|that|against|before|after)"
+# The words by which a clause that opens with a verb says it is a cause after all ("read timed out"). They count only
+# in the clause's opening words: further on they belong to what the instruction is about.
+_FAILURE_RE = re.compile(
+    r"(?<![\w-])(?:refus\w*|fail\w*|conflict\w*|error\w*|timed out|timeout|red|stale|unset|unread|missing|denied|reject\w*|"
+    r"violat\w*|answered|blocked|cannot|could not|exit \d+)\b",
+    re.IGNORECASE,
+)
+_OPENING_WORDS = 6
+_OPENING_END_RE = re.compile(r"[,(:]|\s(?:once|when|and)\s")
+_RUN_ID_RE = re.compile(r"^run \d{2,}\b", re.IGNORECASE)
+_NEXT_OPENING_RE = re.compile(
+    r"^(?:(?:next|then|to (?:unblock|clear|fix|land|finish|resolve|proceed|continue)|someone|(?:the )?launching host|"
+    r"wants|after|once|left:)(?![\w-])"
+    r"|(?:it|this) (?:needs|should|must|has to)\b"
+    r"|(?:the )?next (?:lane|step|writer|reader|worker|move|action)\b"
+    r"|(?:the )?(?:operator|orchestrator|owner) (?:places|gives|decides|runs|adds|grants|sets|must|should|needs to|has to)\b"
+    rf"|(?:{_VERBS}|{_NOUN_VERBS})\s+{_OBJECT}(?=[\s,]|$)"
+    rf"|(?!commit\s)(?:{_NOUN_VERBS})\s+{_COMMIT}"
+    rf"|(?:move|bump|switch|set|change)(?:\s+[\w.-]+){{1,4}}?\s+to\s+{_COMMIT}"
+    rf"|hand (?:off|over)\s+{_OBJECT}(?=[\s,]|$)"
+    r"|check (?:whether|if)(?![\w-]))",
+    re.IGNORECASE,
+)
+_VERB_OPENING_RE = re.compile(rf"^(?:{_VERBS})(?=\s|$)", re.IGNORECASE)
+_VERB_PREPOSITION_RE = re.compile(
+    rf"^(?:{_VERBS})\s+{_PREPOSITION}(?=\s|$)", re.IGNORECASE
+)
+_INLINE_NEXT_RE = re.compile(
+    rf"(?:\bnext(?:[ -]step)?\s*[:=]|[,(]\s*next step\b|[,(:]\s*to unblock\b|"
+    rf"(?:,|\()\s*(?:and\s+)?then\s+(?:{_VERBS}|{_NOUN_VERBS})(?=\s|$))",
+    re.IGNORECASE,
+)
+# Other objects a step names. A failure word in the opening words keeps such a clause as a cause.
+_STEP_OBJECT_RE = re.compile(
+    rf"^(?:{_NOUN_VERBS})"
+    r"(?:\s+(?:(?:branch\s+)?`|origin/|one (?:of|request)(?![\w-])|AC\d|points? \d|line \d|who |or (?=[a-z]))"
+    rf"|(?:\s*\([^)]*\))?,\s*(?:{_NOUN_VERBS})(?![\w-]))",
+    re.IGNORECASE,
+)
+_CLAUSE_RE = re.compile(r";|(?<=\w[\w)`])\.\s+|\s+(?:—|--)\s+")
+_TRAILING = " .,;:!—-"
+# What is left open in front of a next step that was cut off.
+_OPENERS = _TRAILING + "(["
+
+
+def _is_next_step(clause: str) -> bool:
+    if _NEXT_OPENING_RE.match(clause) or _VERB_PREPOSITION_RE.match(clause):
+        return True
+    if _STEP_OBJECT_RE.match(clause):
+        opening = clause.split()[:_OPENING_WORDS]
+    elif _VERB_OPENING_RE.match(clause) and not _RUN_ID_RE.match(clause):
+        opening = _OPENING_END_RE.split(clause, maxsplit=1)[0].split()[:_OPENING_WORDS]
+    else:
+        return False
+    return not _FAILURE_RE.search(" ".join(opening))
+
+
+def _cause_of(value: str) -> str:
+    """The words of ``value`` that name a cause: what stands before the first next step, or nothing."""
+    text = " ".join(value.split())
+    if text.casefold() in _EMPTY:
+        return ""
+    inline = _INLINE_NEXT_RE.search(text)
+    if inline is not None:
+        text = text[: inline.start()].rstrip(_OPENERS)
+    clauses: list[str] = []
+    for raw in _CLAUSE_RE.split(text):
+        clause = raw.strip(_TRAILING)
+        if not clause:
+            continue
+        if _is_next_step(clause):
+            break
+        clauses.append(clause)
+    cause = "; ".join(clauses)
+    return "" if cause.casefold() in _STATUS_WORDS else cause
+
+
+def _named(
+    cell: str, cause: str, normalise: Callable[[str], str] | None
+) -> ModelClosingCause:
+    """The reading of one cause, its label normalised by the lane result sweep's normaliser when the caller hands it in."""
+    text = cause if normalise is None else normalise(cause)
+    label = " ".join(text.casefold().split()).rstrip(_TRAILING)
+    return ModelClosingCause(
+        state=EnumClosingCauseState.NAMED,
+        label=label,
+        source_cell=cell,
+        cause=cause,
+        repair_key=label,
+    )
+
+
+def read_closing_cause(
+    row: str, normalise: Callable[[str], str] | None = None
+) -> ModelClosingCause:
+    """The cause one closing row names, the cell it was read from, or that it cannot be told (OMN-28587).
+
+    Only the ``blocker``, ``cause`` and ``reason`` cells name a cause. No other cell and no free text is read, so a job's
+    name, actor, host or route cannot change the label. Words about the next step are cut off, and two different causes
+    give no label at all. It reads one row and starts no repair.
+    """
+    parsed = parse_row(row.strip())
+    found: list[ModelClosingCause] = []
+    if parsed is not None:
+        # The ordered cells, not the field map: a cell name that stands twice keeps both values.
+        cells = [c.partition("=") for c in parsed.cells]
+        for name in _CAUSE_CELLS:
+            for key, equals, value in cells:
+                if equals and key.strip() == name and (cause := _cause_of(value)):
+                    found.append(_named(name, cause, normalise))
+    if not found:
+        return ModelClosingCause(state=EnumClosingCauseState.CANNOT_TELL)
+    if len({reading.label for reading in found}) > 1:
+        return ModelClosingCause(state=EnumClosingCauseState.AMBIGUOUS)
+    return found[0]
 
 
 def parse_rows(lines: Iterable[str]) -> tuple[_Row, ...]:
@@ -143,6 +302,9 @@ def parse_rows(lines: Iterable[str]) -> tuple[_Row, ...]:
                 text=text,
                 claim_names=tuple(names),
                 line=number,
+                cause=read_closing_cause(line)
+                if match.group(2) == "TERMINAL"
+                else None,
             )
         )
     return tuple(sorted(rows, key=lambda r: r.at))
@@ -665,12 +827,22 @@ class HandlerRsdArmOutcomes:
                     found[owner].rsd_checks.append(row.cells["rsd-check"])
                 found[owner].lane_hours += max(0.0, _hours(row.at - rows[claim].at))
                 if row.cells.get("outcome") == "blocked":
-                    missing = row.cells.get("blocker") or row.text
+                    reading = row.cause or ModelClosingCause(
+                        state=EnumClosingCauseState.CANNOT_TELL
+                    )
+                    unnamed = (
+                        "ambiguous: cannot tell"
+                        if reading.state is EnumClosingCauseState.AMBIGUOUS
+                        else "cannot tell"
+                    )
                     found[owner].blocked.append(
                         ModelBlockedOutcome(
                             ticket=owner,
                             lane=_lane_of(row),
-                            missing_item=missing[:160],
+                            missing_item=(reading.cause or unnamed)[:160],
+                            cause_label=reading.label,
+                            source_cell=reading.source_cell,
+                            cause_state=reading.state,
                         )
                     )
             if (

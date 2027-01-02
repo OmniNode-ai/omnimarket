@@ -14,6 +14,10 @@ from enum import StrEnum
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_closing_cause import (
+    EnumClosingCauseState,
+)
+
 
 class EnumRsdArm(StrEnum):
     """The groups a ticket falls into. ``baseline`` is the current process before the adoption; ``unassigned`` is a ticket first
@@ -157,6 +161,9 @@ class ModelBlockedOutcome(BaseModel):
     ticket: str
     lane: str
     missing_item: str
+    cause_label: str = ""
+    source_cell: str = ""
+    cause_state: EnumClosingCauseState = EnumClosingCauseState.CANNOT_TELL
 
 
 class ModelArmReport(BaseModel):
