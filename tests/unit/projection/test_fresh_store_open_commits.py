@@ -66,6 +66,23 @@ def test_fresh_store_open_commits_at_most_a_few_transactions(tmp_path: Path) -> 
 
 
 @pytest.mark.unit
+def test_fresh_store_keeps_the_journal_mode_the_commit_count_needs(
+    tmp_path: Path,
+) -> None:
+    """A write-ahead log does not move the change counter per commit.
+
+    Under one, the bound above would pass whatever the store committed.
+    """
+    db_path = tmp_path / "delegation.sqlite"
+
+    with closing(SqliteDatabaseAdapter(db_path)._connect()) as conn:
+        journal_mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0])
+
+    assert journal_mode != "wal"
+    assert _change_counter(db_path) >= 1, "the counter must have seen the open"
+
+
+@pytest.mark.unit
 def test_second_open_of_a_migrated_store_commits_nothing(tmp_path: Path) -> None:
     db_path = tmp_path / "delegation.sqlite"
     SqliteDatabaseAdapter(db_path)._connect().close()

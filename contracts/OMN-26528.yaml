@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26528
 title: _apply_store_steps runs its store steps in one transaction so the unreachable-endpoint test is stable in CI
 summary: The first open of a fresh evidence store commits its tables and its one-time store steps in a few write transactions instead of one commit per step, so the store open no longer grows with the disk sync latency of the runner.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +36,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/projection/test_fresh_store_open_commits.py -q --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26528-ac1-counter
+  description: 'AC1: the commit count is read from a store whose change counter moves with each commit; the test fails when the store is opened under a write-ahead log, where the bound would pass without counting.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/projection/test_fresh_store_open_commits.py::test_fresh_store_keeps_the_journal_mode_the_commit_count_needs -q --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26528-ac2
   description: 'AC2: the pending steps commit together and the recheck holds; the partly recorded store case applies only the two missing steps in one commit and a second open commits nothing.'
@@ -79,10 +90,10 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_cli_hang_omn13597.py tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_evidence.py tests/unit/nodes/node_delegate_skill_orchestrator/test_evidence_db_resolution_omn14015.py tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_child_boot_budget_omn14883.py -q --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26528-integration-proof
-  description: the unreachable-endpoint test runs under injected fsync latency of 10 ms on a lab host at the pushed head; hosted CI cannot inject latency, so only the local Done gate runs this unbound check
+  description: the unreachable-endpoint test runs under 10 ms of latency injected into fsync and fdatasync on a lab host at the pushed head; hosted CI cannot inject latency, so only the local Done gate runs this unbound check
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26528 --kind test -- strace -f -e trace=fsync -e inject=fsync:delay_enter=10ms uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_cli_hang_omn13597.py -q --no-cov
+    check_value: env PYTHONDONTWRITEBYTECODE=1 strace -f -e trace=fsync,fdatasync -e inject=fsync,fdatasync:delay_enter=10ms uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_cli_hang_omn13597.py -q --no-cov
     cwd: .
