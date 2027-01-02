@@ -14,15 +14,25 @@ against it.
 
 from __future__ import annotations
 
+import io
 import json
+import socket
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import SecretStr
 
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.nodes.node_claude_token_pool_effect import (
+    runtime_claude_token_pool as cli,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.handlers import (
+    handler_claude_token_pool,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_token_pool import (
     POOL_FILE_NAME,
     HandlerClaudeTokenPool,
@@ -41,6 +51,9 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_ro
     ModelRotationMark,
     ModelRotationMarksRead,
     ModelRotationOverlay,
+)
+from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
+    contract_config,
 )
 
 pytestmark = pytest.mark.unit
@@ -292,7 +305,7 @@ def test_a_host_in_the_overlay_reads_its_own_pool_and_never_the_source(
     assert result.marks_source_host is None
     assert result.marks_age_seconds is None
     own = rig.pool.handle(ModelClaudeTokenPoolRequest(operation="status", dry_run=True))
-    assert result.status_line == own.status_line
+    assert result.status_line == f"{own.status_line} limited_labels=acct-a"
 
 
 def test_named_break_the_old_local_pool_answer_names_the_stale_revoke(
@@ -327,3 +340,125 @@ def test_the_marks_source_host_answers_to_the_address_the_overlay_dials_it_by(
     )
     assert result.basis == "local_pool"
     assert rig.source.calls == 0
+
+
+#: Where the root resolver's contract declares the overlay clone sits, beside the registry root.
+DECLARED_PLACE = (
+    Path(contract_config()["canonical_clone_relpaths"][0])
+    / "node_claude_token_pool_effect"
+)
+#: A host the overlay declares, as the lab host the start probe runs on is.
+DECLARED_HOST = HOSTS[1]
+
+
+def _non_login_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, overlay_there: bool
+) -> Path:
+    """The start probe's shell on a declared lab host: the dispatch venv's interpreter and no overlay variable.
+
+    The overlay clone beside the registry root holding that venv carries the overlay when ``overlay_there``.
+    """
+    registry = tmp_path / "registry"
+    monkeypatch.setattr(sys, "prefix", str(registry / ".onex-dispatch-venv"))
+    monkeypatch.setattr(socket, "gethostname", lambda: DECLARED_HOST)
+    for name in (
+        "ONEX_SKILL_OVERLAY_ROOTS",
+        "OMNI_HOME",
+        "OMNIBASE_PATH",
+        "ONEX_SETTINGS_STORE_KIND",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ONEX_WORKSPACE_CONFIG_ROOT", str(tmp_path))
+    # the pool file sits beside the store's database, so each test needs a directory of its own
+    monkeypatch.setattr(
+        "omnimarket.inference.local_byok_credential_adapter.default_evidence_db_path",
+        lambda: tmp_path / "store" / "delegation.sqlite",
+    )
+    monkeypatch.setattr(
+        handler_claude_token_pool,
+        "STATUS_MIRROR",
+        tmp_path / ".cache" / "omni" / "claude-token-pool.json",
+    )
+    if overlay_there:
+        place = registry.parent / DECLARED_PLACE
+        place.mkdir(parents=True)
+        (place / "overlay.yaml").write_text(
+            yaml.safe_dump(overlay().model_dump(mode="json")), encoding="utf-8"
+        )
+    return registry
+
+
+def _add_labels(monkeypatch: pytest.MonkeyPatch) -> None:
+    for label in LABELS:
+        monkeypatch.setattr("sys.stdin", io.StringIO(fake_token(label)))
+        assert cli.main(["add", "--label", label]) == 0
+
+
+def test_status_without_the_overlay_variable_reads_the_declared_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _non_login_shell(tmp_path, monkeypatch, overlay_there=True)
+    _add_labels(monkeypatch)
+    assert cli.main(["mark-limited", "--label", "acct-a", "--seconds", "86400"]) == 0
+    capsys.readouterr()
+    assert cli.main(["status"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert line.startswith(f"claude-pool host={DECLARED_HOST} tokens=4 limited=1 "), (
+        line
+    )
+    assert line.endswith(" limited_labels=acct-a"), line
+
+
+def test_status_without_the_variable_or_a_declared_overlay_is_unsynced(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _non_login_shell(tmp_path, monkeypatch, overlay_there=False)
+    _add_labels(monkeypatch)
+    assert cli.main(["mark-limited", "--label", "acct-a", "--seconds", "86400"]) == 0
+    capsys.readouterr()
+    assert cli.main(["status"]) == cli.EXIT_EMPTY
+    line = capsys.readouterr().out
+    assert "UNSYNCED" in line
+    assert "overlay unreadable on this host" in line
+    assert "acct-a" not in line
+
+
+def test_status_with_every_label_out_never_reads_as_a_pool_with_a_free_label(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _non_login_shell(tmp_path, monkeypatch, overlay_there=True)
+    _add_labels(monkeypatch)
+    for label in LABELS[:-1]:
+        assert cli.main(["mark-limited", "--label", label, "--seconds", "86400"]) == 0
+    assert cli.main(["mark-revoked", "--label", LABELS[-1]]) == cli.EXIT_ALL_LIMITED
+    capsys.readouterr()
+    assert cli.main(["status"]) == 0
+    line = capsys.readouterr().out.strip()
+    # the start probe takes a line that begins "claude-pool " as a pool it may draw from
+    assert line.startswith(f"ALARM claude-pool host={DECLARED_HOST} "), line
+    assert "every token limited or revoked" in line
+    assert f"revoked={LABELS[-1]}" in line
+    assert line.endswith(f" limited_labels={','.join(LABELS[:-1])}"), line
+
+
+def test_a_broken_overlay_under_the_variable_is_not_replaced_by_the_declared_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _non_login_shell(tmp_path, monkeypatch, overlay_there=True)
+    broken = tmp_path / "broken" / "node_claude_token_pool_effect"
+    broken.mkdir(parents=True)
+    (broken / "overlay.yaml").write_text("hosts: nothing\n", encoding="utf-8")
+    _add_labels(monkeypatch)
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "broken"))
+    capsys.readouterr()
+    assert cli.main(["status"]) == cli.EXIT_EMPTY
+    assert "UNSYNCED" in capsys.readouterr().out

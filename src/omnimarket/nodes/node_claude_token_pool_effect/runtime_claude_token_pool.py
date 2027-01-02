@@ -168,10 +168,12 @@ def load_overlay() -> ModelRotationOverlay:
     return load_structured_overlay(NODE_NAME, ModelRotationOverlay)
 
 
-def read_overlay() -> ModelRotationOverlay | None:
+def read_overlay(
+    environ: Mapping[str, str] | None = None,
+) -> ModelRotationOverlay | None:
     """The deployed overlay, or ``None`` when this host cannot read one (absent, refused by the model, unreadable)."""
     try:
-        return load_overlay()
+        return load_structured_overlay(NODE_NAME, ModelRotationOverlay, environ=environ)
     except (NodeOverlayError, ValidationError, OSError):
         return None
 
@@ -215,11 +217,10 @@ def login_board_for(
 ) -> ProtocolLoginBoard:
     """The login board kept beside the marks source's mirror, written and read from every other host on the source host."""
     source = overlay.marks_source
-    address = (source.ssh_target or "").split(".", 1)[0]
     return DirectoryLoginBoard(
         home=home,
         directory=str(Path(source.mirror_path).parent / LOGIN_BOARD_NAME),
-        ssh_target=None if host in (source.host, address) else source.ssh_target,
+        ssh_target=HandlerClaudeTokenPoolStatusView.dial_target(host, source),
     )
 
 
@@ -277,17 +278,20 @@ def run_status(
     host: str | None = None,
     *,
     overlay: ModelRotationOverlay | None = None,
-    overlay_read: bool | None = None,
     home: Path | None = None,
     pool: HandlerClaudeTokenPool | None = None,
     login_board: ProtocolLoginBoard | None = None,
 ) -> ModelPoolStatusViewResult:
     """The pool status of ``host`` with the production ports: its pool, the overlay's marks source over ssh or in place."""
     declared = overlay if overlay is not None else read_overlay()
+    if declared is None and find_node_overlay(NODE_NAME) is None:
+        # a non-login shell names no overlay: ask at the registry root the command runs from
+        declared = read_overlay(
+            HandlerClaudeTokenPoolStatusView.declared_place_environ(Path(sys.prefix))
+        )
     name = host or socket.gethostname().split(".")[0]
     claude_pool = pool or HandlerClaudeTokenPool(host=name)
     source = declared.marks_source if declared is not None else None
-    source_address = (source.ssh_target or "").split(".", 1)[0] if source else ""
     handler = HandlerClaudeTokenPoolStatusView(
         pool=claude_pool,
         overlay=declared,
@@ -295,8 +299,8 @@ def run_status(
             home=home or Path.home(),
             mirror_path=source.mirror_path if source is not None else "",
             ssh_target=None
-            if source is None or name in (source.host, source_address)
-            else source.ssh_target,
+            if source is None
+            else HandlerClaudeTokenPoolStatusView.dial_target(name, source),
         ),
         local_copy_written_at=claude_pool.written_at,
         login_board=login_board
