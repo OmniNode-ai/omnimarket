@@ -299,10 +299,11 @@ def test_protocol_b_dispatch_is_byte_identical_to_direct_read() -> None:
 @pytest.mark.unit
 def test_protocol_b_no_read_function_calls_another() -> None:
     """Static proof: no read_* function references another read_* by name."""
-    # The merged_pr read lives in its own handler file (OMN-28603).
+    # The merged_pr (OMN-28603) and open_pr_facts (OMN-19355) reads live in their own handler files.
     sources = (
         _NODE_DIR / "read_operations.py",
         _NODE_DIR / "handlers" / "handler_merged_pr_read.py",
+        _NODE_DIR / "handlers" / "handler_open_pr_facts.py",
     )
     read_defs = [
         node

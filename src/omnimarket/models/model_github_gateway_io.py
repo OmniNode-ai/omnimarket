@@ -206,7 +206,10 @@ class ModelGithubGatewayRequest(BaseModel):
         default=DEFAULT_LIST_LIMIT,
         ge=1,
         le=MAX_LIST_LIMIT,
-        description="Most items a list read returns; the node pages internally.",
+        description=(
+            "Most items a list read returns; the node pages internally. open_pr_facts "
+            "asked for MAX_LIST_LIMIT returns every open PR up to its paging guard."
+        ),
     )
     tail_bytes: int = Field(
         default=DEFAULT_LOG_TAIL_BYTES,

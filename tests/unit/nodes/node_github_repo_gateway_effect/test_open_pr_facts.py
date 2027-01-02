@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from omnimarket.models.model_github_gateway_io import MAX_LIST_LIMIT
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
 from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
     EnumGithubGatewayOperation,
@@ -122,6 +123,46 @@ def test_open_pr_facts_says_when_it_cut_at_the_limit() -> None:
     )
     assert [pr.number for pr in result.prs] == [12]
     assert result.truncated is True
+
+
+def _pages(count: int) -> list[JsonExchange]:
+    """``count`` open pull requests as GitHub serves them: 100 to a page, each page linking the next."""
+    first = f"{_BASE}/pulls?state=open&per_page=100"
+    numbers = list(range(count, 0, -1))
+    exchanges: list[JsonExchange] = []
+    for index, start in enumerate(range(0, count, 100)):
+        path = first if index == 0 else f"{first}&page={index + 1}"
+        more = start + 100 < count
+        exchanges.append(
+            JsonExchange(
+                get(path),
+                json_response(
+                    [
+                        _open_pr(n, body="", ref=f"a/omn-{n}", sha=_SHA_A)
+                        for n in numbers[start : start + 100]
+                    ],
+                    next_path=f"{first}&page={index + 2}" if more else None,
+                ),
+            )
+        )
+    return exchanges
+
+
+def test_open_pr_facts_lists_every_open_pr_to_a_caller_asking_for_the_most() -> None:
+    """A repository with more open pull requests than one list read's maximum is still listed whole (OMN-19355)."""
+    count = MAX_LIST_LIMIT + 71
+    result = _run(_request(limit=MAX_LIST_LIMIT), _pages(count))
+    assert len(result.prs) == count
+    assert result.truncated is False
+
+
+def test_open_pr_facts_still_says_cut_past_the_paging_guard() -> None:
+    transport = RecordedGatewayTransport(_pages(1001))
+    result = dispatch(_request(limit=MAX_LIST_LIMIT), transport)
+    assert isinstance(result, ModelOpenPrFactsResult)
+    assert len(result.prs) == 1000
+    assert result.truncated is True
+    assert len(transport.sent) == 10
 
 
 def test_open_pr_facts_bounds_the_marker_lines_it_keeps() -> None:

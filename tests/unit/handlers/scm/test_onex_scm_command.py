@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -435,6 +436,36 @@ def _run(args: list[str]) -> Result:
 def _answer(result: Result) -> dict[str, Any]:
     loaded: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
     return loaded
+
+
+class _WarningBus(FakeBus):
+    """A bus that logs the event bus's own start-up warning before it publishes, as a real one does."""
+
+    async def publish(
+        self, topic: str, key: bytes | None, value: bytes, headers: Any = None
+    ) -> None:
+        logging.getLogger(
+            "omnibase_infra.models.event_bus.model_consumer_parked_bound"
+        ).warning(
+            "consumer_idle_bound_unread overlay=%s -- every listener keeps "
+            "the poll-interval parked bound (OMN-19355)",
+            "runtime_consumer_idle_bound",
+        )
+        await super().publish(topic, key, value, headers)
+
+
+def test_a_warning_logged_during_the_call_is_not_in_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no log handler configured, as ``onex`` runs, the warning goes to stderr (OMN-19355)."""
+    for name in ("", "omnibase_infra", "omnibase_infra.models"):
+        monkeypatch.setattr(logging.getLogger(name), "handlers", [])
+    _install(monkeypatch, _WarningBus())
+    result = _run(["open-pr-facts", REPO])
+    assert result.exit_code == 0
+    assert "consumer_idle_bound_unread" in result.stderr  # the planted warning fired
+    (answer,) = result.stdout.strip().splitlines()
+    assert json.loads(answer)["result"]["truncated"] is False
 
 
 # -------------------------------------------------------------- the table
