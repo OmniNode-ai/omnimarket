@@ -53,6 +53,15 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC3
+  - id: dod-omn24537-ac3-bus-seams
+    description: Both seams cross a bus. This item runs the in-memory legs and the test that requires the ci step; the real broker legs run in that step, in the Customer Path Boundary job.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_seam_depends_on_overlay.py -q --no-cov -p no:cacheprovider -k "test_bus_ or redpanda_step"
+        cwd: .
+    binds_ac:
+      - AC3
   - id: dod-omn24537-ac4-hosted-proxy
     description: Hosted proxy for the integrated criterion, whose reading is the dev runtime log count on 2026-11-19; here the gate refuses the scheduled node whose overlay row is absent, the source of the per-day error lines.
     source: manual

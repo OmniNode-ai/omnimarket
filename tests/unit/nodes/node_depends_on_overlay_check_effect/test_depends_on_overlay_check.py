@@ -4,8 +4,8 @@
 
 The incident the control replays: the weekly coding test trigger (``node_eval_tracking_schedule_compute``) loads its overlay on
 the first runtime tick; merged before its overlay row existed, it raised ``NodeOverlayNotFoundError`` on every tick. The real
-contract of that node, with the dependency it now declares, must be refused when the overlay root has no row for it and
-passed when it has one.
+contract of that node, with the dependency added here, must be refused when the overlay root has no row for it and passed
+when it has one. The shipped contract does not declare that dependency yet, so the CI step does not judge this node.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ KIND = "overlay_key"
 
 
 def _real_contract() -> dict[str, Any]:
-    """The real contract of the weekly coding test trigger, with the overlay dependency it now declares."""
+    """The real contract of the weekly coding test trigger, plus the overlay dependency it does not declare yet."""
     path = Path(eval_tracking_package.__file__).parent / CONTRACT_FILE
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     document.setdefault("metadata", {})["declared_dependencies"] = [
