@@ -36,6 +36,7 @@ pending_required:
   # red summary's own, is a newer run of the summary's own workflow (OMN-19998). The run ids are the watcher record's
   # red_facts and pending_facts. The replacement CI Summary itself counts after its last split finishes.
   # A name that a second pull-request workflow also uses must not match.
+  # Where the watcher names each run's workflow, the pattern is not asked (OMN-27211).
   summed_checks: {"CI Summary": "^(Tests \\(Split |lint-group-|CI Summary$)", "lint": "^lint-group-"}
 input_model:
   name: "ModelPrTriageInput"

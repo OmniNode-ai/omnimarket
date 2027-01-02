@@ -13,6 +13,10 @@ run is a check the summary waits for (``pending_required.summed_checks``) still 
 summary's own. A time proves nothing: where ``CI Summary`` polls and ends at the first red gate, splits of the same run
 start after it. It holds for up to ``pending_required.bound_minutes``, set apart from the pending context's bound
 because a test split may run longer than an ordinary check should stay pending.
+
+Where the watcher names the runs' workflows (``run_workflows``, OMN-27211), a later run of the summary's own workflow at
+the head is the newer run, and then any check queued or running there holds the summary, whichever workflow posted it.
+The pattern is only for a run whose workflow is not named.
 """
 
 from __future__ import annotations
@@ -140,15 +144,21 @@ def reds_awaiting_newer_run(
 ) -> list[str]:
     """The required reds at ``head`` when each is a summary with a newer run going, else ``[]``.
 
-    A newer run is going when a check the summary waits for is running in a later workflow run than the summary's own
-    and is within the bound, a queued one with no start stamp aged from the summary's end. An unknown run on either side
-    is no newer run. A red that is not required neither holds nor frees the head. ``required`` None (unread) counts
-    every red."""
+    A newer run is going when a check is queued or running within the bound (a queued one with no start stamp aged from
+    the summary's end) and either a later run of the summary's own workflow is at the head, or, where a workflow name is
+    unread, that check is one the summary waits for in a later run than its own. An unknown run on either side is no
+    newer run. A red that is not required neither holds nor frees the head. ``required`` None (unread) counts every
+    red."""
     ended = {str(r[0]): r for r in ci.get("red_facts") or () if len(r) > 3}
     run_of = {
         str(r[0]): _run_number(r[1])
         for r in ci.get("pending_facts") or ()
         if len(r) > 1
+    }
+    workflow = {
+        _run_number(r[0]): str(r[1])
+        for r in ci.get("run_workflows") or ()
+        if len(r) > 1 and r[1]
     }
     needed = None if required is None else {str(n) for n in required}
     reds = [str(n) for n in ci.get("red") or () if needed is None or str(n) in needed]
@@ -166,7 +176,16 @@ def reds_awaiting_newer_run(
             now=now,
             bound_minutes=policy.bound_minutes,
         )
-        if not any(re.search(summed, n) and run_of.get(n, 0) > own for n in going):
+        mine = workflow.get(own)
+        if going and mine and any(r > own and w == mine for r, w in workflow.items()):
+            continue
+        if not any(
+            re.search(summed, n)
+            and run_of.get(n, 0) > own
+            # two named workflows were compared above; the pattern only stands in for an unread name
+            and not (mine and run_of[n] in workflow)
+            for n in going
+        ):
             return []
     return reds
 

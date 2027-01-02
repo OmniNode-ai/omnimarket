@@ -2,12 +2,13 @@ schema_version: 1.0.0
 ticket_id: OMN-27211
 title: "The landing controller sends a fix worker only when there is something to fix: required checks finished and read at the current head"
 summary: "The triage node's pending-required operation names a head's required summary reds as still being decided while a newer run of their own workflow is going, so the controller sends no fix worker to a change whose only reds are leftovers of an older run."
-delivers: [AC13]
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn27211-draft-time-summary:
     dod-omn27211-summary-of-an-older-run:
     - label: AC6
       criterion_hash: "sha256:41ab2d1526e2a3e27a4d5ed78c537d3a78850fa5268383dcf107ff3b70387a19"
@@ -39,6 +40,11 @@ requirements:
     acceptance:
       - id: AC13
         statement: "AC13: isolated: the merge floor count leaves out an open change whose author is not a declared account, one the watcher does not mark as a bot included -- falsifier: uv run pytest tests/nodes/node_throughput_tick_decision_compute/test_golden_chain_throughput_tick_decision_compute.py -k outside_account fails at the merge base and passes on the change"
+  - id: req-omn27211-draft-time-summary
+    statement: A head whose only red is a draft run's summary gets no fix worker while any check at the head is queued or running and a later run of the summary's workflow is there.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a red head whose only red names are the summary of a draft-time run gets no fix worker while any check at that head is queued or running -- falsifier: uv run pytest tests/test_landing_dispatch_ci_wait.py -k draft_time"
 evidence_requirements:
   - kind: tests
     description: The floor count tests pass at the pushed head.
@@ -115,4 +121,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27211-draft-time-summary
+    description: "AC5: a draft run's summary is held while any check is queued or running, one job of the newer run or a check of another workflow, once a later run of the summary's workflow is at the head; a real required red beside it and a red summary of the only run are not. Workflow names are the watcher record's run_workflows. This does not assert that the running watcher writes that field or that the landing controller has this revision."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_landing_dispatch_ci_wait.py -k draft_time -q --no-cov -n 0 -p no:randomly
         cwd: .
