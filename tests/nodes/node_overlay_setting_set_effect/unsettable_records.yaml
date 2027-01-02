@@ -213,9 +213,6 @@ records:
   - record: node_contract_topic_reader_compute
     read_by: nodes/node_contract_topic_reader_compute/overlay.py
     decides: no-row-yet
-  - record: node_delegated_code_edit_orchestrator
-    read_by: handlers/code_edit_loop_overlay.py
-    decides: no-row-yet
   - record: node_delegated_code_edit_orchestrator_ports
     read_by: handlers/code_edit_ports_from_overlay.py
     decides: no-row-yet

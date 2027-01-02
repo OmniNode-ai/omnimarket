@@ -83,15 +83,13 @@ def _resolve(
     task_class: str,
     loaded: _LoadedOverlay | None,
 ) -> ModelResolvedExecutionBudget:
-    try:
-        base = authority.execution_budgets[task_class]
-    except KeyError as exc:
-        raise ValueError(
-            f"no declared execution budget for task class: {task_class}"
-        ) from exc
+    base = authority.execution_budgets.get(task_class)
+    if base is None:
+        raise ValueError(f"no declared execution budget for task class: {task_class}")
     override = None if loaded is None else loaded[1].execution_budgets.get(task_class)
-    merged = base.model_dump()
     source = f"{_CONTRACT_SOURCE}#execution_budgets.{task_class}"
+    stored = stored_delegate_skill_time_budget()
+    merged = base.model_dump()
     origin = "contract"
     if loaded is not None and override is not None:
         merged.update(override.model_dump(exclude_none=True))
@@ -99,7 +97,6 @@ def _resolve(
         origin = f"execution budget overlay {loaded[0]}"
     # OMN-28167: a stored time budget sets the execution window, unless the
     # site overlay names this class's ceiling itself.
-    stored = stored_delegate_skill_time_budget()
     if stored is not None and (
         override is None or override.task_class_timeout_ceiling_seconds is None
     ):
@@ -116,7 +113,9 @@ def _resolve(
         raise NodeOverlayError(
             f"{origin} sets an invalid budget for {task_class}: {exc}"
         ) from None
-    return ModelResolvedExecutionBudget(budget=budget, source=source)
+    return ModelResolvedExecutionBudget(
+        budget=budget, source=source, override=override, stored_total=stored
+    )
 
 
 def resolve_for_authority(
@@ -131,8 +130,9 @@ def resolve_for_authority(
     Raises ``ValueError`` for a class with no contract budget, which refuses
     the dispatch, and :class:`NodeOverlayError` for a broken overlay.
     """
-    loaded = load_execution_budget_overlay(authority, environ)
-    return _resolve(authority, task_class, loaded)
+    return _resolve(
+        authority, task_class, load_execution_budget_overlay(authority, environ)
+    )
 
 
 def resolve_execution_budget(
@@ -200,14 +200,12 @@ def largest_execution_budget(
     """
     authority = load_task_class_authority()
     loaded = load_execution_budget_overlay(authority, environ)
-    resolved = [
-        _resolve(authority, task_class, loaded)
-        for task_class in sorted(authority.execution_budgets)
-    ]
-    if not resolved:
-        return None
     return max(
-        resolved,
+        (
+            _resolve(authority, task_class, loaded)
+            for task_class in sorted(authority.execution_budgets)
+        ),
+        default=None,
         key=lambda item: (
             item.budget.task_class_timeout_ceiling_seconds
             + item.budget.terminal_delivery_margin_seconds

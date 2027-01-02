@@ -1531,6 +1531,12 @@ settable_settings:
     path: ticket_list_max_age_s
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserTicketListSettings"
     first_document: {}
+  # OMN-28340: change only the wall limit on an existing, complete loop document.
+  - overlay_id: node_delegated_code_edit_orchestrator
+    loader_asserted: false
+    key: wall_budget_seconds
+    path: wall_budget_seconds
+    document_model: "omnimarket.models.model_code_edit_loop_overlay:ModelCodeEditLoopOverlay"
   # OMN-28279: where a code job publishes its planned and ended events (one of bus_lane and kafka_bootstrap) and how long a publish may
   # take. A store without the record publishes nothing, so the first ``document`` set creates it. The document holds no secret.
   - overlay_id: node_delegated_code_edit_orchestrator_events

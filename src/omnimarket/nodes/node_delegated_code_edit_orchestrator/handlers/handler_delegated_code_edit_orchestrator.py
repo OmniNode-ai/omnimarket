@@ -88,11 +88,31 @@ from omnimarket.handlers.code_edit_ports_from_overlay import (
 from omnimarket.handlers.code_job_event_publisher import (
     STORE_CODE_JOB_EVENTS,
 )
+from omnimarket.handlers.execution_budget_overlay import (
+    EXECUTION_BUDGET_OVERLAY_ID,
+    resolve_execution_budget,
+)
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+    NodeOverlayStoreUnansweredError,
+)
+from omnimarket.handlers.routing.delegation_limits import TIME_BUDGET_OVERLAY_ID
+from omnimarket.models.model_code_edit_loop_overlay import (
+    CODE_EDIT_LOOP_OVERLAY_ID,
+    ModelCodeEditLoopOverlay,
+)
 from omnimarket.models.model_code_edit_ports_overlay import (
     CODE_EDIT_PORTS_OVERLAY_ID,
 )
+from omnimarket.models.model_delegated_code_edit import ModelInheritedCodeEditRequest
 from omnimarket.models.model_delegation_split_recombine import (
     ModelDelegationSplitUnit,
+)
+from omnimarket.models.model_generation_budget import (
+    ModelGenerationBudget,
+    ModelGenerationLimit,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.close_service import (
     CODE_JOB_CLOSE,
@@ -156,6 +176,127 @@ RECEIPT_SCHEMA_V1 = "delegated-code-edit-loop-receipt.v1"
 PROMPT_CHARS = 90_000
 #: One argv word on Linux is bounded at 128 KiB; the prompt travels as one.
 PROMPT_BYTES = 120_000
+
+
+def decide_generation_limit(
+    source: str,
+    requested_seconds: int | None,
+    declared_seconds: int | None,
+    existing_seconds: int | None,
+) -> tuple[int | None, str, bool]:
+    if source in ("invalid", "unreadable"):
+        return (None, source, True)
+    if source == "absent":
+        if requested_seconds is not None:
+            return (requested_seconds, "missing_setting", False)
+        return (existing_seconds, "missing_setting", False)
+    if declared_seconds is None:
+        return (None, "invalid", True)
+    if requested_seconds is not None and requested_seconds != declared_seconds:
+        return (requested_seconds, "caller_differs", False)
+    return (declared_seconds, "stored", False)
+
+
+def _prior_budget(
+    prior: dict[str, object] | None, request: ModelDelegatedCodeEditRequest
+) -> tuple[int, bool]:
+    """Read cumulative consumption before a resume can archive its own evidence."""
+    if prior is None:
+        return 0, isinstance(request, ModelInheritedCodeEditRequest)
+    result = prior.get("result")
+    if isinstance(result, dict):
+        recorded = result.get("generation_budget")
+        if recorded is not None:
+            try:
+                previous = ModelGenerationBudget.model_validate(recorded)
+            except ValidationError as exc:
+                raise ResumeRefusedError(
+                    "invalid elapsed time or budget evidence"
+                ) from exc
+            return previous.elapsed_ms, previous.loop.requested_seconds is None
+        # Earlier receipts recorded only the elapsed duration of their last segment.
+        elapsed = result.get("wall_ms")
+        if type(elapsed) is int and elapsed >= 0:
+            return elapsed, False
+    raise ResumeRefusedError("missing or invalid elapsed time")
+
+
+def _generation_limit(
+    request: ModelDelegatedCodeEditRequest, *, loop: bool, inherited: bool = False
+) -> ModelGenerationLimit:
+    """Project the winning store field before admitting an edit or its resume."""
+    requested = request.wall_budget_seconds if loop and not inherited else None
+    declared = None
+    existing = request.wall_budget_seconds if loop else None
+    name = CODE_EDIT_LOOP_OVERLAY_ID if loop else EXECUTION_BUDGET_OVERLAY_ID
+    field_name = (
+        f"{name}.wall_budget_seconds"
+        if loop
+        else f"{name}.execution_budgets.{request.task_type}.task_class_timeout_ceiling_seconds"
+    )
+    source = "absent"
+    try:
+        if loop:
+            declared = load_store_setting(
+                name, ModelCodeEditLoopOverlay
+            ).wall_budget_seconds
+        else:
+            resolved = resolve_execution_budget(request.task_type)
+            existing = resolved.budget.task_class_timeout_ceiling_seconds
+            if (
+                resolved.override
+                and resolved.override.task_class_timeout_ceiling_seconds is not None
+            ):
+                declared = existing
+            elif resolved.stored_total is not None:
+                field_name = f"{TIME_BUDGET_OVERLAY_ID}.time_budget_seconds"
+                declared = existing
+        if declared is not None:
+            source = "explicit"
+    except NodeOverlayNotFoundError:
+        if not loop:
+            raise
+    except NodeOverlayError as exc:
+        source = (
+            "unreadable"
+            if isinstance(exc, NodeOverlayStoreUnansweredError)
+            else "invalid"
+        )
+        if exc.overlay_id and exc.overlay_id != name:
+            field_name = exc.overlay_id
+    effective, reason, refused = decide_generation_limit(
+        source, requested, declared, existing
+    )
+    origin: Literal[
+        "settings_store",
+        "caller",
+        "packaged",
+        "absent",
+        "invalid",
+        "unreadable",
+        "overlay",
+    ]
+    if source == "invalid":
+        origin = "invalid"
+    elif source == "unreadable":
+        origin = "unreadable"
+    elif requested is not None and declared != requested:
+        origin = "caller"
+    elif declared is not None:
+        origin = "settings_store"
+    elif loop and existing is not None:
+        origin = "overlay"
+    else:
+        origin = "absent" if loop else "packaged"
+    return ModelGenerationLimit(
+        requested_seconds=requested,
+        declared_seconds=declared,
+        effective_seconds=effective,
+        field=field_name,
+        source=origin,
+        reason=reason,
+        refused=refused,
+    )
 
 
 def normalise_path(path: str, *, root: str = "") -> str | None:
@@ -526,10 +667,14 @@ class HandlerDelegatedCodeEditOrchestrator:
         started = time.monotonic()
         loop_run_id = request.correlation_id
         prior = self._resume_receipt(request) if resume else None
+        carry_ms, inherited = _prior_budget(prior, request)
+        call = _generation_limit(request, loop=False)
+        loop = _generation_limit(request, loop=True, inherited=inherited)
         self._ports.claim_loop_receipt(loop_run_id, resume=resume)
         state = self._seed(prior) if prior is not None else _State()
         seeded, seeded_checks = len(state.replies), state.last_checks
-        state.loop_started = self._clock()
+        original = request
+        state.loop_started = self._clock() - carry_ms / 1000
         status = EnumCodeEditStatus.INFRA_ERROR
         detail = ""
         limit_reached = final = False
@@ -544,6 +689,28 @@ class HandlerDelegatedCodeEditOrchestrator:
         ):
             events["earlier"] = "failed: unread record"
         try:
+            for limit in (call, loop):
+                if limit.refused:
+                    raise _TerminalError(
+                        EnumCodeEditStatus.INFRA_ERROR,
+                        f"{limit.field}: {limit.reason}",
+                        final=True,
+                    )
+            if loop.effective_seconds != request.wall_budget_seconds:
+                request = request.model_copy(
+                    update={"wall_budget_seconds": loop.effective_seconds}
+                )
+            if (
+                resume
+                and loop.effective_seconds is not None
+                and carry_ms >= loop.effective_seconds * 1000
+            ):
+                raise _TerminalError(
+                    EnumCodeEditStatus.BUDGET_EXHAUSTED,
+                    "wall budget exhausted before resume",
+                    limit_reached=True,
+                    final=True,
+                )
             manifest = self._ports.workspace_files(request)
             context = self._context(request)
             finished: EnumCodeEditStatus | None = None
@@ -618,6 +785,13 @@ class HandlerDelegatedCodeEditOrchestrator:
             local_tokens_in=sum(r.tokens_in for r in state.replies),
             local_tokens_out=sum(r.tokens_out for r in state.replies),
             wall_ms=int((time.monotonic() - started) * 1000),
+            generation_budget=ModelGenerationBudget(
+                call=call,
+                loop=loop,
+                elapsed_ms=max(
+                    carry_ms, round((self._clock() - state.loop_started) * 1000)
+                ),
+            ),
             model_revision=_turn_revision(state.replies),
             summary=state.summary[:1000],
             detail=bound_error(detail, 300),
@@ -650,7 +824,7 @@ class HandlerDelegatedCodeEditOrchestrator:
                 "code_job_events": events or None,
                 "loop_run_id": loop_run_id,
                 "correlation_id": request.correlation_id,
-                "request": request.model_dump(mode="json"),
+                "request": original.model_dump(mode="json"),
                 "delegate_run_ids": list(result.delegate_run_ids),
                 "turns": state.turns,
                 "resume": resume_block,

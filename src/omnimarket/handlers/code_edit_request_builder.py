@@ -24,6 +24,7 @@ from omnimarket.handlers.code_edit_contract_checks import (
 from omnimarket.handlers.code_edit_loop_overlay import (
     load_code_edit_loop_overlay,
 )
+from omnimarket.models.model_delegated_code_edit import ModelInheritedCodeEditRequest
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     ModelDeclaredCheck,
     ModelDelegatedCodeEditRequest,
@@ -93,19 +94,11 @@ def build_code_edit_request(
             if overlay
             else ModelDeclaredCheck.model_fields["timeout_seconds"].default
         )
-    max_no_change = (
-        overlay.max_no_change_finishes
-        if overlay
-        else fields["max_no_change_finishes"].default
-    )
-    if wall_budget_s is None:
-        wall_budget_s = overlay.wall_budget_seconds if overlay else None
-    checks = cli_checks
     if ticket_contract is not None:
         contract_checks = declared_checks_from_contract(
             ticket_contract, check_timeout_s
         )
-        checks = contract_checks + cli_checks
+        cli_checks = contract_checks + cli_checks
         context_paths = context_paths + tuple(
             target
             for check in contract_checks
@@ -117,19 +110,26 @@ def build_code_edit_request(
             "without --request or --ticket-contract, give at least one --check"
         )
     task = task_file.read_text()
+    request_type = ModelDelegatedCodeEditRequest
+    if wall_budget_s is None:
+        request_type = ModelInheritedCodeEditRequest
+        if overlay:
+            wall_budget_s = overlay.wall_budget_seconds
     try:
-        return ModelDelegatedCodeEditRequest(
+        return request_type(
             correlation_id=str(uuid.uuid4()),
             file_list=file_list,
             task=task,
             workspace_root=str(worktree.resolve()),
             writable_globs=writable,
             context_paths=context_paths,
-            checks=checks,
+            checks=cli_checks,
             formatter=tuple(tuple(shlex.split(step)) for step in formatter),
             max_turns=max_turns,
             wall_budget_seconds=wall_budget_s,
-            max_no_change_finishes=max_no_change,
+            max_no_change_finishes=overlay.max_no_change_finishes
+            if overlay
+            else fields["max_no_change_finishes"].default,
             caller_lane=caller_lane,
             ticket=ticket,
             traffic_class=traffic_class,
