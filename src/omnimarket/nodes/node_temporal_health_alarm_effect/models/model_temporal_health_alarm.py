@@ -46,6 +46,7 @@ class ModelTemporalHealthSettings(BaseModel):
     row_ticket: str = ""
     alarm_owner: str = ""
     alarm_owner_line: str = ""
+    orchestrator_lane: str = ""
     temporal_cli: str = "temporal"
     address: str = "127.0.0.1:7233"
     namespace: str = "default"
