@@ -34,7 +34,17 @@
 # forbidden, so a new key there would need a consumer-first release (the same
 # reason provider_surfaces.v1.yaml is a sibling file).
 
+# reset_zones (OMN-24676): provider_id, then error code, name a
+# provider_quota_policy rule whose refusal states its reset as a wall clock with
+# no offset; the value is the IANA zone that clock is in. An offset in the text
+# wins, and a rule with no entry is read as UTC.
+
 schema_version: "provider_quota_limits.v1"
+
+reset_zones:
+  # The z.ai five-hour window states its local reset in Beijing time.
+  zai:
+    "1308": "Asia/Shanghai"
 
 limits:
   - provider_id: google-gemini

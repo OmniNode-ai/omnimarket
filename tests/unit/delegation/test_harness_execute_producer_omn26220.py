@@ -46,6 +46,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     ListCostSink,
     ScriptedRunner,
     load_overlay,
+    open_quota,
     receipt,
 )
 
@@ -341,7 +342,11 @@ async def test_the_real_harness_handler_answers_the_producers_command() -> None:
     runner = ScriptedRunner([receipt("ok", cost=Decimal("0.0042"))])
     handler = HandlerHarnessDelegation(
         call=HandlerHarnessBackendCall(
-            runner=runner, gate=AcceptAllGate(), cost_sink=sink, overlay=load_overlay()
+            quota=open_quota(),
+            runner=runner,
+            gate=AcceptAllGate(),
+            cost_sink=sink,
+            overlay=load_overlay(),
         )
     )
 

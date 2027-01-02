@@ -60,13 +60,14 @@ def select_delegation_dispatch_port(
     baked-in default. This is what lets the bus-less CLI target the platform
     Postgres substrate purely by overlay.
     """
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
+        resolve_local_delegation_evidence_db,
+    )
+
     if event_bus is None or isinstance(event_bus, EventBusInmemory):
         # Imported lazily so compile-only / payload-building paths and unit tests
         # do not require the local effect + projection stack.
         from omnimarket.models.delegation.wire import allow_lane_overlay_files
-        from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
-            resolve_local_delegation_evidence_db,
-        )
         from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
             LocalDelegationDispatchPort,
         )
@@ -104,7 +105,9 @@ def select_delegation_dispatch_port(
 
     return RuntimeDelegationDispatchPort(
         event_bus=event_bus,
-        local_harness=HandlerHarnessDelegation(in_process=True),
+        local_harness=HandlerHarnessDelegation.for_local_store(
+            resolve_local_delegation_evidence_db
+        ),
     )
 
 

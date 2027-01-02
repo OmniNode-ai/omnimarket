@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -46,12 +47,19 @@ class ModelProviderQuotaLimit(BaseModel):
 
 
 class ModelProviderQuotaLimits(BaseModel):
-    """The declared limits document; one entry per provider."""
+    """The declared quota document: one limit per provider, and reset zones."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     schema_version: Literal["provider_quota_limits.v1"]
     limits: tuple[ModelProviderQuotaLimit, ...]
+    reset_zones: dict[str, dict[str, ZoneInfo]] = Field(
+        default_factory=dict,
+        description=(
+            "Per provider_id, per error code: the IANA zone of an offset-free "
+            "reset stated in the refusal."
+        ),
+    )
 
     @model_validator(mode="after")
     def _one_window_per_provider(self) -> ModelProviderQuotaLimits:
