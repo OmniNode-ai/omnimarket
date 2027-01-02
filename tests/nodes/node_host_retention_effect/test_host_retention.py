@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
 
 from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
+    DockerRunnerMounts,
+    HandlerHostRetention,
     load_bounds,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
@@ -26,7 +29,11 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     DockerCiHostRemove,
     DockerCiHostState,
     DockerContainerMounts,
+    HostRetentionPorts,
     ProcessUvCache,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
+    ModelHostRetentionRequest,
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
@@ -34,6 +41,7 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 )
 from tests.nodes.node_host_retention_effect.host_retention_fakes import (
     CONTAINER_WORK,
+    NOW,
     UID,
     UNREADABLE,
     FakeLanes,
@@ -44,6 +52,7 @@ from tests.nodes.node_host_retention_effect.host_retention_fakes import (
     FakeUv,
     entry,
     make_ports,
+    overlay_file,
     run,
     scratch_class,
 )
@@ -828,3 +837,380 @@ def test_budget_spent_refusal_names_the_reason_counts(tmp_path: Path) -> None:
     assert "time budget spent" in result.refusals[0]
     assert "too_new=3" in result.refusals[0]
     assert len(list(root.iterdir())) == 7
+
+
+class _SharedMount(FakeMounts):
+    """The runner mounts another folder at the row's container path, or its mounts cannot be read."""
+
+    def __init__(self, answer: bool | None) -> None:
+        super().__init__(set())
+        self.answer = answer
+
+    def mounts_folder(self, *_: Any) -> bool | None:
+        return self.answer
+
+
+@pytest.mark.parametrize("idle", [True, False])
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [(False, "host_folder_not_mounted"), (None, "mounts_unreadable")],
+)
+def test_a_runner_row_that_is_not_the_mounted_folder_is_refused(
+    tmp_path: Path, idle: bool, answer: bool | None, reason: str
+) -> None:
+    entries = runner_scene(tmp_path)
+    remove = FakeRunnerRemove(entries[0].parent)
+    ports = make_ports(
+        runner_state=FakeRunnerState(idle),
+        runner_remove=remove,
+        mounts=_SharedMount(answer),
+    )
+
+    result = run(tmp_path, runner_fields(tmp_path, 0.0), ports=ports)
+
+    assert remove.calls == []
+    assert remove.requests == []
+    assert all(path.exists() for path in entries)
+    assert kept_reasons(result)["work"] == reason
+    assert any(reason in error for error in result.errors)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("per-runner", True), ("alias", True), ("shared", False), (None, False)],
+)
+def test_the_mounted_folder_is_compared_by_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str | None,
+    expected: bool,
+) -> None:
+    row_folder = tmp_path / "per-runner"
+    row_folder.mkdir()
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "alias").symlink_to(row_folder)
+    inside = str(PurePosixPath("/", "home", "runner", ".cache", "pip"))
+    mounts = "" if source is None else f"{tmp_path / source}\t{inside}\n"
+
+    def fake_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        out = f"{PurePosixPath(inside).parents[1]}\n" if "exec" in argv else mounts
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    got = DockerRunnerMounts(5).mounts_folder(
+        "ci-runner-1", "runner", ".cache/pip", row_folder
+    )
+
+    assert got is expected
+
+
+def test_an_unreadable_container_answers_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 1, "", "no such container")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", tmp_path)
+        is None
+    )
+
+
+# ------------------------------------------------------------------- what each runner mounts at a row
+
+_INSPECT_FORMAT = (
+    '{{range .Mounts}}{{.Source}}{{"\\t"}}{{.Destination}}{{println}}{{end}}'
+)
+_HOME = "/home/runner\n"
+
+
+def _docker_fake(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    home: subprocess.CompletedProcess[str] | Exception | None = None,
+    inspect: subprocess.CompletedProcess[str] | Exception | None = None,
+    mounts: str = "",
+) -> list[tuple[list[str], dict[str, Any]]]:
+    seen: list[tuple[list[str], dict[str, Any]]] = []
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((list(argv), dict(kwargs)))
+        if argv[1] == "exec":
+            if isinstance(home, Exception):
+                raise home
+            if home is not None:
+                return home
+            return subprocess.CompletedProcess(argv, 0, _HOME, "")
+        if isinstance(inspect, Exception):
+            raise inspect
+        if inspect is not None:
+            return inspect
+        return subprocess.CompletedProcess(argv, 0, mounts, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return seen
+
+
+@pytest.mark.parametrize("which", ["home", "inspect"])
+@pytest.mark.parametrize("exc", ["timeout", "oserror"])
+def test_unreadable_container_when_docker_call_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str, exc: str
+) -> None:
+    error: Exception = (
+        subprocess.TimeoutExpired("docker", 5)
+        if exc == "timeout"
+        else OSError("docker refused")
+    )
+    kwargs: dict[str, Any] = {which: error}
+    _docker_fake(monkeypatch, **kwargs)
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", tmp_path)
+        is None
+    )
+
+
+@pytest.mark.parametrize("which", ["exec", "inspect"])
+def test_unreadable_container_when_docker_call_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    matching = f"{tmp_path}\t{PurePosixPath('/', 'home', 'runner', '.cache', 'pip')}\n"
+    if which == "exec":
+        _docker_fake(
+            monkeypatch,
+            home=subprocess.CompletedProcess([], 1, _HOME, ""),
+            mounts=matching,
+        )
+    else:
+        _docker_fake(
+            monkeypatch, inspect=subprocess.CompletedProcess([], 1, matching, "")
+        )
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", tmp_path)
+        is None
+    )
+
+
+def test_unreadable_container_when_home_is_blank(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _docker_fake(monkeypatch, home=subprocess.CompletedProcess([], 0, "\n", ""))
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", tmp_path)
+        is None
+    )
+
+
+def test_unreadable_container_when_samefile_is_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dest = str(PurePosixPath("/", "home", "runner", ".cache", "pip"))
+    _docker_fake(monkeypatch, mounts=f"{tmp_path}\t{dest}\n")
+
+    def denied(*_: Any, **__: Any) -> bool:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(os.path, "samefile", denied)
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", tmp_path)
+        is None
+    )
+
+
+def test_mounted_folder_when_source_folder_does_not_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = tmp_path / "host"
+    host.mkdir()
+    dest = str(PurePosixPath("/", "home", "runner", ".cache", "pip"))
+    _docker_fake(monkeypatch, mounts=f"{tmp_path / 'missing'}\t{dest}\n")
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", host) is False
+    )
+
+
+def test_mounted_folder_makes_exact_docker_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _docker_fake(monkeypatch)
+    DockerRunnerMounts(5).mounts_folder(
+        "ci-runner-1", "ci-user", ".cache/pip", tmp_path
+    )
+    kwargs = {"capture_output": True, "text": True, "check": False, "timeout": 5}
+    assert seen == [
+        (
+            [
+                "docker",
+                "exec",
+                "--user",
+                "ci-user",
+                "ci-runner-1",
+                "sh",
+                "-c",
+                'echo "$HOME"',
+            ],
+            kwargs,
+        ),
+        (["docker", "inspect", "--format", _INSPECT_FORMAT, "ci-runner-1"], kwargs),
+    ]
+
+
+@pytest.mark.parametrize("reversed_order", [False, True])
+def test_mounted_folder_deepest_matching_mount_decides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reversed_order: bool
+) -> None:
+    parent = tmp_path / "parent"
+    cache = tmp_path / "cache"
+    other = tmp_path / "other"
+    (parent / ".cache" / "pip").mkdir(parents=True)
+    (cache / "pip").mkdir(parents=True)
+    other.mkdir()
+    home = PurePosixPath("/", "home", "runner")
+    lines = [
+        f"{parent}\t{home}\n",
+        f"{cache}\t{home / '.cache'}\n",
+        f"{other}\t{home / '.cache' / 'pi'}\n",
+        f"{other}\t{PurePosixPath('/', 'var', 'lib', 'a', 'b', 'c', 'd', 'e', 'f')}\n",
+    ]
+    if reversed_order:
+        lines.reverse()
+    _docker_fake(monkeypatch, mounts="".join(lines))
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", cache / "pip")
+        is True
+    )
+    assert (
+        DockerRunnerMounts(5).mounts_folder(
+            "c", "runner", ".cache/pip", parent / ".cache" / "pip"
+        )
+        is False
+    )
+
+
+def test_mounted_folder_only_parent_mount_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = tmp_path / "parent"
+    (parent / ".cache" / "pip").mkdir(parents=True)
+    _docker_fake(
+        monkeypatch, mounts=f"{parent}\t{PurePosixPath('/', 'home', 'runner')}\n"
+    )
+    assert (
+        DockerRunnerMounts(5).mounts_folder(
+            "c", "runner", ".cache/pip", parent / ".cache" / "pip"
+        )
+        is True
+    )
+
+
+class _BusyThenIdle(FakeRunnerState):
+    def __init__(self) -> None:
+        super().__init__(True)
+        self._first = True
+
+    def is_idle(self, container: str) -> bool | None:
+        if self._first:
+            self._first = False
+            return False
+        return True
+
+
+@pytest.mark.parametrize("mounted", [False, True])
+def test_mounted_folder_busy_runner_with_unmounted_row(
+    tmp_path: Path, mounted: bool
+) -> None:
+    entries = runner_scene(tmp_path)
+    work = entries[0].parent
+    evicted = work / "_tool" / ".evicted"
+    evicted.mkdir(parents=True)
+    remove = FakeRunnerRemove(work)
+    ports = make_ports(
+        runner_state=_BusyThenIdle(), runner_remove=remove, mounts=_SharedMount(mounted)
+    )
+    result = run(tmp_path, runner_fields(tmp_path, 0.0), ports=ports)
+    if not mounted:
+        assert remove.calls == []
+        assert remove.requests == []
+        assert result.items == ()
+        assert all(path.exists() for path in entries)
+        assert evicted.exists()
+        assert kept_reasons(result)["work"] == "host_folder_not_mounted"
+    else:
+        assert ("ci-runner-1", f"{CONTAINER_WORK}/_tool/.evicted") in remove.calls
+        assert remove.requests
+
+
+@pytest.mark.parametrize("idle", [True, False])
+def test_mounted_folder_absent_row_folder_is_not_asked_about(
+    tmp_path: Path, idle: bool
+) -> None:
+    calls: list[Any] = []
+
+    class RecordingMounts(FakeMounts):
+        def mounts_folder(self, *args: Any) -> bool | None:
+            calls.append(args)
+            return False
+
+    result = run(
+        tmp_path,
+        runner_fields(tmp_path, 0.0),
+        ports=make_ports(
+            runner_state=FakeRunnerState(idle), mounts=RecordingMounts(set())
+        ),
+    )
+    assert calls == []
+    assert result.errors == ()
+    assert str(tmp_path / "runners" / "1" / "work") in result.absent
+
+
+@pytest.mark.parametrize("source_is_row", [True, False])
+def test_mounted_folder_production_wiring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_is_row: bool
+) -> None:
+    entries = runner_scene(tmp_path)
+    work = entries[0].parent
+    other = tmp_path / "other"
+    other.mkdir()
+    source = work if source_is_row else other
+    dest = str(PurePosixPath("/", "home", "runner", CONTAINER_WORK))
+    seen: list[tuple[list[str], dict[str, Any]]] = []
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert argv[0] == "docker", argv
+        seen.append((list(argv), dict(kwargs)))
+        if argv[1] == "exec":
+            return subprocess.CompletedProcess(argv, 0, _HOME, "")
+        return subprocess.CompletedProcess(argv, 0, f"{source}\t{dest}\n", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    original_default = HostRetentionPorts.default
+    remove = FakeRunnerRemove(work)
+
+    def fake_default(cls: Any, *args: Any, **kwargs: Any) -> Any:
+        ports = original_default(*args, **kwargs)
+        return replace(ports, runner_state=FakeRunnerState(True), runner_remove=remove)
+
+    monkeypatch.setattr(HostRetentionPorts, "default", classmethod(fake_default))
+    fields = runner_fields(tmp_path, 0.0)
+    fields["runner_groups"][0]["container_user"] = "ci-user"
+    handler = HandlerHostRetention(
+        now=lambda: NOW, references=lambda: ProcessReferences(), ports=None, uid=UID
+    )
+    result = handler.handle(
+        ModelHostRetentionRequest(
+            host_name="pool-a", overlay_file=overlay_file(tmp_path, **fields)
+        )
+    )
+    assert any(
+        argv[:4] == ["docker", "exec", "--user", "ci-user"] and argv[4] == "ci-runner-1"
+        for argv, _ in seen
+    )
+    assert seen
+    assert all(kwargs.get("timeout") == 5 for _, kwargs in seen)
+    if source_is_row:
+        assert not all(path.exists() for path in entries)
+    else:
+        assert all(path.exists() for path in entries)
+        assert "host_folder_not_mounted" in {k.reason for k in result.kept}
