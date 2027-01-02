@@ -7,6 +7,7 @@
 # passes from the work ledger query node, and for each new message appends one STATUS row through the
 # work ledger append node and publishes one event. It marks no message delivered or read, and it starts no
 # background job: a hook or tick that already runs where the Concord store is calls the command.
+# A session hook calls the node in mode record_when_due, which runs only when it is due.
 name: node_concord_ledger_effect
 contract_name: node_concord_ledger_effect
 node_name: node_concord_ledger_effect
@@ -83,7 +84,7 @@ concord_ledger:
   list_limit: 100000                # asked of `concord messages`, which lists 50 unless told; a full answer is refused
   max_messages_per_pass: null       # process the complete listing unless the caller requests a smaller pass
   state_root: ""                    # defaults to the bus state directory, shared across passes of this recorder
-  check_min_age_seconds: 300        # check names only messages at least this old
+  check_min_age_seconds: 300        # check names only messages at least this old; a record_when_due start is due after half of it
   ledger_lane: dev                  # the bus lane the ledger query node answers on
   ledger_window_days: 31            # one read covers at most this; the query node refuses a longer window
   ledger_clock_skew_seconds: 86400  # read this far past the oldest send time and the newest row's stamp

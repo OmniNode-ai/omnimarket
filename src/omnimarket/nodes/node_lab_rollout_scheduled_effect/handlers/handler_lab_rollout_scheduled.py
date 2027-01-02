@@ -21,6 +21,8 @@ Every due run also reads each CronJob image of the watched namespaces and writes
 naming every pin built more than max_age_hours ago; the same set of pins is named again only after the repeat interval.
 A namespace that follows no other one passes the factory image of its recorded proven build to the apply when the
 registry lists it and the deploy credential may place it, and says in the roll's row which of these it was (OMN-28116).
+While a branch pin holds the namespace nothing is applied to it, but every CronJob of the factory apply namespaces on
+an older factory or runtime image is moved to the proven build, image only and never backwards (OMN-28116).
 
 The same run reads the omnimarket commit each watched CronJob image holds and writes one STATUS row (verdict
 merged_not_running) naming every CronJob whose image lacks a change to a node it runs that merged more than
@@ -95,6 +97,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelRolloutStatusRow,
     ModelSchemaBackupRequest,
     ModelSchemaBackupResult,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_factory_job_follow import (
+    ModelFactoryJobFollowRequest,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
@@ -551,6 +556,49 @@ class HandlerLabRolloutScheduled:
                 f"the factory image could not be resolved: {type(exc).__name__}",
             )
 
+    def _follow_factory_jobs(
+        self, ports: LabRolloutPorts, overlay: ModelLabRolloutSettings
+    ) -> tuple[str, bool]:
+        """Move the older factory-namespace CronJobs to the proven build while a branch pin holds the namespace; return
+        the note for the run's detail and whether a move failed (OMN-28116)."""
+        if ports.factory_jobs is None:
+            return "", False
+        factory_image, why = self._factory_image(ports, overlay.namespace)
+        if factory_image is None:
+            return (f"; CronJobs not moved: {why}" if why else "", False)
+        try:
+            result = ports.factory_jobs.handle(
+                ModelFactoryJobFollowRequest(factory_image=factory_image)
+            )
+        except Exception as exc:
+            return (f"; CronJobs not moved: {type(exc).__name__}", True)
+        moved, not_moved = result.moved, result.not_moved
+        tag = factory_image.rpartition(":")[2]
+        failed = bool(not_moved)
+        note = ""
+        if moved:
+            try:
+                ports.status.write(
+                    ModelRolloutStatusRow(
+                        namespace=",".join(
+                            sorted({name.split("/", 1)[0] for name in moved})
+                        ),
+                        from_tag="older",
+                        to_tag=tag,
+                        verdict=EnumRolloutVerdict.ROLLED,
+                        at=self._clock(),
+                        detail=f"moved under a branch pin: {', '.join(moved)}",
+                    )
+                )
+            except Exception:
+                note += "; the STATUS row was not written"
+                failed = True
+            note = f"; moved {len(moved)} CronJob(s) to {tag}" + note
+        if not_moved:
+            note += f"; not moved: {', '.join(not_moved)}"
+            failed = True
+        return note, failed
+
     def _rollout(
         self,
         request: ModelRuntimeTick,
@@ -561,11 +609,12 @@ class HandlerLabRolloutScheduled:
         """The roll of one due run: the branch pin, the reads, the decision, the apply and its check."""
         pinned = self._branch_pin(ports, now)
         if pinned is not None:
+            note, failed = self._follow_factory_jobs(ports, overlay)
             return self._event(
                 request,
-                "completed",
+                "failed" if failed else "completed",
                 f"no roll; branch pin {pinned.tag} holds {pinned.namespace} until"
-                f" {pinned.until.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+                f" {pinned.until.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}{note}",
             )
         holds: tuple[ModelLabMemberHold, ...] = ()
         scheduled = ports.scheduled
@@ -584,7 +633,7 @@ class HandlerLabRolloutScheduled:
                 request, overlay, "registry", type(exc).__name__, now
             )
         if ports.follows is not None:
-            followed = self._admissible(ports.follows, tags)
+            followed = self._admissible(ports.follows, tags, now)
             if isinstance(followed, str):
                 return self._event(
                     request, "failed", f"no roll; {followed}; nothing was changed"
@@ -919,12 +968,15 @@ class HandlerLabRolloutScheduled:
 
     @staticmethod
     def _admissible(
-        follows: ProtocolProvenBuild, tags: tuple[str, ...]
+        follows: ProtocolProvenBuild, tags: tuple[str, ...], now: datetime
     ) -> tuple[str, ...] | str:
         """The tags up to the followed namespace's proven build, or why there is no candidate."""
         proven = follows.read()
         if proven is None:
             return "no proven build is recorded for the namespace this one follows"
+        for hold in proven.holds:
+            if hold.until <= now:
+                return f"the proven build {proven.tag} names a hold that ended: {hold.workload}"
         limit = build_time(proven.tag)
         if limit is None or proven.tag not in tags:
             return f"the registry does not list the proven build {proven.tag}"

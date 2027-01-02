@@ -12,6 +12,8 @@ another set committed first: the command reads the store again and builds the wr
 ``max_attempts`` times. No reply within the timeout publishes the same write id again, which the store applies once.
 A request that names ``expected_revision`` (the revision its caller read the value from) is never built again: the store
 holding another revision refuses it, because the caller computed the value from that revision (OMN-24028).
+A row that ``begins_record`` writes a whole document only where the store holds no record; with one there it is
+refused, also when two first writes meet and the second is built again.
 A request that names ``remove`` deletes the value at the declared key instead: the same read, revision check, model
 validation and audit row, and a write whose ``removed_paths`` makes the store drop the operator mark, so the next load
 fills the setting from the overlay home again (OMN-26495). A key that holds no value, and a removal the overlay's model
@@ -80,6 +82,10 @@ class SettingValueInvalidError(OverlaySettingSetRefusedError):
 
 class OverlayNotInStoreError(OverlaySettingSetRefusedError):
     """The store holds no record of the overlay, so there is no live document to set a key of."""
+
+
+class SettingRecordPresentError(OverlaySettingSetRefusedError):
+    """The row only begins a record and the store holds one."""
 
 
 class SettingSourceUnreadError(OverlaySettingSetRefusedError):
@@ -322,6 +328,16 @@ class HandlerOverlaySettingSet:
             source_ref = f"{request.overlay_id}@store-first-record"
         else:
             held_revision = int(live.get("revision") or 0)
+            if spec.begins_record and not request.remove:
+                keys = ", ".join(
+                    row.key
+                    for row in self._settings
+                    if row.overlay_id == request.overlay_id and not row.whole_document
+                )
+                raise SettingRecordPresentError(
+                    f"{request.overlay_id}: {request.key} only begins a record and the store holds one at revision "
+                    f"{held_revision}; set its entries with these keys instead: {keys}; nothing was written"
+                )
             if (
                 request.expected_revision is not None
                 and held_revision != request.expected_revision
@@ -476,6 +492,7 @@ __all__ = [
     "SettingBaseRevisionStaleError",
     "SettingNotDeclaredError",
     "SettingParentMissingError",
+    "SettingRecordPresentError",
     "SettingReplyTimeoutError",
     "SettingSourceUnreadError",
     "SettingValueInvalidError",

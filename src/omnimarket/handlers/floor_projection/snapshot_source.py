@@ -70,10 +70,10 @@ class BusPositionSnapshotSource:
                 record.partition,
                 record.offset if record.key is None else record.key,
             )
+            # A key written again moves behind what came between: the fold gives a tie to the later arrival.
+            held.pop(at, None)
             if record.value:
                 held[at] = record.value
-            else:
-                held.pop(at, None)
         return tuple(held.values())
 
 

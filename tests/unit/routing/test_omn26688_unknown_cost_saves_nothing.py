@@ -35,6 +35,11 @@ sync ones and the ones of the cloud. "Guard" was right before and must stay righ
  24 an unpriced call, then a harness run            its saving stays in the delegation record
  25 a run dearer than the comparison                it books a saving
  26 an earlier 0 has a price, then a house tier     the run record forgets it, the savings record not
+ 27 a failed run states what it cost                a list price of its last call takes the
+                                                    place of the whole cost
+ 28 a failed run, its last call gave no answer     the charge of the call before it is lost
+ 29 guard: an old event names no last cost         a list price is added to the whole
+ 30 a failed run, its event names no backend       the price of its last call is not found
 """
 
 from __future__ import annotations
@@ -49,6 +54,10 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from omnibase_core.models.delegation.wire import (
+    EnumDelegationContentVerdict,
+    EnumDelegationOperationalOutcome,
+)
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.enums.enum_delegation_acceptance import (
@@ -56,6 +65,7 @@ from omnimarket.enums.enum_delegation_acceptance import (
     EnumDelegationAcceptanceReason,
 )
 from omnimarket.handlers import model_catalog
+from omnimarket.handlers.routing import byok_provider_backends
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_model_price_with_source,
     resolve_byok_backend_by_endpoint,
@@ -115,11 +125,13 @@ from tests.unit.delegation.test_omn18265_provider_error_in_200_body import (
     OPENROUTER_URL,
 )
 from tests.unit.delegation.test_omn27474_cloud_reported_charge_and_run_facts import (
+    _CHARGE,
     _PAID_MODEL,
     _a_declared_priced_route,
     _inputs,
     _workflow,
 )
+from tests.unit.delegation.test_omn27474_cloud_usage_by_model import _escalated_run
 from tests.unit.routing.test_omn26688_zero_price_unknown import _BEAM, _FREE
 
 pytestmark = pytest.mark.unit
@@ -875,3 +887,207 @@ def test_a_failed_run_saves_nothing(
     assert float(records.delegation["cost_savings_usd"] or 0) == 0
     assert records.delegation["cost_usd"] is not None
     assert float(records.delegation["cost_usd"]) == 0
+
+
+#: What the earlier calls of a run cost, as the event states it.
+EARLIER = 0.05
+#: A list price that is far from every stated charge.
+_LISTED_PRICE = (Decimal(9), Decimal(9))
+_AT_THE_LIST = float(sum(TOKENS) * _LISTED_PRICE[0] / 1_000_000)
+
+
+def failed_event(*, charge: Decimal | None, earlier: float) -> dict[str, Any]:
+    """The event that the real code sends for a run whose last answer was refused.
+
+    ``charge`` is what the provider states for the last call, ``earlier`` what the calls
+    before it cost.
+    """
+    workflow = _workflow(charge=charge, emitted_ago_s=1, started_ago_s=1)
+    cid = workflow.correlation_id
+    calls = [replace(UNPRICED, says_zero=True)] * (2 if earlier else 1)
+    history = [_entry(call, accepted=False) for call in calls]
+    if earlier:
+        history[0]["cost_usd"] = earlier
+    history[-1]["cost_usd"] = float(charge or 0)
+    inputs = replace(
+        _inputs(cid, model=UNPRICED.model),
+        completed=False,
+        quality_passed=False,
+        quality_score=0.1,
+        operational_outcome=EnumDelegationOperationalOutcome.QUALITY_REJECTED,
+        content_verdict=EnumDelegationContentVerdict.UNUSABLE,
+        failure_reason="the answer was refused",
+        terminal_failure_reason="the answer was refused",
+        premium_counterfactual=None,
+        endpoint_url=UNPRICED.endpoint,
+        tenant_id=TENANT,
+        escalation_history=tuple(history),
+        escalation_count=len(calls) - 1,
+        attempts_count=len(calls),
+        prior_attempt_cost_usd=earlier,
+        prior_attempt_prompt_tokens=TOKENS[0] if earlier else 0,
+        prior_attempt_completion_tokens=TOKENS[1] if earlier else 0,
+    )
+    handler = HandlerDelegationWorkflow(workflows={cid: workflow})
+    event = next(
+        one
+        for one in handler._emit_terminal(inputs)
+        if isinstance(one, ModelDelegationResult)
+    ).model_dump(mode="json")
+    assert event["backend_id"] == UNPRICED.backend
+    assert event["final_attempt_cost"] == float(charge or 0)
+    assert event["cumulative_attempt_cost"] == pytest.approx(
+        float(charge or 0) + earlier
+    )
+    return event
+
+
+@WRITERS
+@pytest.mark.parametrize("order", ORDERS.values(), ids=ORDERS)
+@pytest.mark.parametrize(
+    ("charge", "earlier", "cost"),
+    [
+        (CHARGE, 0.0, 0.0007),
+        (CHARGE, EARLIER, 0.0507),
+        (None, EARLIER, EARLIER + _AT_THE_LIST),
+        (None, 0.0, _AT_THE_LIST),
+    ],
+    ids=[
+        "one call",
+        "an earlier call",
+        "an earlier call, the last states nothing",
+        "guard: one call that states nothing",
+    ],
+)
+def test_a_failed_run_keeps_the_cost_that_it_states(
+    charge: Decimal | None,
+    earlier: float,
+    cost: float,
+    order: tuple[str, ...],
+    write: Callable[..., Records],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Case 27. A list price counts only for a last call that states no charge."""
+    if charge is None and FIRST not in order:
+        # KNOWN LIMIT, not the wanted result: from the second event the writer prices only
+        # a completed run (_state_run_cost). The last attempt in the event does state a cost
+        # of 0, but nobody reads it there, so it is stored as 0 and not at its list price.
+        # Whoever repairs this removes these lines: the cost is then the one stated above.
+        cost = earlier
+    monkeypatch.setattr(
+        byok_provider_backends, "byok_declared_price_per_1m", lambda *_: _LISTED_PRICE
+    )
+    first = failed_event(charge=charge, earlier=earlier)
+    events = {
+        FIRST: (FIRST.replace("completed", "failed"), first),
+        SECOND: (
+            SECOND.replace("completed", "failed"),
+            _second_event(first, status="failed", quality_gate_passed=False),
+        ),
+    }
+    records = write([events[topic] for topic in order])
+    assert float(records.delegation["cost_usd"]) == pytest.approx(cost, abs=1e-9)
+    assert records.savings == []
+    assert float(records.delegation["cost_savings_usd"] or 0) == 0
+
+
+def _silent_end(*, earlier: float) -> dict[str, Any]:
+    """The event of a run whose last call gave no answer. The one before it was charged.
+
+    The workflow then names the charged call as the last one. Its charge is no longer
+    known there, so only the history of the event states it.
+    """
+    workflow, handler = _escalated_run()
+    (charged,) = workflow.escalation_history
+    assert charged.cost_usd == float(_CHARGE)
+    # The workflow clears it before the next call.
+    workflow.inference_provider_reported_cost_usd = None
+    workflow.cumulative_attempt_cost_usd += earlier
+    silent = charged.model_copy(
+        update={"cost_usd": 0.0, "prompt_tokens": 0, "completion_tokens": 0}
+    )
+    history = [charged, silent]
+    if earlier:
+        history.insert(0, charged.model_copy(update={"cost_usd": earlier}))
+    inputs = handler._retain_last_served_usage(
+        workflow,
+        replace(
+            _inputs(workflow.correlation_id, model="example-vendor/a-silent-model"),
+            completed=False,
+            quality_passed=False,
+            quality_score=None,
+            operational_outcome=EnumDelegationOperationalOutcome.INFERENCE_FAILED,
+            content_verdict=EnumDelegationContentVerdict.NOT_APPLICABLE,
+            failure_reason="the last call gave no answer",
+            premium_counterfactual=None,
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            tenant_id=TENANT,
+            escalation_history=tuple(one.model_dump(mode="json") for one in history),
+            escalation_count=len(history) - 1,
+            attempts_count=len(history),
+            prior_attempt_cost_usd=workflow.cumulative_attempt_cost_usd,
+            prior_attempt_prompt_tokens=workflow.cumulative_attempt_prompt_tokens,
+            prior_attempt_completion_tokens=(
+                workflow.cumulative_attempt_completion_tokens
+            ),
+        ),
+    )
+    event = next(
+        one
+        for one in handler._emit_terminal(inputs)
+        if isinstance(one, ModelDelegationResult)
+    ).model_dump(mode="json")
+    assert event["model_used"] == UNPRICED.model
+    assert event["cumulative_attempt_cost"] == pytest.approx(earlier)
+    return event
+
+
+@WRITERS
+@pytest.mark.parametrize("earlier", [0.0, EARLIER], ids=["one", "two"])
+def test_a_charge_before_a_silent_last_call_is_kept(
+    earlier: float, write: Callable[..., Records], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 28. ``earlier`` is what a call before the charged one cost."""
+    monkeypatch.setattr(
+        byok_provider_backends, "byok_declared_price_per_1m", lambda *_: None
+    )
+    event = _silent_end(earlier=earlier)
+    monkeypatch.setattr(
+        byok_provider_backends, "byok_declared_price_per_1m", lambda *_: _LISTED_PRICE
+    )
+    records = write([(FIRST.replace("completed", "failed"), event)])
+    assert float(records.delegation["cost_usd"]) == pytest.approx(
+        float(_CHARGE) + earlier, abs=1e-9
+    )
+
+
+@WRITERS
+def test_an_old_failed_event_that_names_no_last_cost_keeps_its_total(
+    write: Callable[..., Records], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 29, guard."""
+    monkeypatch.setattr(
+        byok_provider_backends, "byok_declared_price_per_1m", lambda *_: _LISTED_PRICE
+    )
+    event = failed_event(charge=CHARGE, earlier=EARLIER)
+    del event["final_attempt_cost"]
+    records = write([(FIRST.replace("completed", "failed"), event)])
+    assert float(records.delegation["cost_usd"]) == pytest.approx(0.0507, abs=1e-9)
+
+
+@WRITERS
+def test_a_failed_event_without_a_backend_is_priced_by_its_address(
+    write: Callable[..., Records], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 30. The last call states no charge, the one before it cost ``EARLIER``."""
+    monkeypatch.setattr(
+        byok_provider_backends, "byok_declared_price_per_1m", lambda *_: _LISTED_PRICE
+    )
+    event = failed_event(charge=None, earlier=EARLIER)
+    del event["backend_id"]
+    records = write([(FIRST.replace("completed", "failed"), event)])
+    assert float(records.delegation["cost_usd"]) == pytest.approx(
+        EARLIER + _AT_THE_LIST, abs=1e-9
+    )

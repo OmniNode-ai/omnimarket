@@ -112,6 +112,39 @@ class ModelRsdHandoverCheckRequest(BaseModel):
         default="",
         description="This change's own pull request as [owner/]repo#n, when the caller names it.",
     )
+    boundary_examples_file: str = Field(
+        default="",
+        description="The file the caller names for the boundary examples: a JSON list of "
+        "criterion, real caller, input and observed answer. Empty names no file.",
+    )
+    boundary_examples_required: bool = Field(
+        default=False,
+        description="The settings record's yes or no; unset reads as not required.",
+    )
+    environment_own_bytes_ceiling_bytes: int | None = Field(
+        default=None,
+        description="The settings record's ceiling for the environment's own bytes; unset "
+        "reads as not judged.",
+    )
+    store_unread: str = Field(
+        default="",
+        description="Why the lab's settings store was not read; empty when it was, or when there is none.",
+    )
+
+
+class ModelRsdBoundaryExample(BaseModel):
+    """One boundary example the writer recorded: what ran, and what it answered.
+
+    An empty or blank field counts as no example: the criterion stays missing. The check reads
+    the record and never runs the example; the writer's words are all it holds.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    criterion: str = ""
+    caller: str = ""
+    input: str = ""
+    observed_answer: str = ""
 
 
 class ModelRsdOwedTest(BaseModel):
@@ -173,6 +206,8 @@ class ModelRsdHandoverCheckPolicy(BaseModel):
     # Held by the settings store only; the contract names them and gives no value.
     clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
     clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
+    boundary_examples_required: bool = False
+    environment_own_bytes_ceiling_bytes: int | None = None
     job_record: ModelRsdJobRecordNames
 
 
@@ -189,6 +224,8 @@ class ModelRsdHandoverCheckOverlay(BaseModel):
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
     clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
     clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
+    boundary_examples_required: bool | None = None
+    environment_own_bytes_ceiling_bytes: int | None = Field(default=None, gt=0)
 
     # A clause limit of the wrong type or not above zero reads as unread: it ends only the
     # clause report, and the check's other settings are taken as stored.
@@ -199,9 +236,20 @@ class ModelRsdHandoverCheckOverlay(BaseModel):
             return None
         return value if 0 < value < math.inf else None
 
-    @field_validator("clause_faults_per_criterion_max", mode="before")
+    @field_validator(
+        "clause_faults_per_criterion_max",
+        "environment_own_bytes_ceiling_bytes",
+        mode="before",
+    )
     @classmethod
     def _readable_count(cls, value: object) -> object:
         if type(value) is not int or value <= 0:
             return None
         return value
+
+    # A yes or no of another type reads as unset: the record never turns required by a
+    # value its type does not name.
+    @field_validator("boundary_examples_required", mode="before")
+    @classmethod
+    def _readable_yes_or_no(cls, value: object) -> object:
+        return value if type(value) is bool else None

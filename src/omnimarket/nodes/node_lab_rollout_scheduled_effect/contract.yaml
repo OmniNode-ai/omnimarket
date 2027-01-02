@@ -51,6 +51,14 @@ in_process_handlers:
       class: HandlerSchemaBackupGate
     input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_schema_backup.ModelSchemaBackupRequest
     output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_schema_backup.ModelSchemaBackupResult
+  # The CronJob move of a run held by a branch pin (OMN-28116), composed by the node's factory: it takes the settings and
+  # command ports through its constructor, which the auto-wiring cannot supply.
+  factory_job_follow:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_factory_job_follow
+      class: HandlerLabFactoryJobFollow
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_factory_job_follow.ModelFactoryJobFollowRequest
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_factory_job_follow.ModelFactoryJobFollowResult
   # What a due roll passes before it starts (config.lab_roll_gate): member holds, the daily window and the drain.
   roll_gate:
     handler:
@@ -80,7 +88,7 @@ in_process_handlers:
       class: HandlerRecordProvenBuild
     input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildRequest
     output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildResult
-    description: Record the running build as proven under the roll lock without applying anything.
+    description: Record the running build as proven under the roll lock without applying anything; the request can name holds with a reason and an end, and an ended hold refuses the record.
 
 input_model:
   name: ModelRuntimeTick
@@ -102,7 +110,7 @@ descriptor:
     - "after a passed check, kubectl set image on the work record writer alone, put back if it does not come up"
     - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
-    - "runtime_lab_rollout_tick --record-running: runs the check and writes the proven-build record; applies nothing"
+    - "runtime_lab_rollout_tick --record-running: runs the check and writes the proven-build record; the request can name holds with a reason and an end, and an ended hold refuses the record; applies nothing"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
 input_subscriptions:
@@ -180,6 +188,9 @@ config:
   lab_factory_image:
     repository_name: omninode-factory
     apply_namespaces: [lab-checks, lab-mac-jobs]
+    # CronJobs a move under a branch pin leaves (OMN-28116): one the apply's tracked list marks as-declared, which keeps
+    # the image its directory declares, and one that changes broker topics, which is moved by hand.
+    as_declared: [lab-mac-jobs/landing-metrics, lab-checks/topic-provision-apply]
   # A scheduled roll that brings new schema steps waits for the day's restored database backup (OMN-27589). A schema source
   # is one image of the roll: it brings none when its layers, or the files under paths between the two revisions it was
   # built from, did not change. A source that cannot be compared counts as bringing new steps. A source with no

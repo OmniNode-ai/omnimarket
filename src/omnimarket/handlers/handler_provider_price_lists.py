@@ -11,8 +11,10 @@ read (OMN-23413 AC34), and a task prices from that copy: it never reads a list i
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
+import logging
 import os
 import stat
 from collections.abc import Callable, Mapping
@@ -38,15 +40,31 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     ModelsDevPriceLookup,
     byok_backend_provider,
     byok_model_price_with_source,
+    resolve_byok_backend_by_endpoint,
+    resolve_byok_backend_by_id,
     resolve_byok_provider_backend,
 )
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.models.provider_price_lists import (
     ModelPriceListLine,
+    ModelPriceTable,
     ModelProviderPriceListsRequest,
     ModelProviderPriceListsResult,
     ModelRenewedPriceList,
+    ModelTablePrice,
 )
+
+logger = logging.getLogger(__name__)
+
+#: The rows for the asked pairs of provider and model. There is always one row at least,
+#: so that an empty table is told apart from a model that no list names.
+_TABLE_PRICES = """
+    SELECT kept.newest, price.provider, price.model_id, price.input_usd_per_million,
+           price.output_usd_per_million, price.read_at
+    FROM (SELECT max(read_at) AS newest FROM omninode_internal.provider_price_lists) kept
+    LEFT JOIN omninode_internal.provider_price_lists price
+      ON (price.provider, price.model_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))
+"""
 
 #: Stands where a key would stand while a public list is read; it is never sent.
 _NO_KEY = "no-key-is-sent"
@@ -70,6 +88,11 @@ def _get_without_key(
     """Read a public list: the header that would carry a key is left out."""
     headers = {k: v for k, v in (extra_headers or {}).items() if _NO_KEY not in v}
     return byok_model_discovery.get_models_json(url=url, extra_headers=headers, **call)
+
+
+def read_public_list(provider: str) -> ModelByokModelListing:
+    """``provider``'s own model list, read now and without a key."""
+    return list_byok_models(provider, _NO_KEY, get=_get_without_key)
 
 
 class HandlerProviderPriceLists:
@@ -106,7 +129,7 @@ class HandlerProviderPriceLists:
         )
 
     def _renewed(self, provider: str) -> ModelRenewedPriceList:
-        listing = list_byok_models(provider, _NO_KEY, get=_get_without_key)
+        listing = read_public_list(provider)
         refused = listing.outcome if listing.outcome != "listed" else "empty"
         error = (
             None
@@ -267,7 +290,29 @@ class HandlerProviderPriceLists:
         A list that states only one of the two prices states no price. Read from disk, never
         from the provider. An old list's date is part of the source.
         """
-        sides = self._listed_sides(provider, model_id)
+        return self._stated_price(provider, self._listed_sides(provider, model_id))
+
+    def _table_price(
+        self, provider: str, model_id: str, table: ModelPriceTable | None
+    ) -> tuple[tuple[Decimal, Decimal], str, str] | None:
+        """The same from the rows of the cloud's table."""
+        for row in table.prices if table is not None else ():
+            if (row.provider, row.model_id) == (provider, model_id):
+                return self._stated_price(
+                    provider,
+                    (
+                        row.input_usd_per_million,
+                        row.output_usd_per_million,
+                        row.read_at,
+                    ),
+                )
+        return None
+
+    def _stated_price(
+        self,
+        provider: str,
+        sides: tuple[Decimal | None, Decimal | None, datetime] | None,
+    ) -> tuple[tuple[Decimal, Decimal], str, str] | None:
         if sides is None:
             return None
         price_in, price_out, kept_at = sides
@@ -286,22 +331,104 @@ class HandlerProviderPriceLists:
         model_name: str,
         *,
         models_dev_price: ModelsDevPriceLookup | None = None,
+        table: ModelPriceTable | None = None,
     ) -> tuple[tuple[Decimal, Decimal], str, str | None] | None:
         """The price that a run is counted at now: ``((input, output), source, read_at)``.
 
         USD per 1M tokens. The one place that decides which source wins (OMN-26688 AC20):
-        the price in the provider's own kept list, else the fixed one or models.dev's, in
-        the order of ``byok_model_price_with_source``. None: no price is known, and the call
+        the price in ``table``, the rows that a cloud writer read, else the one in the
+        provider's own kept list, else the fixed one or models.dev's, in the order of
+        ``byok_model_price_with_source``. None: no price is known, and the call
         is unpriced. A run that is already stored is not priced here, because today's list
         says nothing about it (``byok_model_price_per_1m``).
         """
         provider = byok_backend_provider(backend_id)
-        listed = (
-            self._listed_price(provider, model_name) if provider is not None else None
-        )
+        listed = None
+        if provider is not None:
+            listed = self._table_price(
+                provider, model_name, table
+            ) or self._listed_price(provider, model_name)
         return listed or byok_model_price_with_source(
             backend_id, endpoint_url, model_name, models_dev_price=models_dev_price
         )
+
+    async def prices_in_table(
+        self, count: Callable[[Callable[..., float | None]], object], db: Any
+    ) -> ModelPriceTable | None:
+        """The rows of the cloud's price table that a run needs, or None.
+
+        ``count`` counts the run with the price function that it is given. The one given
+        here only notes which prices are asked for, so a run without a call to a provider
+        with a public list costs no read. A table that is missing, empty or refused is told
+        in one warning, by its kind only: the text of a refusal can name the address.
+        """
+        asked: set[tuple[str, str]] = set()
+
+        def note(
+            *,
+            backend_id: str | None,
+            model_name: str,
+            endpoint_url: str | None = None,
+            **_tokens: int,
+        ) -> None:
+            backend = None
+            if backend_id:
+                backend = resolve_byok_backend_by_id(backend_id)
+            elif endpoint_url:
+                backend = resolve_byok_backend_by_endpoint(endpoint_url)
+            provider = byok_backend_provider(backend.backend_id) if backend else None
+            if provider in _settings()["public"]:
+                asked.add((str(provider), model_name))
+
+        count(note)
+        if not asked:
+            return None
+        providers, models = zip(*sorted(asked), strict=True)
+        try:
+            rows = await self._read_table(db, list(providers), list(models))
+            if rows[0]["newest"] is not None:
+                return ModelPriceTable(
+                    prices=tuple(
+                        ModelTablePrice(
+                            **{k: v for k, v in dict(row).items() if k != "newest"}
+                        )
+                        for row in rows
+                        if row["provider"] is not None
+                    )
+                )
+            why = "it is empty"
+        except Exception as exc:  # A run is recorded whatever the table does.
+            why = type(exc).__name__
+        logger.warning(
+            "The table provider_price_lists gives no price (%s); the run is counted "
+            "without it.",
+            why,
+        )
+        return None
+
+    @staticmethod
+    async def _read_table(db: Any, providers: list[str], models: list[str]) -> Any:
+        """The rows of the table, or ``TimeoutError`` after ``table_seconds``.
+
+        A read that is given up cuts its connection at once. Without that the connection
+        waits until the server confirms the end, which a silent server never does, and the
+        writer waits for every connection when it closes its pools. The server then hears
+        nothing of the end, so it has a time limit of its own for the query.
+        """
+        seconds = float(_settings()["table_seconds"])
+        async with (
+            asyncio.timeout(seconds),
+            db.pool.acquire(timeout=seconds) as connection,
+        ):
+            try:
+                await connection.execute(
+                    f"SET statement_timeout = {int(seconds * 2000)}"
+                )
+                return await connection.fetch(_TABLE_PRICES, providers, models)
+            except asyncio.CancelledError:
+                with contextlib.suppress(Exception):  # it may be lost already
+                    connection.terminate()
+                raise
 
     def listed_as_paid(self, provider: str, model_id: str) -> bool:
         """True when the provider's own kept list states a price above zero, on either side."""

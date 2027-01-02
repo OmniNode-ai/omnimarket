@@ -1535,6 +1535,12 @@ db_io:
       migration: src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql
       access: read_write
       role: merge_override_verdicts
+    - name: provider_price_lists
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_provider_price_refresh_effect/migrations/0001_create_provider_price_lists.sql
+      access: read_write
+      role: provider_price_lists
     - name: nightly_loop_configs
       database_ref: application
       schema: omninode_internal
@@ -1589,6 +1595,12 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_skill_executions/migrations/0001_create_skill_execution_snapshots.sql
       access: write
       role: skill_executions_aggregate
+    - name: tenant_computer_providers
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_tenant_credentials/migrations/0012_create_tenant_computer_providers.sql
+      access: read_write
+      role: computer_providers
     - name: tenant_inference_credentials
       database_ref: application
       schema: public
@@ -2542,6 +2554,10 @@ written_elsewhere:
     reason: local_sqlite
     files:
       - src/omnimarket/nodes/node_automation_liveness_watchdog_effect/handlers/outbox_store.py
+  - name: places
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py
   - name: plan
     reason: local_sqlite
     files:
@@ -2562,6 +2578,10 @@ written_elsewhere:
     reason: local_sqlite
     files:
       - src/omnimarket/nodes/node_agent_performance_review_store_effect/sqlite_store/migrations.py
+  - name: scope
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py
   - name: task_events
     reason: local_sqlite
     files:

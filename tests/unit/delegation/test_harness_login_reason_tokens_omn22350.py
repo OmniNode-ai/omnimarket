@@ -31,6 +31,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     ScriptedRunner,
     call_request,
     load_overlay,
+    open_quota,
 )
 from tests.unit.delegation.test_claude_harness_pool_logins_omn27099 import (
     GOOD,
@@ -82,6 +83,7 @@ async def test_the_attempt_record_and_terminal_keep_the_tokens() -> None:
     reasons = (Reason.SUBSCRIPTION_LOGIN_UNUSABLE, Reason.KEYED_UNRESOLVED)
     sink = ListCostSink()
     result = await HandlerHarnessBackendCall(
+        quota=open_quota(),
         runner=ScriptedRunner([_refused(*reasons)]),
         gate=AcceptAllGate(),
         cost_sink=sink,

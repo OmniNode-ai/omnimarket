@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""What is asked and answered when the kept model prices are renewed (OMN-26688 AC20)."""
+"""The kept model prices: how they are renewed, and how the cloud hands them on
+(OMN-26688 AC20)."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from decimal import Decimal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class ModelProviderPriceListsRequest(BaseModel):
@@ -47,3 +50,24 @@ class ModelProviderPriceListsResult(BaseModel):
     lines: tuple[ModelPriceListLine, ...] = Field(exclude=True)
     #: True when any of the lists could not be renewed.
     failed: bool = Field(exclude=True)
+
+
+class ModelTablePrice(BaseModel):
+    """One row of the table ``provider_price_lists``. A price that the list does not
+    state is None, never 0."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    provider: str
+    model_id: str
+    input_usd_per_million: Decimal | None
+    output_usd_per_million: Decimal | None
+    read_at: AwareDatetime
+
+
+class ModelPriceTable(BaseModel):
+    """The rows of the table that one run needs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prices: tuple[ModelTablePrice, ...]

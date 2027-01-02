@@ -57,6 +57,10 @@ from typing import Any
 UNIT_PREFIX = "onexlane-"
 TAG_ENV = "ONEX_LANE_GUARD"
 DEADLINE_ENV = "ONEX_LANE_GUARD_DEADLINE"
+# OMN-28167: a JSON word list the host's lane environment puts before a lane's command (the write fence, the
+# node's runtime_lane_write_fence), and the file that program writes the names of the refused writes to.
+FENCE_ENV = "ONEX_LANE_WRITE_FENCE"
+FENCE_REPORT_ENV = "ONEX_LANE_WRITE_FENCE_REPORT"
 HARD_CAP_S = 3 * 3600
 GRACE_S = 120
 KILL_AFTER_S = 60
@@ -160,7 +164,12 @@ def backstop_runtime_s(limits: Limits, stop_notice_s: float = STOP_NOTICE_S) -> 
 
 
 def scope_argv(
-    unit: str, limits: Limits, command: list[str], stop_notice_s: float = STOP_NOTICE_S
+    unit: str,
+    limits: Limits,
+    command: list[str],
+    stop_notice_s: float = STOP_NOTICE_S,
+    *,
+    no_expand: bool = False,
 ) -> list[str]:
     """``systemd-run --user --scope``: the limits as unit properties, the command after ``--``."""
     return [
@@ -186,6 +195,8 @@ def scope_argv(
         f"TasksMax={limits.tasks_max}",
         "-p",
         f"TimeoutStopSec={STOP_TIMEOUT_S}",
+        # a newer systemd-run expands ``$`` words of a scope: the command must reach the worker as written
+        *(["--expand-environment=no"] if no_expand else []),
         "--",
         *command,
     ]
@@ -285,7 +296,7 @@ def gather_facts(
     )
     ok = False
     if linux and shutil.which("systemd-run") and shutil.which("systemctl"):
-        try:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             ok = (
                 run(
                     ["systemctl", "--user", "show-environment"],
@@ -296,8 +307,6 @@ def gather_facts(
                 ).returncode
                 == 0
             )
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
     controllers = user_controllers() if linux else []
     return {
         "linux": linux,
@@ -307,6 +316,14 @@ def gather_facts(
         "timeout": bool(shutil.which("timeout")),
         "prlimit": bool(shutil.which("prlimit")),
         "linger": linger_state(run, env) if linux else "na",
+        # an older systemd-run refuses the option; ``ok`` says systemd-run is there to ask
+        "no_expand_option": ok
+        and "--expand-environment"
+        in str(
+            run(
+                ["systemd-run", "--help"], capture_output=True, check=False, env=env
+            ).stdout
+        ),
     }
 
 
@@ -490,7 +507,7 @@ def kill_pids(
         except ProcessLookupError:
             return False
         except PermissionError:
-            return True
+            pass
         return True
 
     alive = alive or is_alive
@@ -556,10 +573,33 @@ def reap_unit(
     kill: Any = kill_pids,
     environ: dict[str, str] | None = None,
     tracked: dict[int, float] | None = None,
+    settle_s: float = 0.0,
+    stop_signal: list[int] | None = None,
 ) -> dict[str, Any]:
     """Stop the systemd unit (when there is one) and kill every process that carries the unit's tag, and every
     ``tracked`` descendant (pid -> epoch it started) that is still the same process (macOS hides the
-    environment from ps, so there the guard follows the process tree while the command runs)."""
+    environment from ps, so there the guard follows the process tree while the command runs).
+
+    ``settle_s`` first gives those processes that long to end on their own, unless a stop signal arrives (OMN-28763:
+    an engine's session-end hook returns at once and works in a detached process). One reading can miss a process born
+    while it was read whose parent has since exited, so the unit is empty only after three empty readings in a row."""
+
+    def members() -> list[Any]:
+        born = tracked or {}
+        return [
+            p
+            for p in read_table()
+            if p.pid != os.getpid()
+            and (
+                p.tag == unit
+                or (p.pid in born and same_process(p, born[p.pid], time.time()))
+            )
+        ]
+
+    empty, end = 0, time.monotonic() + settle_s
+    while settle_s and empty < 3 and not stop_signal and time.monotonic() < end:
+        empty = 0 if members() else empty + 1
+        time.sleep(settle_s / 100)
     stopped = False
     if sys.platform.startswith("linux") and shutil.which("systemctl"):
         env = systemd_env(environ)
@@ -584,20 +624,7 @@ def reap_unit(
                 )
             except (OSError, subprocess.TimeoutExpired):
                 pass
-    me = os.getpid()
-    table = read_table()
-    now = time.time()
-    victims = [p for p in table if p.tag == unit and p.pid != me]
-    seen = {p.pid for p in victims}
-    for p in table:
-        born = (tracked or {}).get(p.pid)
-        if (
-            born is not None
-            and p.pid not in seen
-            and p.pid != me
-            and same_process(p, born, now)
-        ):
-            victims.append(p)
+    victims = members()
     outcome = kill([p.pid for p in victims]) if victims else {}
     return {
         "unit": unit,
@@ -655,6 +682,7 @@ CAUSE_OOM_KILL = "oom_kill"
 CAUSE_RUNTIME_MAX = "runtime_max"
 CAUSE_SIGNAL = "signal"
 CAUSE_EXIT_CODE = "exit_code"
+CAUSE_WRITE_REFUSED = "write_refused"
 TREE_DEPTHS = (1, 2)
 RECORD_STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -682,9 +710,7 @@ def find_trees(worktrees_dir: str, lane: str, max_trees: int) -> list[str]:
     """The outermost git trees under ``<worktrees_dir>/<lane>`` (depth 1 or 2, the layout the closeout inventory
     reads), sorted, at most ``max_trees``; empty when the lane directory is missing."""
     lane_dir = Path(worktrees_dir) / lane
-    found: list[str] = []
-    if not lane_dir.is_dir():
-        return found
+    found: list[str] = []  # os.walk yields nothing for a missing directory
     for root, dirs, files in os.walk(lane_dir):
         depth = len(Path(root).relative_to(lane_dir).parts)
         if depth in TREE_DEPTHS and ".git" in (*dirs, *files):
@@ -758,40 +784,9 @@ def read_tree(
     return out
 
 
-def build_end_record(
-    *,
-    unit: str,
-    lane: str,
-    host: str,
-    mode: str,
-    cause: str,
-    rc: int,
-    signal: int | None,
-    mem_peak_bytes: int | None,
-    mem_limit_bytes: int,
-    mem_enforced: bool,
-    runtime_s: float,
-    runtime_limit_s: int,
-    ended_at: str,
-    trees: list[dict[str, object]],
-) -> dict[str, object]:
-    return {
-        "schema_version": END_RECORD_SCHEMA,
-        "unit": unit,
-        "lane": lane,
-        "host": host,
-        "mode": mode,
-        "cause": cause,
-        "exit": end_exit_code(rc),
-        "signal": signal,
-        "mem_peak_bytes": mem_peak_bytes,
-        "mem_limit_bytes": mem_limit_bytes,
-        "mem_enforced": mem_enforced,
-        "runtime_s": runtime_s,
-        "runtime_limit_s": runtime_limit_s,
-        "ended_at": ended_at,
-        "trees": trees,
-    }
+def build_end_record(*, rc: int, **facts: object) -> dict[str, object]:
+    """The record of the facts its caller names (the reader's model says which), with the exit code of ``rc``."""
+    return {"schema_version": END_RECORD_SCHEMA, "exit": end_exit_code(rc), **facts}
 
 
 def write_end_record(record_dir: str, unit: str, record: dict[str, object]) -> str:
@@ -828,7 +823,7 @@ def _cgroup_dir(pid: int) -> Path | None:
             if line.startswith("0::"):
                 return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
     except OSError:
-        return None
+        pass
     return None
 
 
@@ -917,27 +912,37 @@ def run_guarded(
     that ended by a memory kill, the runtime limit, a signal or a non-zero exit leaves one typed record in
     ``record_dir``; a clean exit leaves none."""
     if not command:
-        sys.stderr.write("lane_guard_host: no command after --" + "\n")
+        sys.stderr.write("lane_guard_host: no command after --\n")
         return EXIT_USAGE
     started = time.time()
     deadline = started + limits.runtime_s
     facts = gather_facts()
     mode = select_mode(facts)
     env = systemd_env() if mode == MODE_SCOPE else dict(os.environ)
+    scoped = mode == MODE_SCOPE
     env[TAG_ENV] = unit
     env[DEADLINE_ENV] = str(int(deadline))
+    report = state_dir() / f"{unit}.refused.json"
+    env[FENCE_REPORT_ENV] = str(report)
+    fenced = [*json.loads(env.get(FENCE_ENV) or "[]"), *command]
     notice_s = stop_notice_s if limits.kind == "lane" else 0.0
-    if mode == MODE_SCOPE:
-        argv = scope_argv(unit, limits, command, notice_s)
+    if scoped:
+        argv = scope_argv(
+            unit,
+            limits,
+            fenced,
+            notice_s,
+            no_expand=facts["no_expand_option"],
+        )
     elif mode == MODE_TIMEOUT:
-        argv = timeout_argv(limits, command, notice_s)
+        argv = timeout_argv(limits, fenced, notice_s)
     else:
-        argv = list(command)
+        argv = fenced
     enforced = {
         "runtime": True,
-        "memory": mode in (MODE_SCOPE, MODE_TIMEOUT),
-        "swap": mode == MODE_SCOPE,
-        "cpu": mode == MODE_SCOPE and "cpu" in facts.get("controllers", []),
+        "memory": mode != MODE_WATCHDOG,
+        "swap": scoped,
+        "cpu": scoped and "cpu" in facts.get("controllers", []),
     }
     start_info: dict[str, object] = {
         "event": "start",
@@ -961,24 +966,20 @@ def run_guarded(
         signal.signal(sig, on_signal)
     # systemd-run itself starts when the lane's program does not exist and exits 1 ("Failed to find executable"), so
     # a missing program is resolved here, the same in every mode: exit 127, as a shell would.
-    if shutil.which(command[0], path=env.get("PATH", os.defpath)) is None:
-        missing = f"cannot start {command[0]}: no such executable"
-        _emit("LANE-GUARD", {**start_info, "error": missing})
-        _emit(
-            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": missing}
-        )
-        return 127
     try:
+        if shutil.which(command[0], path=env.get("PATH", os.defpath)) is None:
+            raise OSError(f"{command[0]}: no such executable")
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
     except OSError as exc:
-        _emit("LANE-GUARD", {**start_info, "error": f"cannot start {argv[0]}: {exc}"})
+        failed = f"cannot start {exc}"
+        _emit("LANE-GUARD", {**start_info, "error": failed})
         _emit(
-            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": str(exc)}
+            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": failed}
         )
         return 127
     start_info["pid"] = proc.pid
     _emit("LANE-GUARD", start_info)
-    watch = _CgroupWatch(proc.pid, unit) if mode == MODE_SCOPE else None
+    watch = _CgroupWatch(proc.pid, unit) if scoped else None
     if watch:
         watch.start()
     tracker = None if sys.platform.startswith("linux") else _TreeTracker(proc.pid)
@@ -1025,13 +1026,18 @@ def run_guarded(
         tracker.join(timeout=2)
     ended = time.time()
     verdict = (
-        scope_result(unit) if mode == MODE_SCOPE else None
+        scope_result(unit) if scoped else None
     )  # before reap_unit resets the failed scope
-    residue = reap_unit(unit, tracked=tracker.seen if tracker else None)
-    deadline_hit = (
+    residue = reap_unit(
+        unit,
+        tracked=tracker.seen if tracker else None,
+        settle_s=notice_s,
+        stop_signal=stop_signal,
+    )
+    deadline_hit = bool(
         deadline_fired or verdict == "timeout" or (ended >= deadline - 2 and rc != 0)
     )
-    end_info: dict[str, object] = {
+    end_info: dict[str, Any] = {
         "event": "end",
         "unit": unit,
         "mode": mode,
@@ -1039,13 +1045,13 @@ def run_guarded(
         "exit": end_exit_code(rc),
         "signal": -rc if rc < 0 else None,
         "elapsed_s": round(ended - started, 1),
-        "deadline_hit": bool(deadline_hit),
+        "deadline_hit": deadline_hit,
         "stopped_by_signal": stop_signal[0] if stop_signal else None,
         "stop_phase": stop_phase,
         "residue_killed": len(residue["killed"]),
         "residue": residue["killed"],
     }
-    if mode == MODE_SCOPE:
+    if scoped:
         end_info["scope_result"] = verdict
     if watch:
         end_info.update(
@@ -1055,14 +1061,17 @@ def run_guarded(
                 "oom_kills": max(watch.oom_kills, 1 if verdict == "oom-kill" else 0),
             }
         )
+    refused = json.loads(report.read_bytes()) if report.is_file() else []
+    report.unlink(missing_ok=True)
+    named = {"refused_writes": refused} if refused else {}
     cause = classify_end(
         rc,
         verdict,
-        bool(deadline_hit),
-        stop_signal[0] if stop_signal else None,
+        deadline_hit,
+        end_info["stopped_by_signal"],
         watch.oom_kills if watch else 0,
-    )
-    end_info["cause"] = cause
+    ) or (CAUSE_WRITE_REFUSED if refused else None)
+    end_info.update(named, cause=cause)
     if cause is not None and end_record is not None:
         try:
             trees = [
@@ -1078,14 +1087,15 @@ def run_guarded(
                 mode=mode,
                 cause=cause,
                 rc=rc,
-                signal=-rc if rc < 0 else None,
-                mem_peak_bytes=watch.peak if watch else None,
+                signal=end_info["signal"],
+                mem_peak_bytes=end_info.get("mem_peak_bytes"),
                 mem_limit_bytes=limits.mem_bytes,
-                mem_enforced=bool(enforced["memory"]),
-                runtime_s=round(ended - started, 1),
+                mem_enforced=enforced["memory"],
+                runtime_s=end_info["elapsed_s"],
                 runtime_limit_s=limits.runtime_s,
                 ended_at=time.strftime(RECORD_STAMP, time.gmtime(ended)),
                 trees=trees,
+                **named,
             )
             end_info["end_record"] = write_end_record(
                 str(end_record["record_dir"]), unit, record
@@ -1200,26 +1210,24 @@ def main(argv: list[str] | None = None) -> int:
         split = words.index("--")
         words, command = words[:split], words[split + 1 :]
     ns = _parser().parse_args(words)
+    if ns.cmd in ("run", "reap") and not ns.unit.startswith(UNIT_PREFIX):
+        sys.stderr.write(
+            f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}\n"
+        )
+        return EXIT_USAGE
     if ns.cmd == "run":
-        if not ns.unit.startswith(UNIT_PREFIX):
-            sys.stderr.write(
-                f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}"
-                + "\n"
-            )
-            return EXIT_USAGE
         try:
             limits = Limits(
                 ns.runtime_s, ns.mem_bytes, ns.cpu_pct, ns.tasks_max, ns.kind
             )
         except ValueError as exc:
-            sys.stderr.write(f"lane_guard_host: {exc}" + "\n")
+            sys.stderr.write(f"lane_guard_host: {exc}\n")
             return EXIT_USAGE
         end_record: dict[str, Any] | None = None
         if ns.record_dir is not None:
             if None in (ns.worktrees_dir, ns.git_timeout_s, ns.max_trees):
                 sys.stderr.write(
-                    "lane_guard_host: --record-dir needs --worktrees-dir, --git-timeout-s and --max-trees"
-                    + "\n"
+                    "lane_guard_host: --record-dir needs --worktrees-dir, --git-timeout-s and --max-trees\n"
                 )
                 return EXIT_USAGE
             end_record = {
@@ -1237,12 +1245,6 @@ def main(argv: list[str] | None = None) -> int:
             stop_notice_s=ns.stop_notice_s,
         )
     if ns.cmd == "reap":
-        if not ns.unit.startswith(UNIT_PREFIX):
-            sys.stderr.write(
-                f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}"
-                + "\n"
-            )
-            return EXIT_USAGE
         _emit("LANE-GUARD-STOP", reap_unit(ns.unit), sys.stdout)
         return 0
     if ns.cmd == "probe":

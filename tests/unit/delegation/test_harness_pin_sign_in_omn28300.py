@@ -59,6 +59,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     TierSettings,
     call_request,
     load_overlay,
+    open_quota,
 )
 from tests.unit.delegation.test_harness_execute_producer_omn26220 import (
     HARNESS_COMMAND_TOPIC,
@@ -134,6 +135,7 @@ async def test_harness_pin_without_sign_in_refused_by_the_handler(
         ),
     )
     handler = HandlerHarnessBackendCall(
+        quota=open_quota(),
         runner=runner,
         gate=AcceptAllGate(),
         cost_sink=ListCostSink(),
@@ -207,6 +209,7 @@ async def test_harness_pin_without_sign_in_refused_when_the_pool_store_is_undecl
         pool=no_pool,
     )
     handler = HandlerHarnessBackendCall(
+        quota=open_quota(),
         runner=runner,
         gate=AcceptAllGate(),
         cost_sink=ListCostSink(),

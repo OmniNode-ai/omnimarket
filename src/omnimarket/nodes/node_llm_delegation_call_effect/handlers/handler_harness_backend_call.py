@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 
 from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
+from omnimarket.events.provider_quota import ModelProviderQuotaObserved
 from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.handlers.routing.harness_sign_in import (
     missing_sign_in_detail,
@@ -27,6 +28,7 @@ from omnimarket.models.delegation.model_delegation_routing_overlay import (
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendKind,
     EnumDelegationBackendSurface,
+    EnumDelegationHarness,
     ModelDelegationBackendConfig,
 )
 from omnimarket.models.model_harness_backend_call import (
@@ -45,6 +47,7 @@ from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
 from omnimarket.protocols.protocol_harness_backend_call import (
     ProtocolHarnessAnswerGate,
     ProtocolHarnessCostSink,
+    ProtocolHarnessQuota,
     ProtocolHarnessRunner,
 )
 from omnimarket.protocols.protocol_harness_sign_in import ProtocolHarnessSignIn
@@ -84,11 +87,13 @@ class HandlerHarnessBackendCall:
         gate: ProtocolHarnessAnswerGate,
         cost_sink: ProtocolHarnessCostSink,
         overlay: ModelDelegationRoutingOverlay | None = None,
+        quota: ProtocolHarnessQuota,
     ) -> None:
         self._runner = runner
         self._gate = gate
         self._cost_sink = cost_sink
         self._overlay = overlay
+        self._quota = quota
 
     def _rungs(
         self,
@@ -194,6 +199,26 @@ class HandlerHarnessBackendCall:
             detail = "; ".join(missing)
         return held, refused, detail
 
+    async def _next_rungs(
+        self,
+        request: ModelHarnessBackendCallRequest,
+        overlay: ModelDelegationRoutingOverlay,
+        refused: list[ModelHarnessRungRefusal],
+        detail: str,
+    ) -> tuple[
+        list[tuple[str, ModelDelegationBackendConfig]],
+        list[ModelHarnessRungRefusal],
+        str,
+    ]:
+        """The signed-in rungs of the class's own chain, as an unpinned request is admitted to them."""
+        chain, chain_refused, _ = self._rungs(
+            request.model_copy(update={"pinned_backend_id": None}), overlay
+        )
+        held, all_refused, chain_detail = await self._signed_in(
+            chain, [*refused, *chain_refused], detail
+        )
+        return held, all_refused, detail or chain_detail
+
     async def handle(
         self, request: ModelHarnessBackendCallRequest
     ) -> ModelHarnessBackendCallResult:
@@ -203,7 +228,18 @@ class HandlerHarnessBackendCall:
             else rtp.load_delegation_routing_overlay()
         )
         rungs, refused, detail = self._rungs(request, overlay)
+        # OMN-28950: a pinned Grok Build backend with no sign-in hands over to the class's chain.
+        pinned_grok = any(
+            backend.harness is EnumDelegationHarness.GROK_BUILD
+            and backend.backend_id == request.pinned_backend_id
+            for _, backend in rungs
+        )
         rungs, refused, detail = await self._signed_in(rungs, refused, detail)
+        if pinned_grok and not rungs:
+            rungs, refused, detail = await self._next_rungs(
+                request, overlay, refused, detail
+            )
+            pinned_grok = False
         if not rungs:
             return ModelHarnessBackendCallResult(
                 request_id=request.request_id,
@@ -213,10 +249,42 @@ class HandlerHarnessBackendCall:
                 detail=detail,
             )
         attempts: list[ModelHarnessAttemptRecord] = []
-        for number, (tier, backend) in enumerate(rungs, start=1):
+        observed: list[ModelProviderQuotaObserved] = []
+        quota_unknown = False
+        failed_detail = "every admitted harness rung was rejected by the gate or failed"
+        for tier, backend in rungs:
+            # ``rungs`` may grow while walked: the list iterator reads the appended rungs.
+            if backend.harness is EnumDelegationHarness.CLAUDE_GLM:
+                refusal = (
+                    EnumHarnessRungRefusal.QUOTA_UNREADABLE
+                    if quota_unknown
+                    else await self._quota.handle(backend, observed)
+                )
+                if refusal is not None:
+                    refused.append(
+                        ModelHarnessRungRefusal(
+                            tier=tier,
+                            backend_id=backend.backend_id,
+                            refusals=(refusal,),
+                        )
+                    )
+                    continue
+            number = len(attempts) + 1
             assert backend.harness is not None
             timeout = min(request.timeout_seconds, backend.timeout_ms / 1000)
             receipt = await self._runner.run(backend, request.prompt, timeout)
+            if receipt.exit_cause == "provider_quota":
+                try:
+                    event = self._quota.observe(backend, receipt, request.request_id)
+                except Exception as exc:
+                    logger.warning(
+                        "Quota observation unavailable (%s)", type(exc).__name__
+                    )
+                    event = None
+                if event is None or event.blocked_until is None:
+                    quota_unknown = True
+                else:
+                    observed.append(event)
             verdict = (
                 self._gate.judge(request, backend, receipt.answer)
                 if receipt.exit_cause == "completed"
@@ -265,13 +333,19 @@ class HandlerHarnessBackendCall:
                     attempts=tuple(attempts),
                     refused_rungs=tuple(refused),
                 )
+            if receipt.exit_cause == "api_key_login_refused" and receipt.detail:
+                failed_detail = receipt.detail
+            if pinned_grok and receipt.exit_cause == "not_logged_in":
+                pinned_grok = False
+                more, refused, _ = await self._next_rungs(request, overlay, refused, "")
+                rungs.extend(more)
         return ModelHarnessBackendCallResult(
             request_id=request.request_id,
-            status="rejected",
+            status="rejected" if attempts else "refused",
             ok=False,
             attempts=tuple(attempts),
             refused_rungs=tuple(refused),
-            detail="every admitted harness rung was rejected by the gate or failed",
+            detail=failed_detail if attempts else "no rung admitted by provider quota",
         )
 
 

@@ -37,6 +37,7 @@ Failure modes, listed before the code:
   C1  a ~/.onex/config.yaml that cannot be read stops onex with a raw error.
   S1  a server of 8 December breaks the list or a change instead of showing the names.
   P1  one of the ten providers works on one side only.
+  D1  a handler that the node offers is missing in its contract, or the contract names one that is gone.
 """
 
 from __future__ import annotations
@@ -59,6 +60,19 @@ from omnibase_infra.gateway.client.store_gateway_credential import (
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from omnimarket.handlers.model_scope_record import write_model_scope
+from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
+    EnumCloudSyncStatus,
+    EnumCloudSyncWhy,
+)
+from omnimarket.models.cloud_provider_sync.model_cloud_provider_sync import (
+    ModelCloudKeyYes,
+    ModelCloudProviderKeySaveRequest,
+    ModelCloudProviderListRequest,
+    ModelCloudProviderListResult,
+    ModelCloudProviderModelsChangeRequest,
+    ModelCloudProviderSyncSettings,
+    ModelCloudSyncResult,
+)
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers import (
     handler_cloud_provider_sync,
 )
@@ -67,19 +81,6 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_pro
     HandlerCloudProviderList,
     HandlerCloudProviderModelsChange,
     create_cloud_provider_container,
-)
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
-    EnumCloudSyncStatus,
-    EnumCloudSyncWhy,
-)
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync import (
-    ModelCloudKeyYes,
-    ModelCloudProviderKeySaveRequest,
-    ModelCloudProviderListRequest,
-    ModelCloudProviderListResult,
-    ModelCloudProviderModelsChangeRequest,
-    ModelCloudProviderSyncSettings,
-    ModelCloudSyncResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -257,6 +258,7 @@ def test_each_provider_shows_where_it_is_with_its_cloud_models_in_order(
         ((200, "<html>sign in</html>"), Why.CLOUD_PROBLEM),
         ((200, '{"detail": "not a list"}'), Why.CLOUD_PROBLEM),
         ((401, '{"detail": "Unauthorized"}'), Why.CLOUD_KEY_REFUSED),
+        ((403, '{"detail": "Forbidden"}'), Why.CLOUD_KEY_REFUSED),
     ],
 )
 def test_a_list_that_was_not_read_never_says_not_in_the_cloud(
@@ -917,6 +919,36 @@ def test_a_stale_version_is_refused_and_changes_nothing(onex: Onex) -> None:
     assert len(dev.heard_of("PATCH")) == 1
 
 
+@pytest.mark.parametrize(
+    ("there", "read", "ended"),
+    [
+        (["onex", "choice"], None, (Status.DONE, None, 5)),
+        (["choice", "onex"], None, (Status.NOT_DONE, Why.CHANGED_ELSEWHERE, None)),
+        (["onex", "choice"], 500, (Status.NOT_KNOWN, Why.CLOUD_PROBLEM, None)),
+    ],
+    ids=["the_same_list", "another_order", "the_list_cannot_be_read"],
+)
+def test_after_a_stale_version_the_list_says_what_the_cloud_has(
+    onex: Onex,
+    there: list[str],
+    read: int | None,
+    ended: tuple[EnumCloudSyncStatus, EnumCloudSyncWhy | None, int | None],
+) -> None:
+    """M1: someone else was first, perhaps with the very same list. An undo has to know
+    when nobody can say it."""
+    dev = onex.clouds["dev"]
+    row = dev.add("openai", there)
+    row["version"] = 5
+    if read is not None:
+        dev.list_answer = (read, "{}")
+
+    result = onex.change(row, "onex", "choice", version=4)
+
+    assert (result.status, result.why, result.version) == ended
+    assert (row["models"], row["version"]) == (there, 5)
+    assert len(dev.heard_of("PATCH")) == 1
+
+
 def test_a_change_without_an_answer_is_looked_up_and_not_sent_again(onex: Onex) -> None:
     """M2: the cloud has the new order and never answered."""
     dev = onex.clouds["dev"]
@@ -1036,3 +1068,15 @@ def test_the_time_limit_is_longer_than_the_longest_save() -> None:
     )
 
     assert contract["descriptor"]["timeout_ms"] > longest * 1000
+
+
+def test_the_contract_names_every_handler_of_the_node() -> None:
+    """D1."""
+    module = handler_cloud_provider_sync
+    contract = yaml.safe_load(
+        Path(module.__file__).parents[1].joinpath("contract.yaml").read_text("utf-8")
+    )
+    routed = [row["handler"]["name"] for row in contract["handler_routing"]["handlers"]]
+
+    offered = [name for name in module.__all__ if name.startswith("Handler")]
+    assert sorted(routed) == sorted(offered)

@@ -61,6 +61,12 @@ description: |
   or absent login (exit_cause not_logged_in) moves to the next declared credential; with none left the call is refused by
   name. The receipt carries the model the harness reported it ran (OMN-26043).
 
+  The Grok Build harness (harness: grok-build, OMN-28950) is explicit_pin_only and runs grok headless on the signed-in
+  plan alone, with read-only tools in a clean temporary directory. XAI_API_KEY in the environment, or a model key in
+  the Grok config, is refused by name (api_key_login_refused). With no sign-in nothing is launched: the pin is refused
+  as not_signed_in and the task class's chain runs. Its claude_harness_tiers row names credential_order
+  [subscription] and max_concurrent_jobs, the runs one host holds at once.
+
   HandlerClaudeCredentialProbe runs one Claude Code call that proves the credential in
   the host's environment (OMN-21626). It takes ModelClaudeCredentialProbeRequest (prompt,
   model, timeout_seconds) and returns ModelClaudeCredentialProbeReceipt (redacted bounded
@@ -267,6 +273,7 @@ event_bus:
     # OMN-26219: the harness call's terminal, and the one cost record each of its attempts leaves.
     - "onex.evt.omnimarket.delegation-harness-completed.v1"
     - "onex.evt.omnimarket.delegation-harness-attempt-recorded.v1"
+    - "onex.evt.omnimarket.provider-quota-observed.v1"
 
   subscribe_topic_metadata:
     "onex.cmd.omnimarket.delegation-target-execute.v1":
@@ -286,6 +293,9 @@ event_bus:
       description: "OMN-26219: a delegation for the kind: harness backends; the caller's tenant and surface travel in the request and the handler refuses a non-house tenant or a non-internal surface."
 
   publish_topic_metadata:
+    "onex.evt.omnimarket.provider-quota-observed.v1":
+      schema_ref: "omnimarket.events.provider_quota.ModelProviderQuotaObserved"
+      description: "A metered harness refusal, bound to the provider quota domain and credential reference."
     "onex.evt.omnimarket.delegation-harness-completed.v1":
       schema_ref: "omnimarket.nodes.node_llm_delegation_call_effect.models.model_harness_backend_call.ModelHarnessBackendCallResult"
       description: "OMN-26219: the harness call's outcome with every attempt, each attempt carrying its cost record and gate verdict."
@@ -592,11 +602,18 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-harness-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-harness-attempt-recorded.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-harness-attempt-recorded.v1, operation: DESCRIBE}
+      # OMN-24676: a refused harness launch publishes what the provider refused, for node_projection_provider_quota.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.provider-quota-observed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.provider-quota-observed.v1, operation: DESCRIBE}
 
 # OMN-26219: the harness backend call. Which backends, models and rung order exist is the delegation routing
 # overlay's (harness_backends, harness_tiers, escalation_chains); this block names only where the handler reads the
 # Claude Code agent environment from and the topic the per-attempt cost record is published on.
 harness_backend_call:
+  receipt_factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_harness_receipt:HandlerClaudeHarnessReceipt"
+  quota_factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota:HandlerHarnessQuota"
+  # OMN-24676: a process that runs a model itself records a refusal in the local store it reads.
+  local_record_factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_local_quota_record:HandlerLocalQuotaRecord"
   agents_call_site: harness_backend
   attempt_topic: "onex.evt.omnimarket.delegation-harness-attempt-recorded.v1"
 
@@ -675,13 +692,29 @@ claude_credential_probe:
   terminate_grace_seconds: 5
   output_chars: 600
 
-# OMN-26219: the three collaborators HandlerHarnessDelegation calls in-process for each harness call. They hold no
+# OMN-26219: the collaborators HandlerHarnessDelegation calls in-process for each harness call. They hold no
 # subscribed topic or event_type, so they are not in handler_routing; each `handler` entry binds the module to this
 # node's contract.
 harness_backend_call_handler:
   handler:
     name: "HandlerHarnessBackendCall"
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_backend_call"
+
+claude_harness_receipt:
+  glm_window_code: "1308"
+  handler:
+    name: "HandlerClaudeHarnessReceipt"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_harness_receipt"
+
+harness_quota_handler:
+  handler:
+    name: "HandlerHarnessQuota"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota"
+
+local_quota_record_handler:
+  handler:
+    name: "HandlerLocalQuotaRecord"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_local_quota_record"
 
 claude_api_backend_call_handler:
   handler:

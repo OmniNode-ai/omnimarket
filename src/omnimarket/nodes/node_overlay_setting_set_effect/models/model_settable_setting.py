@@ -45,6 +45,9 @@ class ModelSettableSetting(BaseModel):
     first_document: dict[str, JsonValue] | None = None
     # True: the value is the whole document (a mapping), not one key of it; each top-level key is marked as set.
     whole_document: bool = False
+    # True: the row only begins a record. With one there the set is refused, because a whole write drops every entry it does
+    # not name; the overlay's key rows edit it. Absent is what the setter's live read answers with no record at all.
+    begins_record: bool = False
     # OMN-20636: the record is a generated copy of a source file. These keys of the file, unchanged, and the hash of the
     # file's bytes under ``source_digest_key`` are the whole document; a typed value is refused.
     source_file_keys: tuple[str, ...] = ()

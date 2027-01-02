@@ -6,9 +6,9 @@ title: "The early check writes down a wrong scope of an RSD job when it is sent,
 summary: >-
   The queue pass hands each finished job text to one look just before the runner starts. The look judges it with the
   early check's own rules, writes one row to a local file and can neither stop, delay nor change a start. It is off
-  until a settings record switches it on. AC1 to AC3 were delivered by an earlier change. This change proposes the
-  evidence for AC4, a run of twenty invented jobs with a counting placer; a second worker has read it.
-delivers: [AC4]
+  until a settings record switches it on. The settings command can create that record in one write and update
+  individual keys by revision. AC5 checks the first write of every declared overlay against an empty store.
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,7 +16,8 @@ interfaces_touched: []
 # at head 05a93ca5a8e72b57cc7f918d66c2d8402185eb0c. A third reading of AC1, AC2 and AC3, after the logic moved into
 # handler files, at head 08e3b493a69c73d9b0e488144b224bd81c82cdde. A later reading of AC1, AC2 and AC3, with the three
 # tests added after it, at head 380125ef847065777fe6f539c3aa4c29e5e5e8a9. AC4 read at head f6d478f7f80f0b96b305935e24b6a71b5a135aa7,
-# with that reader's own jobs run in the lab test runtime with and without the look.
+# with that reader's own jobs run in the lab test runtime with and without the look. AC5 read at head
+# 6cf9c29b4f244cf5c32d9668910cc9f917fa9b43, its check run at that head and against the merge base.
 context:
   ac_binding_provenance:
     dod-omn28621-exact-inputs:
@@ -84,6 +85,18 @@ context:
         proposed_by: "codex"
         accepted_by: "lane=q-rsd-startreader-0015"
         accepted_at: "2026-12-29T01:38:00Z"
+    dod-omn28621-record-can-start-from-nothing:
+      - label: AC5
+        criterion_hash: "537f0c368356898b0cdd62595aa99c9d9f74ae8b44ae3cb88411bf220f4dd1ef"
+        proposed_by: "lane=q-rsd-wholerecord-0625"
+        accepted_by: "lane=q-rsd-wholerecordread2-2030"
+        accepted_at: "2027-01-01T02:06:00Z"
+    dod-omn28621-record-is-only-begun:
+      - label: AC5
+        criterion_hash: "537f0c368356898b0cdd62595aa99c9d9f74ae8b44ae3cb88411bf220f4dd1ef"
+        proposed_by: "lane=q-rsd-wholerecordbegin-1620"
+        accepted_by: "lane=q-rsd-wholerecordread2-2030"
+        accepted_at: "2027-01-01T02:06:00Z"
 requirements:
   - id: req-omn28621-start-look
     statement: One look at the finished job text writes down what it saw and changes no start.
@@ -96,6 +109,8 @@ requirements:
         statement: "AC3: an unknown label, a doubled one and an unexplained difference are each named, an allowed smaller part is clean and a pending addition is not counted as a catch"
       - id: AC4
         statement: "AC4: integrated: in a lab runtime with a counting placer the same jobs run once with and once without the look, the starts are the same in number, order and command, also when the look crashes, and every start without a stored look is counted as unknown"
+      - id: AC5
+        statement: "AC5: a stored settings record that needs several values at once can be written by the settings command from nothing: for every declared overlay either one declared row writes the whole document or its rows can be written one after another in some order, and the record of the look before a start is written whole in one command"
 evidence_requirements:
   - kind: tests
     description: Run the start look tests.
@@ -156,6 +171,28 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_counted_starts.py -q --no-cov -n 0 -p no:randomly -k "start_look and counted_starts"
         cwd: .
+  - id: dod-omn28621-record-can-start-from-nothing
+    description: >-
+      Each declared overlay can be created from empty memory. The settings command writes the complete start look
+      in one request, reads its revision, updates one key, rejects a stale edit and switches the look off.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_record_can_start_from_nothing.py -q --no-cov -n 0 -p no:randomly -k record_can_start_from_nothing
+        cwd: .
+  - id: dod-omn28621-record-is-only-begun
+    description: >-
+      A whole-document row added for a first write never replaces a record: the settings command refuses it, names the
+      key rows and changes nothing, also for a record left by removals and for the second of two first writes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_record_can_start_from_nothing.py -q --no-cov -n 0 -p no:randomly -k "never_replaces_one or only_begin or cleared_record or two_start_together or exactly_once"
+        cwd: .
   - id: dod-omn28621-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
@@ -166,10 +203,10 @@ dod_evidence:
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_start_look.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerStartLook' > /dev/null"
         cwd: .
   - id: dod-omn28621-integration-proof
-    description: Run the queue pass and start look tests at the pushed revision on a lab worker. It binds no criterion.
+    description: Run the queue pass, start look and settings tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28621 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -n 0 -p no:randomly'
+        check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28621 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_overlay_setting_set_effect/test_record_can_start_from_nothing.py -q --no-cov -n 0 -p no:randomly'
         cwd: .

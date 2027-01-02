@@ -38,9 +38,11 @@ class ModelHostDiskOrchestratorOverlay(ModelScheduleDeclaration):
     """The orchestrator's overlay: cadence, practice mode, result deadline and the alert channel.
 
     ``alarm_channel`` is the Slack channel id the alarm is posted to, supplied here so the alarm never reads a
-    host's env file.
+    host's env file. ``schedule_enabled`` is the switch of the scheduled runs (OMN-28934): unless the record turns it
+    on, a tick starts no run. A low-disk event is not affected.
     """
 
+    schedule_enabled: bool = False
     practice_mode: bool = True
     result_deadline_seconds: int = Field(gt=0)
     alarm_channel: NonEmptyStr

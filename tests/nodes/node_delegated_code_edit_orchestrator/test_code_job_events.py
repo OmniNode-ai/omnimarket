@@ -41,6 +41,7 @@ pytestmark = pytest.mark.unit
 
 PLANNED = "onex.evt.omnimarket.code-job-planned.v1"
 ENDED = "onex.evt.omnimarket.code-job-ended.v1"
+TRACED = "onex.evt.omnimarket.code-job-traced.v1"
 CONTRACT = (
     Path(__file__).resolve().parents[3]
     / "src/omnimarket/nodes/node_delegated_code_edit_orchestrator/contract.yaml"
@@ -107,16 +108,18 @@ def drive(
     return result, ports, publisher, request
 
 
-def bodies(publisher: Publisher) -> tuple[dict[str, Any], dict[str, Any]]:
-    assert [topic for topic, _ in publisher.sent] == [PLANNED, ENDED]
-    return publisher.sent[0][1], publisher.sent[1][1]
+def bodies(
+    publisher: Publisher,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    assert [topic for topic, _ in publisher.sent] == [PLANNED, ENDED, TRACED]
+    return publisher.sent[0][1], publisher.sent[1][1], publisher.sent[2][1]
 
 
 def test_code_job_events_whole_job_announces_before_the_first_model_call() -> None:
     result, ports, publisher, request = drive([answer()])
     assert result.status == "accepted"
-    assert ports.log == [PLANNED, "model_call", ENDED]
-    planned, ended = bodies(publisher)
+    assert ports.log == [PLANNED, "model_call", ENDED, TRACED]
+    planned, ended, _ = bodies(publisher)
     assert (
         planned["correlation_id"] == ended["correlation_id"] == request.correlation_id
     )
@@ -133,8 +136,8 @@ def test_code_job_events_whole_job_announces_before_the_first_model_call() -> No
 def test_code_job_events_split_job_announces_before_the_first_part() -> None:
     result, ports, publisher, _ = drive([part(1, "one"), part(2, "two")], split=True)
     assert result.status == "accepted"
-    assert ports.log == [PLANNED, "model_call", "model_call", ENDED]
-    planned, ended = bodies(publisher)
+    assert ports.log == [PLANNED, "model_call", "model_call", ENDED, TRACED]
+    planned, ended, _ = bodies(publisher)
     assert planned["number_of_parts"] == ended["number_of_parts"] == 2
     assert ended["limit_used"] == 1
     assert ended["functions_to_write"] == 2
@@ -171,13 +174,14 @@ def test_code_job_events_a_host_with_no_setting_records_not_configured(
     assert ports.receipts[request.correlation_id]["code_job_events"] == {
         "planned": "not_configured",
         "ended": "not_configured",
+        "traced": "not_configured",
     }
 
 
 def test_code_job_events_a_wrong_answer_ends_failed() -> None:
     result, _, publisher, _ = drive([answer()], check_passes=(False,), max_turns=1)
     assert result.status == "budget_exhausted"
-    _, ended = bodies(publisher)
+    _, ended, _ = bodies(publisher)
     assert ended["end"] == "failed"
     assert ended["parent_tests"] == "failed"
     assert ended["status"] == "budget_exhausted"
@@ -188,37 +192,37 @@ def test_code_job_events_redelivery_publishes_no_second_pair() -> None:
     handler = HandlerDelegatedCodeEditOrchestrator(ports, events=publisher)
     with pytest.raises(LoopReceiptExistsError):
         handler.run(request)
-    assert len(publisher.sent) == 2
+    assert len(publisher.sent) == 3
 
 
 def test_code_job_events_a_job_whose_parent_tests_never_ran_is_not_passed() -> None:
     failed = ModelTurnReply(run_id="", ok=False, invalid_reason="boom")
     result, _, publisher, _ = drive([failed, failed])
     assert result.status == "delegate_failed"
-    _, ended = bodies(publisher)
+    _, ended, _ = bodies(publisher)
     assert ended["status"] == "delegate_failed"
     assert ended["parent_tests"] == "not_run"
     assert ended["end"] == "failed"
     assert ended["cut_off_calls"] == 0
 
 
-@pytest.mark.parametrize("refused", [PLANNED, ENDED])
+@pytest.mark.parametrize("refused", [PLANNED, ENDED, TRACED])
 def test_code_job_events_a_failed_publish_keeps_the_result_and_is_recorded(
     refused: str,
 ) -> None:
     result, ports, publisher, request = drive([answer()], refuse=(refused,))
     assert result.status == "accepted"
     assert [topic for topic, _ in publisher.sent] == [
-        topic for topic in (PLANNED, ENDED) if topic != refused
+        topic for topic in (PLANNED, ENDED, TRACED) if topic != refused
     ]
     record = ports.receipts[request.correlation_id]["code_job_events"]
-    role = "planned" if refused == PLANNED else "ended"
+    role = {PLANNED: "planned", ENDED: "ended", TRACED: "traced"}[refused]
     assert record[role] == "failed: ConnectionError: broker down"
 
 
 def test_code_job_events_topics_are_declared_by_the_contract() -> None:
     contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
-    for topic in (PLANNED, ENDED):
+    for topic in (PLANNED, ENDED, TRACED):
         assert topic in contract["event_bus"]["publish_topics"]
         assert topic in contract["externally_consumed_topics"]
 
@@ -229,7 +233,7 @@ def test_code_job_cut_off_ends_cut_off_and_never_passed_or_failed(split: bool) -
     assert result.status == "cut_off"
     assert result.terminal_failure_cause == "cut_off"
     assert result.resumable is True
-    _, ended = bodies(publisher)
+    _, ended, _ = bodies(publisher)
     assert ended["end"] == "cut_off"
     assert ended["status"] == "cut_off"
     assert ended["parent_tests"] == "not_run"
@@ -239,7 +243,7 @@ def test_code_job_cut_off_ends_cut_off_and_never_passed_or_failed(split: bool) -
 def test_code_job_cut_off_once_then_passing_tests_is_passed_and_counted() -> None:
     result, _, publisher, _ = drive([cut(1), answer(2)])
     assert result.status == "accepted"
-    _, ended = bodies(publisher)
+    _, ended, _ = bodies(publisher)
     assert ended["end"] == "passed"
     assert ended["cut_off_calls"] == 1
 
@@ -259,7 +263,9 @@ def test_code_job_cut_off_is_typed_on_the_reply_of_a_timed_out_delegate(
     reply = ports.delegate(_request(), "prompt", {}, 1)
     assert reply.cut_off is True
     # The deployed-lane call and its in-process retry were both cut off.
-    assert reply.cut_off + reply.earlier_cut_off == 2
+    assert reply.retried is not None
+    assert reply.retried.cut_off is True
+    assert reply.retried.retried is None
 
 
 def test_code_job_events_report_the_last_parent_tests_of_a_repaired_split_job() -> None:
@@ -269,7 +275,7 @@ def test_code_job_events_report_the_last_parent_tests_of_a_repaired_split_job() 
         check_passes=(False, True),
     )
     assert result.status == "accepted"
-    _, ended = bodies(publisher)
+    _, ended, _ = bodies(publisher)
     assert ended["end"] == "passed"
     assert ended["parent_tests"] == "passed"
 
@@ -410,7 +416,7 @@ def test_code_job_cut_off_text_is_neither_applied_nor_joined(
         )
     assert result.status == "cut_off"
     assert result.changed_paths == ()
-    _, ended = bodies(publisher)
+    _, ended, _ = bodies(publisher)
     assert ended["end"] == "cut_off"
     assert ended["cut_off_calls"] == 2
     assert ended["parent_tests"] == "not_run"
@@ -462,4 +468,4 @@ def test_code_job_events_redelivery_is_refused_by_the_real_claim(
     handler.run(request)
     if not still_running:
         second_delivery()
-    assert [topic for topic, _ in publisher.sent] == [PLANNED, ENDED]
+    assert [topic for topic, _ in publisher.sent] == [PLANNED, ENDED, TRACED]

@@ -25,6 +25,7 @@ _EXPORTS: dict[str, str] = {
     "HandlerClaudeCodeArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
     "HandlerClaudeCredentialProbe": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_credential_probe",
     "HandlerClaudeGlmArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
+    "HandlerClaudeHarnessReceipt": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_harness_receipt",
     "HandlerCodexArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
     "HandlerCodexHarnessAttempt": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_codex_harness_attempt",
     "HandlerDelegationModelCall": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
@@ -32,6 +33,7 @@ _EXPORTS: dict[str, str] = {
     "HandlerHarnessCostPublisher": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation",
     "HandlerHarnessDelegation": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation",
     "HandlerHarnessEvalProcess": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process",
+    "HandlerHarnessQuota": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota",
     "HandlerLabJobDelegation": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation",
     "HandlerLlmDelegationCall": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "HandlerTenantInferenceIntent": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent",
@@ -72,6 +74,9 @@ if TYPE_CHECKING:
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_credential_probe import (
         HandlerClaudeCredentialProbe as HandlerClaudeCredentialProbe,
     )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_harness_receipt import (
+        HandlerClaudeHarnessReceipt as HandlerClaudeHarnessReceipt,
+    )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_cloud_session_start import (
         cloud_start_script as cloud_start_script,
     )
@@ -104,6 +109,9 @@ if TYPE_CHECKING:
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process import (
         HandlerHarnessEvalProcess as HandlerHarnessEvalProcess,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota import (
+        HandlerHarnessQuota as HandlerHarnessQuota,
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
         HandlerTenantInferenceIntent as HandlerTenantInferenceIntent,
@@ -172,6 +180,7 @@ __all__ = [
     "HandlerClaudeCodeArguments",
     "HandlerClaudeCredentialProbe",
     "HandlerClaudeGlmArguments",
+    "HandlerClaudeHarnessReceipt",
     "HandlerCodexArguments",
     "HandlerCodexHarnessAttempt",
     "HandlerDelegationModelCall",
@@ -179,6 +188,7 @@ __all__ = [
     "HandlerHarnessCostPublisher",
     "HandlerHarnessDelegation",
     "HandlerHarnessEvalProcess",
+    "HandlerHarnessQuota",
     "HandlerLabJobDelegation",
     "HandlerLlmDelegationCall",
     "HandlerTenantInferenceIntent",

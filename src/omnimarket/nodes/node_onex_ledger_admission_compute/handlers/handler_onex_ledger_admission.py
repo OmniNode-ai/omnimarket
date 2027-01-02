@@ -7,13 +7,15 @@ subprocess that runs ``onex-ledger``. Here the caller reads those and passes the
 returns what the wrapper does, behaviour-preserving: a bad budget is a usage error (64), a TERMINAL row
 without its delegation cells is refused (65) with nothing written, no valid omnibase_internal clone is
 an error (2), and otherwise the wrapper runs onex-ledger in the selected clone, with the text it prints
-if the budget runs out (124).
+if the budget runs out (124). A TERMINAL row that names a change without a readable head in its own
+cell is likewise refused (65) with nothing written, saying how to write the row (OMN-28869).
 """
 
 from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 
 from omnimarket.handlers.relay_admission import (
     CoreRelayAdmission,
@@ -63,6 +65,10 @@ REJECTED_OUTCOME = "rejected-no-delegation"
 NO_LINE_REASON = "no-delegation-line"
 NO_LINE_OUTCOMES = (REJECTED_OUTCOME, "failed")
 EXIT_REFUSED = 65
+HEAD_REFUSAL_FIX = "FIX: add head=<full sha> as its own cell, or head=unread:<why> when the head cannot be read"
+_HEAD_HEX_RE = re.compile(r"(?<![A-Za-z0-9_])[0-9a-f]{7,40}(?![A-Za-z0-9_])")
+# A pr= value names a change by number: repo#n, a pull URL or a bare number.
+_CHANGE_RE = re.compile(r"#\d|/pull/\d|^\d+\b")
 REFUSAL_FIX = (
     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or "
     f"delegated=0 delegation_reason=<{'|'.join(DELEGATION_REASONS)}>"
@@ -111,6 +117,92 @@ def terminal_delegation_refusal(cells: dict[str, str]) -> str | None:
         f"delegated=0 needs delegation_reason= from the declared set ({', '.join(DELEGATION_REASONS)}), "
         f"got {reason or 'none'!r}"
     )
+
+
+def terminal_head_refusal(cells: Sequence[str]) -> str | None:
+    """Why a TERMINAL's raw cells name a change without its head, or None."""
+    if any(
+        cell.startswith(("actor=script:", "actor=launchd:")) or cell == "model=none"
+        for cell in cells
+    ):
+        return None
+    if any(
+        cell in ("outcome=skipped-owned", "outcome=not-attempted") for cell in cells
+    ):
+        return None
+    pr_cell: str | None = None
+    for cell in cells:
+        if cell.startswith(("pr=", "prs=")):
+            pr_cell = cell
+            break
+    if pr_cell is None:
+        return None
+    value = pr_cell.partition("=")[2]
+    words = value.split()
+    first = words[0] if words else ""
+    if first.startswith("na:") or not _CHANGE_RE.search(first):
+        return None
+    for cell in cells:
+        if cell.startswith(("head=", "heads=")) and _HEAD_HEX_RE.search(
+            cell.partition("=")[2]
+        ):
+            return None
+    for cell in cells:
+        if cell.startswith("head=unread:") and any(
+            not ch.isspace() for ch in cell[len("head=unread:") :]
+        ):
+            return None
+    rest = value[len(first) :] if words else ""
+    if " head=" in rest or " heads=" in rest:
+        return "head= stands inside the pr= cell: give it a cell of its own"
+    return (
+        f"TERMINAL names {first} without its head: add head=<full sha> as its own cell, "
+        "or head=unread:<why>"
+    )
+
+
+def _row_argv_raw_cells(argv: list[str]) -> list[str] | None:
+    """The raw cells a ``row TERMINAL`` argv builds, or None when the argv is not one."""
+    if len(argv) < 2 or argv[0] != "row" or argv[1] != "TERMINAL":
+        return None
+    named = {"--actor": "actor", "--model": "model", "--outcome": "outcome"}
+    cells: list[str] = []
+    i = 2
+    while i < len(argv):
+        flag, eq, inline = argv[i].partition("=")
+        if flag != "--kv" and flag not in named:
+            i += 1
+            continue
+        value = inline if eq else (argv[i + 1] if i + 1 < len(argv) else "")
+        if flag == "--kv":
+            cells.append(value)
+        else:
+            cells.append(f"{named[flag]}={value}")
+        i += 1 if eq else 2
+    return cells
+
+
+def terminal_head_refusals(argv: list[str], append_rows_text: str | None) -> list[str]:
+    """The head refusals for the rows this argv would write."""
+    cells = _row_argv_raw_cells(argv)
+    if cells is not None:
+        why = terminal_head_refusal(cells)
+        return [why] if why else []
+    lines: list[str] = []
+    if len(argv) >= 2 and argv[0] == "append-rows":
+        if append_rows_text is None:
+            return []
+        lines = append_rows_text.splitlines()
+    elif "--append" in argv[:-1]:
+        lines = [argv[argv.index("--append") + 1]]
+    found: list[str] = []
+    for line in lines:
+        parts = [p.strip() for p in line.split(" | ")]
+        if len(parts) > 2 and parts[1] == "TERMINAL":
+            why = terminal_head_refusal(parts[2:])
+            if why:
+                found.append(f"{parts[0]} TERMINAL: {why}")
+    return found
 
 
 def _tokens(cells: list[str]) -> dict[str, str]:
@@ -248,6 +340,19 @@ class HandlerOnexLedgerAdmission:
                         for why in refusals
                     ),
                     REFUSAL_FIX,
+                ],
+            )
+        head_refusals = terminal_head_refusals(request.argv, request.append_rows_text)
+        if head_refusals:
+            return ModelOnexLedgerAdmissionResult(
+                action="refuse",
+                exit_code=EXIT_REFUSED,
+                stdout_lines=[
+                    *(
+                        f"REFUSED {EXIT_REFUSED} subject-head: {why}"
+                        for why in head_refusals
+                    ),
+                    HEAD_REFUSAL_FIX,
                 ],
             )
         selected = (

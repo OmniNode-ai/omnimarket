@@ -8,7 +8,9 @@ backend, the host and the lane that asked, or say that no model was reached.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -52,6 +54,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     ScriptedRunner,
     call_request,
     load_overlay,
+    open_quota,
 )
 
 pytestmark = pytest.mark.unit
@@ -76,7 +79,9 @@ def _skill_row(**payload: object) -> dict[str, Any]:
     terminal = ModelDelegateSkillTerminalProjection.from_payload(
         {**_BASE, "correlation_id": str(uuid4()), "caller_lane": _LANE, **payload}
     )
-    HandlerProjectionDelegation().project_delegate_skill_terminal(terminal, db)
+    HandlerProjectionDelegation(publisher=Mock()).project_delegate_skill_terminal(
+        terminal, db
+    )
     (row,) = db.query("delegation_events")
     return row
 
@@ -86,7 +91,7 @@ def _canonical_row(**payload: object) -> dict[str, Any]:
     converted = _canonical_result_to_task_delegated_payload(
         {**_BASE, "correlation_id": str(uuid4()), "caller_lane": _LANE, **payload}
     )
-    HandlerProjectionDelegation().project(
+    HandlerProjectionDelegation(publisher=Mock()).project(
         ModelProjectionTaskDelegatedEvent.model_validate(converted), db
     )
     (row,) = db.query("delegation_events")
@@ -183,6 +188,7 @@ class _NoEnvironment:
 async def _harness_row(receipt: ModelHarnessRunReceipt) -> dict[str, Any]:
     """The row of one harness call, through the handler and the runtime port."""
     handler = HandlerHarnessBackendCall(
+        quota=open_quota(),
         runner=ScriptedRunner([receipt] * 8),
         gate=AcceptAllGate(),
         cost_sink=ListCostSink(),
@@ -241,11 +247,11 @@ async def test_claude_receipt_names_the_endpoint_or_the_machine_that_ran_it(
     async def spawn(*argv: str, **kwargs: object) -> _Process:
         return _Process()
 
-    monkeypatch.setattr(runner_module.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     monkeypatch.setattr(runner_module, "this_host_short_name", lambda: "runner-box")
     runner = HandlerHarnessProcessRunner(environment=_NoEnvironment(), agents={})
     env = {} if base_url is None else {"ANTHROPIC_BASE_URL": base_url}
-    receipt = await runner._launch_claude(env, ["claude"], "say ready", 5.0)
+    receipt = await runner._launch_claude(env, ["claude"], "say ready", 5.0, glm=False)
     assert receipt.host == expected
 
 

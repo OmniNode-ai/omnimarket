@@ -157,6 +157,9 @@ class _Run:
         knows_the_list: bool = True,
         backend: str = BACKEND,
         key: str = KEY,
+        handler: HandlerDelegationWorkflow | None = None,
+        limit_s: int | None = None,
+        call_takes_s: int = 0,
     ) -> None:
         self.backend = backend
         row = resolve_byok_backend_by_id(backend)
@@ -167,7 +170,7 @@ class _Run:
         self.answered_by: str | None = None
         self.ended: ModelDelegationResult | None = None
         self.asked_for_another_route = False
-        self.handler = HandlerDelegationWorkflow()
+        self.handler = handler or HandlerDelegationWorkflow()
         self.id = uuid4()
         self.handler.handle_delegation_request(
             ModelDelegationRequest(
@@ -176,6 +179,7 @@ class _Run:
                 correlation_id=self.id,
                 emitted_at=datetime.now(UTC),
                 tenant_id=TENANT,
+                requested_timeout_seconds=limit_s,
             )
         )
         route = self._route(models)
@@ -198,6 +202,17 @@ class _Run:
                 row = json.loads(encode(self.handler.workflows[self.id]))
                 stored(row, len(self.called))
                 self.handler.workflows[self.id] = decode(json.dumps(row))
+            if call_takes_s:
+                # The call took this long: the task began so much earlier.
+                task = self.handler.workflows[self.id]
+                assert task.request is not None
+                task.started_at_ns -= call_takes_s * 1_000_000_000
+                task.request = task.request.model_copy(
+                    update={
+                        "emitted_at": task.request.emitted_at
+                        - timedelta(seconds=call_takes_s)
+                    }
+                )
             events = list(
                 self.handler.handle_inference_response(
                     _through_the_call_step(call, error, key)
@@ -439,6 +454,132 @@ def test_a_run_waiting_when_the_change_is_installed_goes_on() -> None:
 
     assert run.called == ["a", "b", "a"]
     assert run.answered_by == "a"
+
+
+@pytest.mark.parametrize(
+    ("limit_s", "call_takes_s"),
+    [(180, 100), (None, 500)],
+    ids=["the limit of the request", "the limit of every task"],
+)
+def test_slow_models_end_at_the_time_limit_and_are_named(
+    limit_s: int | None, call_takes_s: int
+) -> None:
+    """The third model is not asked after the limit, and the reason names the others."""
+    run = _Run(
+        ("a", "b", "c"),
+        lambda _model, _nth: httpx.ReadTimeout("too slow"),
+        limit_s=limit_s,
+        call_takes_s=call_takes_s,
+    )
+
+    assert run.called == ["a", "b"]
+    assert run.ended is not None
+    assert run.ended.operational_outcome == "timeout"
+    assert run.ended.failure_reason.endswith(
+        "Models tried: a: no answer in time; b: no answer in time."
+    )
+
+
+@pytest.mark.parametrize(
+    ("limit_s", "call_takes_s"),
+    [(180, 200), (None, 1000)],
+    ids=["the limit of the request", "the limit of every task"],
+)
+def test_one_model_that_used_the_whole_time_is_named(
+    limit_s: int | None, call_takes_s: int
+) -> None:
+    run = _Run(
+        ("a", "b"),
+        lambda _model, _nth: httpx.ReadTimeout("too slow"),
+        limit_s=limit_s,
+        call_takes_s=call_takes_s,
+    )
+
+    assert run.called == ["a"]
+    assert run.ended is not None
+    assert run.ended.failure_reason.endswith("Models tried: a: no answer in time.")
+
+
+def test_a_refusal_that_comes_after_the_limit_keeps_its_own_reason() -> None:
+    """Asking again cannot help when the provider does not offer the model."""
+    run = _Run(
+        ("a", "b"),
+        lambda model, _nth: BUSY if model == "a" else NOT_OFFERED,
+        call_takes_s=500,
+    )
+
+    assert run.called == ["a", "b"]
+    assert run.ended is not None
+    assert run.ended.failure_reason.endswith(
+        "Models tried: a: busy; b: not offered to this key."
+    )
+
+
+def test_an_answer_after_the_limit_is_named_as_the_customer_chose_it() -> None:
+    """Providers write a dated name into an answer; the customer never chose that name."""
+    late = json.dumps(
+        {
+            "model": "b-2026-12-01",
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": "OK."},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11},
+        }
+    )
+    run = _Run(
+        ("a", "b", "c"),
+        lambda model, _nth: (
+            httpx.ReadTimeout("too slow") if model == "a" else (200, late)
+        ),
+        call_takes_s=500,
+    )
+
+    assert run.called == ["a", "b"]
+    assert run.ended is not None
+    assert run.ended.failure_reason.endswith(
+        "Models tried: a: no answer in time; b: no answer in time."
+    )
+
+
+def test_a_model_name_in_any_script_and_length_is_asked_and_named_in_full() -> None:
+    names = ("供应商/模型-一", "поставщик/модель", "vendor/" + "a-very-long-name-" * 11)
+    run = _Run(
+        names, lambda _model, _nth: NOT_OFFERED, stored=lambda _row, _calls: None
+    )
+
+    assert run.called == list(names)
+    assert run.ended is not None
+    assert run.ended.failure_reason.endswith(
+        "Models tried: "
+        + "; ".join(f"{name}: not offered to this key" for name in names)
+        + "."
+    )
+
+
+def test_two_tasks_at_once_keep_their_own_record_of_refused_models() -> None:
+    """The second task runs to its end while the first one waits for its first answer."""
+    both = HandlerDelegationWorkflow()
+    second: list[_Run] = []
+
+    def first_task_hears(model: str, _nth: int) -> str:
+        if not second:
+            second.append(
+                _Run(("b", "a"), _always(a=NOT_OFFERED, b=NOT_OFFERED), handler=both)
+            )
+        return BUSY if model == "a" else ANSWER
+
+    first = _Run(("a", "b"), first_task_hears, handler=both)
+
+    # The second task was refused b. That says nothing about b for the first task here.
+    assert (first.called, first.answered_by) == (["a", "b"], "b")
+    assert second[0].called == ["b", "a"]
+    assert second[0].ended is not None
+    assert second[0].ended.failure_reason.endswith(
+        "Models tried: b: not offered to this key; a: not offered to this key."
+    )
 
 
 def test_one_model_that_is_not_offered_ends_the_task_after_one_call() -> None:

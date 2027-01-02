@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28857
+title: "The list of changes waiting for a next step is made on the runtime tick, and every answer names its owner"
+summary: >-
+  A compute node takes the rows of one change and a reading of it and answers one next step with its owner, reason and,
+  when the head is read, an obligation id that is the same for the same facts. An effect node runs on the runtime tick,
+  or once by hand, reads the rows of a window, takes the open changes from the PR watcher's state where the host holds
+  one, and returns the list with the next step of each. A record page that cannot be read fails the run as unread; a
+  change that cannot be read is listed by name. A second effect node stores one line on the fill's work queue for each
+  due step while the placing switch of the settings record is on; the switch is off unless the record turns it on. AC5
+  and AC6 stay open. No second worker has checked a criterion yet.
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28857-state-and-step
+    statement: One state is folded from the rows of a change, and one next step is answered for it.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one state per change and head is folded from the typed cells of the rows in the order of time and row id, a row given twice or late gives the same state, and a missing cell is named as unclear and never guessed from a sentence"
+      - id: AC2
+        statement: "AC2: each state answers exactly one next step with its owner, its reason and a key that is the same for the same facts, and a writer of a head is never named as its reader"
+  - id: req-omn28857-unread-and-placing
+    statement: What cannot be read is named, and a due step is stored once and only while the switch is on.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a page of the record that cannot be read ends the pass as unread, and a change that cannot be read is named and stops no other change"
+      - id: AC4
+        statement: "AC4: a step that wants a reader or a successor is stored once through the existing queue door while the placing switch of the settings store is on, and none is stored while it is off"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28857-state-from-rows
+    description: One state per head from the rows, the same for duplicate, late and reordered rows; no verdict is never accepted.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly -k work_drive_state_from_rows
+        cwd: .
+  - id: dod-omn28857-next-step
+    description: One step with its reason, a key free of clocks and request ids, and a writer never counted as its reader.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly -k work_drive_next_step
+        cwd: .
+  - id: dod-omn28857-unread-is-named
+    description: A failed page is never taken as empty, and one unread change stops no other.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly -k work_drive_unread_is_named
+        cwd: .
+  - id: dod-omn28857-places-once
+    description: One queue line for one key through the fill's queue, and none while the switch is off.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly -k work_drive_places_once
+        cwd: .
+  - id: dod-omn28857-integration-proof
+    description: Run the three nodes' tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28857 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

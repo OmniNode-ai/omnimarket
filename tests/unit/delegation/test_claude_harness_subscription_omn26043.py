@@ -26,6 +26,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     TierSettings,
     call_request,
     load_overlay,
+    open_quota,
     tier_row,
 )
 
@@ -164,7 +165,11 @@ async def test_call_result_and_attempt_carry_the_answering_model(
         environment=Environment(tmp_path), agents={}, settings=SETTINGS
     )
     call = HandlerHarnessBackendCall(
-        runner=runner, gate=AcceptAllGate(), cost_sink=sink, overlay=load_overlay()
+        quota=open_quota(),
+        runner=runner,
+        gate=AcceptAllGate(),
+        cost_sink=sink,
+        overlay=load_overlay(),
     )
     result = await call.handle(
         call_request("document", pinned_backend_id="harness-claude-opus")

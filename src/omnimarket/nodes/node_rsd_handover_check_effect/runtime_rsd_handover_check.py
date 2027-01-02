@@ -19,16 +19,14 @@ from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
-from omnimarket.handlers.overlay_store.customer_path_settings import (
-    load_store_setting,
-)
 from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
     origin_url_of,
     repository_of,
+    resolve_policy,
+    settings_with_lab_store,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
-    ModelRsdHandoverCheckOverlay,
     ModelRsdHandoverCheckPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
@@ -44,6 +42,10 @@ _EXIT_CODES = {
     EnumHandoverVerdict.NOT_READY: 1,
     EnumHandoverVerdict.CANNOT_CHECK: 2,
 }
+# The settings the request takes over under their own names.
+_REQUEST_SETTINGS = set(ModelRsdHandoverCheckPolicy.model_fields) & set(
+    ModelRsdHandoverCheckRequest.model_fields
+) - {"job_record"}
 # Room for the runtime's own start and publish around the handler's time limit.
 _RUNTIME_MARGIN_S = 120
 
@@ -52,35 +54,6 @@ def load_policy() -> ModelRsdHandoverCheckPolicy:
     return ModelRsdHandoverCheckPolicy.model_validate(
         load_packaged_contract_section(_NODE, "handover_check")
     )
-
-
-def resolve_policy(
-    policy: ModelRsdHandoverCheckPolicy, store: ProtocolOverlayStore | None = None
-) -> ModelRsdHandoverCheckPolicy:
-    """The contract's defaults with the settings store's document over them.
-
-    A declared store that cannot be read raises, so the command answers CANNOT-CHECK.
-    """
-    overlay = load_store_setting(
-        policy.overlay_id,
-        ModelRsdHandoverCheckOverlay,
-        store=store,
-        default=ModelRsdHandoverCheckOverlay(),
-    )
-    update = {
-        name: value
-        for name in (
-            "time_limit_s",
-            "workers",
-            "direct_test_seconds",
-            "heavy_test_seconds",
-            "clause_fault_time_limit_s",
-            "clause_faults_per_criterion_max",
-        )
-        if (value := getattr(overlay, name)) is not None
-    }
-    repositories = {**policy.repositories, **overlay.repositories}
-    return policy.model_copy(update={**update, "repositories": repositories})
 
 
 def build_request(
@@ -92,29 +65,24 @@ def build_request(
     arm: str = "",
 ) -> ModelRsdHandoverCheckRequest:
     """The command's request, with the settings resolved from the store and the contract."""
-    settings = resolve_policy(policy or load_policy(), store)
+    settings, unread = settings_with_lab_store(
+        resolve_policy, policy or load_policy(), store
+    )
     names = settings.job_record
     root = Path(worktree).resolve()
     return ModelRsdHandoverCheckRequest(
         ticket=ticket,
         worktree=str(root),
         base=base,
-        time_limit_s=settings.time_limit_s,
-        output_tail_lines=settings.output_tail_lines,
-        workers=settings.workers,
-        direct_test_seconds=settings.direct_test_seconds,
-        heavy_test_seconds=settings.heavy_test_seconds,
-        ticket_bus_lane=settings.ticket_bus_lane,
-        ticket_read_timeout_s=settings.ticket_read_timeout_s,
+        **settings.model_dump(include=_REQUEST_SETTINGS),
         checks=settings.repositories.get(repository_of(root)),
         arm=arm,
-        clause_fault_time_limit_s=settings.clause_fault_time_limit_s,
-        clause_faults_per_criterion_max=settings.clause_faults_per_criterion_max,
         job_record=ModelRsdJobRecord(
             lane=declared_setting(names.lane_env),
             host=declared_setting(names.host_env),
         ),
         origin_url=origin_url_of(root),
+        store_unread=unread,
     )
 
 
@@ -173,10 +141,21 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="This change's own pull request, [owner/]repo#n; it wins over the CLAIM's pr= cell.",
     )
+    parser.add_argument(
+        "--boundary-examples",
+        default="",
+        help="The file that holds the boundary examples: a JSON list of criterion, real "
+        "caller, input and observed answer.",
+    )
     args = parser.parse_args(argv)
     try:
         request = build_request(args.ticket, args.worktree, args.base, arm=args.arm)
-        request = request.model_copy(update={"own_pull_request": args.pr})
+        request = request.model_copy(
+            update={
+                "own_pull_request": args.pr,
+                "boundary_examples_file": args.boundary_examples,
+            }
+        )
         if args.time_limit_s is not None:
             request = ModelRsdHandoverCheckRequest.model_validate(
                 {**request.model_dump(), "time_limit_s": args.time_limit_s}

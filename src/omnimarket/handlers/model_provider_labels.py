@@ -109,11 +109,14 @@ class ModelProviderChoice(click.Choice[str]):
         )
 
 
+def offered_providers() -> tuple[str, ...]:
+    """The providers a person can add, read at each use: a feature flag can change them."""
+    return tuple(p.provider for p in setup_provider_traits().offered())
+
+
 #: OMN-27629: what ``onex models add`` takes, exactly the providers the TUI's
 #: /config offers (the ten, operator 2026-12-17).
-ADDABLE_PROVIDERS: tuple[str, ...] = tuple(
-    p.provider for p in setup_provider_traits().offered()
-)
+ADDABLE_PROVIDERS: tuple[str, ...] = offered_providers()
 #: The addable providers as a user types them, in /config's order.
 SHOWN_ADDABLE: tuple[str, ...] = tuple(_SHOWN.get(p, p) for p in ADDABLE_PROVIDERS)
 
@@ -133,7 +136,7 @@ class ModelProviderAddChoice(ModelProviderChoice):
     def choices(self) -> tuple[str, ...]:
         """Read at each use, as the TUI's /config reads the feature flags, so a
         provider an operator turns on is offered by both and never by one only."""
-        return tuple(p.provider for p in setup_provider_traits().offered())
+        return offered_providers()
 
     @choices.setter
     def choices(self, value: Sequence[str]) -> None:
@@ -177,4 +180,5 @@ __all__: list[str] = [
     "ModelProviderAddChoice",
     "ModelProviderChoice",
     "offered_labels",
+    "offered_providers",
 ]

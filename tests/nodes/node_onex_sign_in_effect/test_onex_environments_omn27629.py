@@ -680,6 +680,24 @@ def _claude_code_line(
     return said
 
 
+def _models_cloud_line(why: str) -> Callable[..., str]:
+    """What ``onex models cloud`` says for one of its reasons (OMN-28737)."""
+
+    def said(env: str, monkeypatch: pytest.MonkeyPatch, home: Path) -> str:
+        from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
+            EnumCloudSyncWhy,
+        )
+        from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
+            why_words,
+        )
+
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("ONEX_ENV", env)
+        return why_words(EnumCloudSyncWhy[why], env)
+
+    return said
+
+
 #: Every line of the onex CLI and of Claude Code that asks for a cloud key, and its start.
 _KEY_LINES = {
     "cli, no key": (_no_key_line, "{where} needs a cloud key: run "),
@@ -716,6 +734,18 @@ _KEY_LINES = {
         _claude_code_line("cloud_other_environment"),
         "Cloud is off: your saved cloud key is for another environment",
     ),
+    "models cloud, no key": (
+        _models_cloud_line("NO_CLOUD_KEY"),
+        "{cloud} needs a cloud key. Run: ",
+    ),
+    "models cloud, key of another environment": (
+        _models_cloud_line("OTHER_ENVIRONMENT"),
+        "Your saved cloud key is not for ",
+    ),
+    "models cloud, key refused": (
+        _models_cloud_line("CLOUD_KEY_REFUSED"),
+        "{cloud} did not accept your cloud key. Run: ",
+    ),
 }
 
 
@@ -729,10 +759,29 @@ def test_customer_app_key_page_is_named_by_every_line_that_asks_for_a_cloud_key(
     ask, start = _KEY_LINES[line]
     said = ask(env, monkeypatch, tmp_path).strip().removeprefix("Error: ")
     where = {"dev": "DEV", "staging": "STAGING", "prod": "OmniNode"}[env]
-    start = start.format(where=where)
+    cloud = {"dev": "Cloud dev", "staging": "Cloud staging"}.get(env, "OmniNode Cloud")
+    start = start.format(where=where, cloud=cloud)
     assert said.startswith(start)
     assert re.findall(r"https?://[^\s,;]+", said) == [_KEY_PAGES[env] + "."]
     assert "dashboard" not in said.removeprefix(start)
+
+
+def test_customer_app_key_page_is_named_by_every_reason_of_models_cloud(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A reason that is added later and asks for a cloud key cannot leave out the page."""
+    from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
+        EnumCloudSyncWhy,
+    )
+
+    asks = {
+        why.name: said
+        for why in EnumCloudSyncWhy
+        if "--api-key-stdin"
+        in (said := _models_cloud_line(why.name)("dev", monkeypatch, tmp_path))
+    }
+    assert set(asks) == {"NO_CLOUD_KEY", "OTHER_ENVIRONMENT", "CLOUD_KEY_REFUSED"}
+    assert [name for name, said in asks.items() if _KEY_PAGES["dev"] not in said] == []
 
 
 @pytest.mark.parametrize("line", list(_KEY_LINES))

@@ -6,19 +6,27 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import yaml
 
+from omnimarket.events.provider_quota import EnumProviderQuotaSource
+from omnimarket.inference.provider_quota_policy import load_provider_quota_policy
+from omnimarket.inference.provider_quota_state import ModelProviderQuotaSnapshot
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendSurface,
     ModelDelegationBackendConfig,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota import (
+    HandlerHarnessQuota,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_harness_backend_call import (
     HarnessExitCause,
@@ -34,6 +42,14 @@ OVERLAY_FIXTURE = FIXTURES / "delegation_routing.harness.overlay.yaml"
 RECORDED_ROW = FIXTURES / "dev_row_glm_flash_code_generation_provider_error.json"
 
 
+# The plan provider's origin, as the packaged quota policy matches it: no address is spelled in a test.
+GLM_ORIGIN = "https://" + next(
+    str(p.match_endpoint_host)
+    for p in load_provider_quota_policy().providers
+    if p.provider_id == "zai"
+)
+
+
 def load_overlay() -> ModelDelegationRoutingOverlay:
     return ModelDelegationRoutingOverlay.model_validate(
         yaml.safe_load(OVERLAY_FIXTURE.read_text())
@@ -41,7 +57,10 @@ def load_overlay() -> ModelDelegationRoutingOverlay:
 
 
 def recorded_row() -> dict[str, Any]:
-    return json.loads(RECORDED_ROW.read_text())
+    row = json.loads(RECORDED_ROW.read_text())
+    if not isinstance(row, dict):
+        raise ValueError("expected a recorded harness object")
+    return row
 
 
 def call_request(
@@ -130,3 +149,20 @@ class TierSettings:
 
 def tier_row(order: list[str], effort: str | None = None) -> dict[str, Any]:
     return {"credential_order": order, **({"effort": effort} if effort else {})}
+
+
+def open_quota() -> HandlerHarnessQuota:
+    """Fake a readable empty projection for scripted agents."""
+    return HandlerHarnessQuota(
+        agents={
+            "claude-glm": {
+                "env": {"ANTHROPIC_BASE_URL": f"{GLM_ORIGIN}/api/anthropic"},
+                "secret_env": {"ANTHROPIC_AUTH_TOKEN": "fixture.glm"},
+            }
+        },
+        snapshot=lambda: ModelProviderQuotaSnapshot(
+            tenant_id=None, as_of=datetime(2026, 12, 1, tzinfo=UTC), readable=True
+        ),
+        sink=Mock(),
+        source=EnumProviderQuotaSource.INPROCESS_EFFECT,
+    )
