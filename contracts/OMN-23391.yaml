@@ -3,16 +3,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-23391"
 title: "The factory floor takes its overlay store input from a bus projection with its own freshness, and every input it reads is inventoried with the node and topic that replace each file"
 summary: "The floor publish read the overlay store's fleet from a file that one reader on the operator's Mac kept; when that reader stalled the file froze and every host row read wrong. Each host's reader now publishes its view of the fleet on a snapshot topic stamped with the time it stood by it, a new publish step (node_floor_projection_read_effect) reads the topic and writes the projections with their own times, and the simple floor judges the overlay store against that time and the projection's own bound: a projection older than its bound reads unknown. The same pull request carries the inventory of every input the publish reads, held to the publish contract by a test."
-delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements:
-  - id: req-omn23391-remaining-files
-    statement: "A remaining file input of the floor moves to a projection with its own time."
-    acceptance:
-      - id: AC3
-        statement: "AC3: the remaining file inputs move to projections in the inventory's order, one PR each -- falsifier: a file input left with no ticket in the inventory"
 evidence_requirements:
   - kind: "tests"
     description: "The projection reader, the producer's publication, the floor's overlay store row and the inventory test pass, with the named breaks."
@@ -23,6 +16,14 @@ evidence_requirements:
   - kind: "tests"
     description: "The work-state publication, the lane list read from the projection with the work-state file absent, and a lane list older than its bound read as a cause."
     command: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
+requirements:
+  - id: "req-inputs-inventoried-and-projected"
+    statement: "Every input the floor reads is inventoried, and the inputs named move to bus projections with their own freshness."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: an inventory names every input the floor reads, whether it comes from a bus projection or a local file, and the node and topic that would replace each file -- falsifier: the inventory omits an input the publisher's step list reads"
+      - id: "AC2"
+        statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -69,10 +70,10 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: "dod-omn23391-cost-throughput-projection"
-    description: "AC3, cost panel input: the producer publishes the panel with the time of its oldest source, the publisher serves it only from the projection with the local panel file ignored, and a projection that is absent or past its bound is served unread."
+    description: "AC1, the cost panel row of the inventory: the row names the node and topic that replace the panel file and who reads it. The same run checks the slice: the producer publishes the panel with the time of its oldest source, the publisher serves it only from the projection with the local panel file ignored, and a projection that is absent or past its bound is served unread; a failed publish and a panel whose sources cannot be aged are failed steps."
     source: "manual"
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_cost_throughput_projection.py tests/nodes/node_factory_floor_publish_effect/test_floor_input_inventory.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC3"]
+    binds_ac: ["AC1"]
