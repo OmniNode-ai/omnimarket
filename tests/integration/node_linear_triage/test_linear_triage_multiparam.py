@@ -34,6 +34,15 @@ _FRESH = _NOW.isoformat()
 _STALE = (_NOW - timedelta(days=120)).isoformat()
 
 
+@pytest.fixture(autouse=True)
+def _times_of_this_test() -> None:
+    """Take the time when the test runs: one taken at load ages past the limit."""
+    global _FRESH, _STALE
+    now = datetime.now(UTC)
+    _FRESH = now.isoformat()
+    _STALE = (now - timedelta(days=120)).isoformat()
+
+
 def _node(
     identifier: str,
     state: str,

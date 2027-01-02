@@ -14,7 +14,9 @@ description: >-
   otherwise onex-ledger runs in the selected clone, with the text the wrapper prints when the budget
   runs out (124). Reads no files, runs no process, has no clock, mutates nothing. Behaviour-preserving
   port of the decisions of the retired plugins/omni/scripts/onex_ledger.py; running onex-ledger and
-  loading the grammar module are not ported by this node.
+  loading the grammar module are not ported by this node. A TERMINAL row that names a change without
+  a readable head in its own cell is likewise refused (65) with nothing written, saying how to write
+  the row (OMN-28869).
   A MSG carrying verbatim is selected for the shared core relay_requires
   evaluator before any writer runs. Missing core capability refuses the relay.
 relay_requires:
