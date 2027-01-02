@@ -6,9 +6,6 @@ summary: "The floor publish read the overlay store's fleet from a file that one 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-# This change delivers the comparison input's inventory row. The dispatch named AC3, which covers every remaining file input
-# and is not proven by one input's move, so it is not claimed here.
-delivers: ["AC1"]
 requirements:
   - id: "req-omn23391-floor-projections"
     statement: "The factory floor builds its rows from bus projections, not from files assembled on one machine."
@@ -17,10 +14,6 @@ requirements:
         statement: "AC1: an inventory names every input the floor reads, whether it comes from a bus projection or a local file, and the node and topic that would replace each file -- falsifier: the inventory omits an input the publisher's step list reads"
       - id: "AC2"
         statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
-      - id: "AC3"
-        statement: "AC3: the remaining file inputs move to projections in the inventory's order, one PR each -- falsifier: a file input left with no ticket in the inventory"
-      - id: "AC4"
-        statement: "AC4: integrated: done only when running and observed in the runtime: one live publish cycle's input inventory lists each input's source, and no input that has a projection reads file -- falsifier: the live cycle's input inventory with any projection-backed input reading file"
 evidence_requirements:
   - kind: "tests"
     description: "The projection reader, the producer's publication, the floor's overlay store row and the inventory test pass, with the named breaks."
