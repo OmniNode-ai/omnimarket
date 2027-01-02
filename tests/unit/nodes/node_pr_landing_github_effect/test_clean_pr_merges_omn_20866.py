@@ -13,6 +13,8 @@ still arms.
 
 from __future__ import annotations
 
+import time
+from datetime import datetime, timedelta, tzinfo
 from uuid import UUID
 
 import pytest
@@ -31,10 +33,14 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubRequest,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+    load_contract_config,
+)
 from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
     load_scenario,
 )
+from tests.unit.nodes.node_pr_landing_orchestrator import _builders
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     bound,
     passing_gate_facts,
@@ -111,3 +117,35 @@ async def test_transport_can_arm_when_injected_pending_check_authorizes() -> Non
     _, mutation = transport.sent
     assert mutation.body is not None
     assert mutation.body["query"] == ENABLE_AUTO_MERGE_AT_HEAD_MUTATION
+
+
+# The effect refuses a judgment older than the contract's age limit. The builders
+# once stamped it at import, so a shard that reached these tests later than the
+# limit after collection saw its merge and arm refused.
+@pytest.mark.parametrize(
+    "scenario", ["arm_auto_merge_clean_merges", "arm_auto_merge_200"]
+)
+async def test_a_session_older_than_the_age_limit_still_writes(
+    scenario: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    max_age = load_contract_config().goal_fact_max_age
+    assert max_age is not None
+    elapsed = max_age + timedelta(minutes=5)
+
+    class _Later(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> _Later:
+            return super().now(tz) + elapsed
+
+    # The builders are already imported: from here both clocks are past the limit.
+    monkeypatch.setattr(_builders, "datetime", _Later)
+    transport = FakeGithubLandingTransport.for_scenario(scenario)
+    command = _command(scenario)
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        clock=lambda: time.time() + elapsed.total_seconds(),
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
+    transport.assert_drained()
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
