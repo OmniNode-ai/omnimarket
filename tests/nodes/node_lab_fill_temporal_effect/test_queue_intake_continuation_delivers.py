@@ -117,6 +117,16 @@ class _Door:
         return (self.queue.document(lane) or "").split("\t")[5].replace("\\n", "\n")
 
 
+@pytest.fixture(autouse=True)
+def _silence_public_lab(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A case cites the test's own temp path, which on a lab worker names its host.
+
+    The public repository rule has its own tests (test_queue_load_public_lab.py);
+    here it would answer before the delivers check this module reads (OMN-25856).
+    """
+    monkeypatch.setattr(lane_queue, "public_lab_refusals", lambda *_args: ())
+
+
 @pytest.fixture
 def door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Door:
     return _Door(tmp_path, capsys)
