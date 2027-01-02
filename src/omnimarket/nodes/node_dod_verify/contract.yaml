@@ -154,7 +154,10 @@ inputs:
       Rehearsal. The checks run and the verdict is still returned and
       published on the terminal topic, marked dry_run, because the runtime
       publishes a def-B handler's returned model. The verdict projection
-      declines to store a rehearsal (OMN-18901).
+      declines to store a rehearsal (OMN-18901). The command line, run dry,
+      stores no attempt and no report, opens neither file, refuses
+      --output-path, and prints one JSON document on standard output
+      (OMN-28600).
     required: false
     default: false
   execution_audience:

@@ -36,6 +36,11 @@ Receipt persistence (OMN-10046, OMN-12403):
     location. When neither is set, only stdout JSON is produced (legacy
     behaviour preserved for callers that scrape stdout).
 
+    Standard output is one JSON document, the state, in every mode; every notice
+    goes to standard error (OMN-28600). ``--dry-run`` stores no attempt and no
+    report and opens neither file, whatever ``ONEX_EVIDENCE_ROOT`` says, and is
+    refused together with ``--output-path``.
+
     The receipt schema is ModelDodReceipt (OMN-9792). The DoD completion guard
     (pre_tool_use_dod_completion_guard.sh) requires ``run_timestamp`` and
     ``status == PASS`` — legacy ``timestamp``/``result`` keys are rejected.
@@ -396,7 +401,9 @@ def main() -> None:
     # under the same ONEX_EVIDENCE_ROOT. When that is unset the node is in its
     # documented stdout-only mode and there is nowhere durable to record an
     # attempt — no silent fallback path is invented for it.
-    evidence_root_env, ledger = open_receipt_destinations(args.output_path)
+    evidence_root_env, ledger = open_receipt_destinations(
+        args.output_path, dry_run=args.dry_run
+    )
     attempt: ModelDodVerifyRetryState | None = None
     if ledger is not None:
         attempt = _open_attempt(ledger, args.ticket_id)
@@ -446,7 +453,7 @@ def main() -> None:
             working_dir=Path.cwd(),
         )
         _write_receipt(receipt_path, receipt)
-        sys.stdout.write(f"Receipt written to: {receipt_path}\n")
+        sys.stderr.write(f"Receipt written to: {receipt_path}\n")
 
     # OMN-15380: fail closed on anything short of an actual VERIFIED outcome.
     # A SKIPPED run (no contract found -> zero checks; or every check that ran
