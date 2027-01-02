@@ -22,7 +22,12 @@ description: >
   quarantine topic instead and replays each record into the projection that
   refused it: it only counts unless write is set, it reports the rows each
   projection holds under the records' keys before and after, and it counts and
-  names every record it cannot read or has no writer for.
+  names every record it cannot read or has no writer for. With hook_ledger it
+  replays the hook ledger writer's dead letters into that writer, from the
+  record each one carries, oldest hook event first, at a set rate and until a
+  stop file appears: it only counts unless write is set, compares with what the
+  table holds before and after, deletes nothing and publishes to no hook or
+  dead-letter topic.
 
 lab_proof_surface:
   runs_by: command
@@ -88,11 +93,31 @@ config:
     quarantine_batch_size: 200
     quarantine_named_limit: 500
     quarantine_reason_limit: 300
+    # OMN-24302: a hook_ledger replay, through node_projection_hook_ledger's
+    # own writer.
+    hook_ledger:
+      dlq_topic: onex.dlq.omnimarket.projection-hook-ledger-malformed.v1
+      rate_per_second: 10
+      batch_size: 500
+      max_consecutive_errors: 5
+
+# The table a hook_ledger replay reads and writes. This declaration, not the
+# writer's deployment, decides the database login the replay uses.
+db_io:
+  db_tables:
+    - name: hook_events
+      database_ref: application
+      schema: public
+      migration: "../node_hook_event_capture/migrations/0001_create_hook_events.sql"
+      access: read_write
+      role: hook_events
 
 event_bus:
   subscribe_topics: []
   publish_topics:
     - onex.evt.omnimarket.projection-dlq-redrive-completed.v1
+    # The hook ledger writer's applied event, asserted per row a replay lands.
+    - onex.evt.omnimarket.projection-hook-ledger-applied.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.projection-dlq-redrive-requested.v1
@@ -115,6 +140,10 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-dlq-redrive-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-dlq-redrive-failed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-dlq-redrive-failed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-hook-ledger-applied.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-hook-ledger-applied.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.dlq.omnimarket.projection-hook-ledger-malformed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.dlq.omnimarket.projection-hook-ledger-malformed.v1, operation: DESCRIBE}
 
 dod_evidence:
   PYTEST:

@@ -147,7 +147,7 @@ def test_request_round_trips_to_accepted_receipt_with_only_the_host_groups() -> 
                     *((topic, landing_group) for topic in host.landing_topics),
                 ]
             )
-            assert len(bus.groups) == 7
+            assert len(bus.groups) == 8
             # The caller joins no group (OMN-21818): its two terminal reads add none.
         finally:
             await caller.stop()

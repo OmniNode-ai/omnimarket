@@ -14,7 +14,8 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
@@ -172,6 +173,9 @@ from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelFileLedgerReadRoute,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ModelLedgerQuery,
+    ModelLedgerRead,
+    ProtocolLedgerBatchRowSource,
     ProtocolLedgerRowSource,
 )
 
@@ -180,6 +184,61 @@ EMIT_CYCLE = "node_floor_simple_effect:run_floor_simple_cycle"
 NODE_DIR = Path(__file__).resolve().parents[1]
 OWN_CONTRACT = NODE_DIR / "contract.yaml"
 T = TypeVar("T")
+
+
+# Ledger windows read at once by a batch read. Measured on a lab host: 16 day windows took 13.0 s one at a time, 3.2 s with
+# 8 at once and 3.4 s with 16.
+_LEDGER_READS_AT_ONCE = 8
+# The window one read asks for: a day for a query over every lane, whose answer passes the node's size bound in far less,
+# and longer for one lane's rows, so that a long lookback does not cost a command a day.
+_ALL_LANES_WINDOW = timedelta(days=1)
+_ONE_LANE_WINDOW = timedelta(days=8)
+
+
+class _ConcurrentLedgerSource:
+    """A row source that has no batch read, given one: the queries' day windows are read several at a time (OMN-26662).
+
+    One read command per window, one after another, did not fit the cycle's deadline on a month of rows. Each answer
+    is the one ``read`` of that query alone would give: its windows' rows oldest first and once each, or the first error.
+    """
+
+    def __init__(self, source: ProtocolLedgerRowSource, msg_term: str) -> None:
+        self._source = source
+        # The only query over every lane's MSG rows is the hand-off reading, which uses the rows that name the controller
+        # lane. Asking for those alone keeps a day's answer near the node's size bound instead of several times over it.
+        self._msg_term = msg_term
+
+    def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
+        return self.read_many((query,))[0]
+
+    def read_many(
+        self, queries: Sequence[ModelLedgerQuery]
+    ) -> tuple[ModelLedgerRead, ...]:
+        with ThreadPoolExecutor(max_workers=_LEDGER_READS_AT_ONCE) as pool:
+            submitted = []
+            for query in queries:
+                if query.row_type == "MSG" and not (query.lane or query.term):
+                    query = query.model_copy(update={"term": self._msg_term})
+                window = _ONE_LANE_WINDOW if query.lane else _ALL_LANES_WINDOW
+                pieces = []
+                since = query.since
+                cut = since.replace(microsecond=0) + window
+                while cut < query.until.replace(microsecond=0):
+                    pieces.append(
+                        query.model_copy(update={"since": since, "until": cut})
+                    )
+                    since, cut = cut, cut + window
+                pieces.append(query.model_copy(update={"since": since}))
+                submitted.append(
+                    [pool.submit(self._source.read, piece) for piece in pieces]
+                )
+            answers = []
+            for futures in submitted:
+                reads = [future.result() for future in futures]
+                failed = next((r for r in reads if r.error is not None), None)
+                rows = {row.raw: row for r in reads for row in r.rows}
+                answers.append(failed or ModelLedgerRead(rows=tuple(rows.values())))
+        return tuple(answers)
 
 
 class ModelServeTarget(BaseModel):
@@ -1285,6 +1344,10 @@ class HandlerFloorSimpleTick:
             source = self._ledger_source or build_row_source(rt.ledger, env)
         except LedgerRouteError as exc:
             return ModelLedgerFloorRead(error=f"ledger route not configured: {exc}")
+        if not isinstance(source, ProtocolLedgerBatchRowSource):
+            source = _ConcurrentLedgerSource(
+                source, ov.handoff_refusals.controller_lane
+            )
         return read_ledger_facts(source, ov, now)
 
     @staticmethod

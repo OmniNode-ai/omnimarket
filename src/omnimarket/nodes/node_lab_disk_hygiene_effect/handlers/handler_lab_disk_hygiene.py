@@ -4,8 +4,8 @@
 
 Sweep stale temporary entries owned by this user only when no process holds them.
 Preserve session entries, declared lane containers, running containers and compose
-projects with running containers. Prune unused images and cap the build cache;
-prune anonymous volumes only on engines that support anonymous-only pruning.
+projects with running containers. Prune unused images and cap the build cache.
+No volume is ever removed: volumes are outside what this pass may remove (OMN-28934).
 An unreadable census preserves every container while the prunes still run.
 """
 
@@ -88,7 +88,9 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
 
 STOPPED_STATES = frozenset({"exited", "created", "dead"})
 PS_FORMAT = '{{.ID}}\t{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.project"}}'
-INSPECT_FORMAT = "{{.Id}}\t{{.State.FinishedAt}}"
+INSPECT_FORMAT = "{{.Id}}\t{{.State.FinishedAt}}\t{{.HostConfig.RestartPolicy.Name}}"
+# A stopped container with one of these is meant to run again and is never removed (OMN-28934).
+KEPT_RESTART_POLICIES = frozenset({"always", "unless-stopped"})
 DOCKER_TIMEOUT_S = 1800
 # Session and service entries that live in a temp dir for as long as their owner does.
 TMP_RESERVED = (
@@ -104,9 +106,6 @@ TMP_RESERVED = (
     "*.pid",
     "*.lock",
 )
-# Docker 23 made `docker volume prune` anonymous-only; before it, unused named volumes went too.
-ANONYMOUS_ONLY_VOLUME_PRUNE_MAJOR = 23
-
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
@@ -458,11 +457,15 @@ class HandlerLabDiskHygiene:
             return removed, kept, running, ghosts
         ages = self._run(["docker", "inspect", "--format", INSPECT_FORMAT, *candidates])
         finished = {}
+        restarting: set[str] = set()
         for line in ages.stdout.splitlines():
             if not line.strip():
                 continue
-            cid, _, stamp = line.partition("\t")
+            cid, _, rest = line.partition("\t")
+            stamp, _, policy = rest.partition("\t")
             finished[cid.strip()] = _finished_at(stamp)
+            if policy.strip() in KEPT_RESTART_POLICIES:
+                restarting.add(cid.strip())
         every_unknown = all(
             f"no such object: {cid}" in ages.stderr.lower() for cid in candidates
         )
@@ -483,7 +486,9 @@ class HandlerLabDiskHygiene:
                 ghosts.append(cid[:12])
                 continue
             when = finished.get(cid)
-            if when is not None and (self._now() - when).total_seconds() < bar:
+            if cid in restarting or (
+                when is not None and (self._now() - when).total_seconds() < bar
+            ):
                 kept.append(name)
             else:
                 doomed.append(cid)
@@ -606,8 +611,3 @@ class HandlerLabDiskHygiene:
                 errors.append(
                     f"build_cache exit {proc.returncode}: {_tail(proc.stderr)}"
                 )
-        if (
-            request.prune_anonymous_volumes
-            and major >= ANONYMOUS_ONLY_VOLUME_PRUNE_MAJOR
-        ):
-            self._step("volumes", ["docker", "volume", "prune", "-f"], steps, errors)

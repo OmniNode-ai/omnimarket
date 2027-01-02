@@ -88,6 +88,9 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
     apply_credential_registered,
     apply_credential_revoked,
 )
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
+)
 from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
 )
@@ -198,7 +201,8 @@ def resolve_plan(
                 "--plan applies to a provider the catalogue offers; this "
                 "reference names none."
             )
-        return None, None
+        return None, None  # a secret such as a certificate may have many lines
+    SENT_KEY_REMOVAL.refuse_unusable(value, ModelKeyRefusedError)
     declared = byok_provider_plans(provider)
     routable = byok_routable_plans(provider)
     if routable != declared:  # AC14: a plan that a customer may not use here
@@ -602,11 +606,8 @@ def store_key(
         model_handler().handle(ModelModelSetupRequest(operation="forget", provider=new))
     route_ref = result.route_ref
     if receipt and route_ref is not None:
-        details = [
-            f"plan: {plan}" if plan is not None else None,
-            f"model: {model}" if model is not None else None,
-        ]
-        shown = [detail for detail in details if detail is not None]
+        named = (("plan", plan), ("model", model))
+        shown = [f"{word}: {name}" for word, name in named if name is not None]
         suffix = f" ({', '.join(shown)})" if shown else ""
         echo(f"Registered it as your {provider} route key{suffix}: {route_ref}.")
     fold_credential_events(result, store.db_path)
@@ -709,6 +710,7 @@ def add_key(
     """
     # OMN-26688; OMN-27629: a provider no longer offered is refused the same way.
     catalog.refuse_turned_off(provider, ModelKeyRefusedError)
+    SENT_KEY_REMOVAL.refuse_unusable(key, ModelKeyRefusedError)
     # Credentials-page updates an earlier change could not apply go first, in order.
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
@@ -731,10 +733,7 @@ def refuse_last_usable(provider: str) -> None:
     leave none is refused before anything changes, in the terminal and for any
     other caller of :func:`remove_key` (OMN-20816 decision (c)).
     """
-    statuses = list_providers()
-    if not any(s.provider == provider and catalog.usable(s) for s in statuses):
-        return
-    if any(s.provider != provider and catalog.usable(s) for s in statuses):
+    if {s.provider for s in list_providers() if catalog.usable(s)} != {provider}:
         return
     label = MODEL_LABELS.get(provider, provider)
     raise LastUsableModelRefusedError(
