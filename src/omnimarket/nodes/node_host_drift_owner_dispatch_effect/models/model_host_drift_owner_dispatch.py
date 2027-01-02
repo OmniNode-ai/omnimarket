@@ -62,6 +62,10 @@ class ModelPlaceOutcome(_Frozen):
 
     started: bool
     detail: str
+    #: The runner's exit code when it refused; None when it started or did not run.
+    exit_code: int | None = None
+    #: What the runner printed during this attempt when it refused.
+    said: str = ""
 
 
 class ModelBriefPrepared(_Frozen):

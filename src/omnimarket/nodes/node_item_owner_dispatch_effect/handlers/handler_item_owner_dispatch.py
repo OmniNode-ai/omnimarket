@@ -22,6 +22,8 @@ next step is one item keyed by its row id. Its owner cell is not ownership: only
 id (or the item's cause) is. A closed row and a row parked on the operator until a later date are no items.
 
 A CLAIM that no TERMINAL closed counts as a running lane only for the settings record's ``claim_live_hours``.
+
+A send on a pinned host goes again once without the pin, on the same brief, only when the runner's own no-host line of that attempt is there and it neither queued nor mirrored the order; exit 75 alone never resends.
 """
 
 from __future__ import annotations
@@ -39,6 +41,9 @@ from omnimarket.models.open_work_roll import (
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryResult,
+)
+from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
+    ModelPlaceOutcome,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
     ProtocolBriefPreparer,
@@ -224,6 +229,40 @@ def tracker_items(
             }
         records.setdefault(item_id, record.model_copy(update=update))
     return tuple(records.values())
+
+
+def _without_host_pin(argv: tuple[str, ...]) -> tuple[str, ...]:
+    """The argv with a host pin removed: ``--host X`` or ``--host=X``."""
+    args: list[str] = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--host" and index + 1 < len(argv):
+            index += 2
+        elif arg.startswith("--host="):
+            index += 1
+        else:
+            args.append(arg)
+            index += 1
+    return tuple(args)
+
+
+def _no_host_unheld(outcome: ModelPlaceOutcome) -> bool:
+    """True on the runner's own no-host line of this attempt when it neither queued nor mirrored the order.
+
+    On the three other lines the runner holds a copy of the order, or will, so a resend would start a second one.
+    """
+    if outcome.started or outcome.exit_code != 75:
+        return False
+    lines = [line.strip() for line in outcome.said.splitlines()]
+    held = (
+        "REMOTE-LANE-QUEUED ",
+        "REMOTE-LANE-NOT-QUEUED ",
+        "REMOTE-LANE-HOST-RUNNER ",
+    )
+    return any(line.startswith("REMOTE-LANE-NO-HOST ") for line in lines) and not any(
+        line.startswith(held) for line in lines
+    )
 
 
 def _cell(value: str) -> str:
@@ -532,13 +571,23 @@ class HandlerItemOwnerDispatch:
                 skip=EnumOwnerSkip.DRY_RUN,
                 detail=" ".join(self.argv(prepared.path, due)),
             )
-        outcome = self._runner.place(self.argv(prepared.path, due))
+        argv = self.argv(prepared.path, due)
+        outcome = self._runner.place(argv)
+        resend_detail = ""
+        if _no_host_unheld(outcome):
+            unpinned = _without_host_pin(argv)
+            if unpinned != argv:
+                outcome = self._runner.place(unpinned)
+                resend_detail = (
+                    "the pinned host took no lane; sent again without the pin: "
+                    f"{outcome.detail}"
+                )
         if not outcome.started:
             return ModelOwnerPlaced(
                 **base,
                 started=False,
                 skip=EnumOwnerSkip.PLACEMENT_FAILED,
-                detail=outcome.detail,
+                detail=resend_detail or outcome.detail,
             )
         row = render_owned_row(
             overlay.policy, due, self._now(), run_id, overlay.dispatch.ticket
@@ -553,7 +602,10 @@ class HandlerItemOwnerDispatch:
                 detail=f"lane started; owner row not appended: {exc}",
             )
         return ModelOwnerPlaced(
-            **base, started=True, owned_row=row, detail=outcome.detail
+            **base,
+            started=True,
+            owned_row=row,
+            detail=resend_detail or outcome.detail,
         )
 
     def handle(self, request: ModelItemOwnerRequest) -> ModelItemOwnerResult:
