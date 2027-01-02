@@ -1,0 +1,308 @@
+# Written by node_node_frame_compute (frame and layout handlers) from the frozen frame request of OMN-28839.
+# The same request gives the same bytes. The closed list of exceptions and its step table stand in the contract.
+name: node_rsd_delivery_observe_compute
+contract_name: node_rsd_delivery_observe_compute
+node_name: node_rsd_delivery_observe_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: 'Pure decision: name the next step of one change from one frozen evidence record, or one named exception of the closed list, or one typed refusal.'
+input_model:
+  name: ModelRsdDeliveryObserveComputeRequest
+  module: omnimarket.models.rsd_delivery.model_next_step
+  description: One frozen evidence record of a change, with the request id of the command that read it.
+output_model:
+  name: ModelRsdDeliveryObserveComputeResult
+  module: omnimarket.models.rsd_delivery.model_next_step
+  description: The decided next step with its ordered observation words, and its action key over the stable facts.
+handler:
+  module: omnimarket.nodes.node_rsd_delivery_observe_compute.handlers.handler_rsd_delivery_observe_compute
+  class: HandlerRsdDeliveryObserveCompute
+  input_model: omnimarket.models.rsd_delivery.model_next_step.ModelRsdDeliveryObserveComputeRequest
+  output_model: omnimarket.models.rsd_delivery.model_next_step.ModelRsdDeliveryObserveComputeResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_rsd_delivery_observe_compute.handlers.handler_rsd_delivery_observe_compute:HandlerRsdDeliveryObserveCompute
+  handlers:
+    - operation: observe_rsd_delivery
+      handler:
+        name: HandlerRsdDeliveryObserveCompute
+        module: omnimarket.nodes.node_rsd_delivery_observe_compute.handlers.handler_rsd_delivery_observe_compute
+      input_model: omnimarket.models.rsd_delivery.model_next_step.ModelRsdDeliveryObserveComputeRequest
+      output_model: omnimarket.models.rsd_delivery.model_next_step.ModelRsdDeliveryObserveComputeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  runtime_profiles: []
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Pure decision over one frozen record; the delivery evidence effect calls it in process and no bus topic reaches it.
+  external_trigger: The delivery evidence effect of the same delivery family hands it the frozen evidence record.
+  on_demand:
+    command: uv run onex node node_rsd_delivery_observe_compute --input <request.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+replay:
+  deterministic: true
+metadata:
+  description: Next-step decision of the RSD delivery family.
+  author: OmniNode Platform Team
+  license: MIT
+  created: '2026-12-31'
+  transport_type: local
+  tags:
+    - rsd
+    - compute
+    - delivery
+named_exceptions:
+  description: The closed list of the agreed plan; each exception carries one step of this table and a key.
+  steps:
+    source_unread: reread_failed_source
+    head_disagrees: reread_at_new_head
+    adoption_unread: reread_worker_revision
+    first_use_unread: reread_real_use
+    reader_missing: run_independent_reader
+    reader_refused: address_reader_refusal
+    proof_missing: run_proof_at_head
+    draft_held: hold_draft
+# The order the decisions are read in, and the one answer each of their words stands for. The model writes
+# neither: the two adapters of the handler only apply them. A word without a row is refused.
+# Printed with the reason of an answer whose owner comes from the claim and whose claim names none.
+# The owner stays part of the action key. A consumer of the key treats none becoming one name, every
+# other input of the key equal, as the same action taken up; that rule belongs to the consumer.
+# An order fact in the key is the deciding order's kind and text. Owner none becoming one name is the same
+# action taken up only when every other input of the key is equal, the order fact included (both absent,
+# or both the same text); an owner who comes at the same time as a changed order makes two actions. That
+# half belongs to the consumer too.
+owner_none_line: 'owner: none, to be named by the merge owner'
+step_order:
+  - identity
+  - orders
+  - state
+  - checks
+  - readings
+step_words:
+  - {word: passes, kind: continue}
+  - word: heads_differ
+    kind: exception
+    observations: []
+    exception: head_disagrees
+    owner: claim
+    reason: 'the head readings name several revisions'
+  - word: merge_revision_mismatch
+    kind: exception
+    observations: []
+    exception: head_disagrees
+    owner: claim
+    reason: 'the head state and the merge revision disagree'
+  - word: head_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the head source is not_read'
+  - word: claim_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: none
+    reason: 'the people claim is not_read'
+  - word: readings_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the readings source is not_read'
+  - word: proof_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the proof source is not_read'
+  - word: reading_stale
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a reading is stale'
+  - word: ticket_not_single
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the title does not name exactly one ticket'
+  - word: owner_ambiguous
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: none
+    reason: 'the claim names more than one owner'
+  - {word: no_order, kind: continue}
+  - word: orders_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the standing orders are not_read'
+  - word: held_by_order
+    kind: exception
+    observations: []
+    exception: draft_held
+    owner: claim
+    reason_from_order: true
+  - word: key_needed
+    kind: exception
+    observations: [merged]
+    exception: adoption_unread
+    owner: none
+    reason_from_order: true
+  - {word: open, kind: continue}
+  - word: closed
+    kind: refusal
+    observations: [closed]
+    owner: none
+    reason: 'closed_without_merge'
+  - word: worker_count
+    kind: refusal
+    observations: [merged]
+    owner: none
+    reason: 'worker_count_not_one'
+  - word: worker_unread
+    kind: exception
+    observations: [merged]
+    exception: adoption_unread
+    owner: worker
+    reason: 'the adoption by the worker is not_read'
+  - word: not_adopted
+    kind: observations
+    observations: [merged]
+    step: adoption
+    owner: worker
+    reason: 'the worker does not run the merge revision yet'
+  - word: use_unread
+    kind: exception
+    observations: [merged, adopted]
+    exception: first_use_unread
+    owner: worker
+    reason: 'the real use is not_read or not provable'
+  - word: use_missing
+    kind: observations
+    observations: [merged, adopted]
+    step: first_use
+    owner: worker
+    reason: 'no real use of the merge counts yet'
+  - word: used
+    kind: observations
+    observations: [merged, adopted]
+    step: merged
+    owner: worker
+    reason: 'merged, adopted and used'
+  - word: pending
+    kind: observations
+    observations: [check_pending]
+    step: check_pending
+    owner: claim
+    reason: 'a required check is pending'
+  - word: checks_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the checks source is not_read'
+  - word: checks_incomplete
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the required checks are incomplete or verdict and counts disagree'
+  - word: cause_unclassified
+    kind: observations
+    observations: [check_red]
+    step: diagnose_cause
+    owner: claim
+    reason: 'the cause of a failing check is not classified'
+  - word: history_unknown
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a test failed and the history of repairs is unknown'
+  - word: test_failure
+    kind: observations
+    observations: [check_red]
+    step: check_red
+    owner: claim
+    reason: 'the check {name} failed in run {run} attempt {attempt}'
+  - word: rerun_needed
+    kind: observations
+    observations: [check_pending]
+    step: check_pending
+    owner: claim
+    reason: 'a failing check needs a new run'
+  - word: guard_on_ready
+    kind: refusal
+    observations: []
+    owner: none
+    reason: 'draft_guard_red_on_ready_change'
+  - {word: settled, kind: continue}
+  - word: refused_history_unknown
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a reader refused this head and the history of repairs is unknown'
+  - word: refused
+    kind: exception
+    observations: [reading_refused]
+    exception: reader_refused
+    owner: claim
+    reason: 'a reader refused this head'
+  - word: writer_unknown
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a reader accepted this head and no writer lane is recorded'
+  - word: missing
+    kind: exception
+    observations: [reading_missing]
+    exception: reader_missing
+    owner: claim
+    reason: 'no independent reader accepted this head'
+  - word: proof_missing
+    kind: exception
+    observations: []
+    exception: proof_missing
+    owner: claim
+    reason: 'no passed proof stands at this head'
+  - word: held
+    kind: exception
+    observations: [reading_accepted]
+    exception: draft_held
+    owner: claim
+    reason: 'complete and still a draft'
+  - word: green
+    kind: observations
+    observations: [reading_accepted, check_green]
+    step: check_green
+    owner: claim
+    reason: 'green, read and proven at one head'
+settings_reads:
+  rsd_delivery_evidence_reading_max_age_seconds:
+    type: int
+    unit: seconds
+    description: The age a source reading of the evidence record may reach before the reading effect marks it stale; the value lives in the settings store.
+caller_owed:
+  ticket: OMN-28363
+  criterion: AC1

@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28849"
+title: >-
+  The next step decision is cut into words a lab model can write: the closed
+  words, the contract table and order, the adapters and the owner resolver,
+  the standing orders of the record, and seven unfilled frames
+summary: >-
+  This change cuts the next-step decision of node_rsd_delivery_observe_compute
+  into seven plain decisions whose frames node_node_frame_compute writes and whose
+  bodies are unwritten. The contract holds the order of the decisions and one
+  row for every word; adapters apply them and the standing orders. It writes no body and asks no
+  model: the two function checks that need a body stay red until one is placed.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28849-words-of-the-next-step"
+    statement: >-
+      Each word of the next step comes from one small rule, and the contract
+      table turns every word into exactly one whole answer.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          each word of the next step comes from a rule that fits one question of the stored size, the contract table turns every word into exactly one whole answer, and a word without a row is refused -- falsifier: `uv run pytest tests/unit/nodes/node_rsd_delivery_observe_compute -q -k words_of_the_next_step` turns red when two rows are swapped, a word has no row, or the first stopping word is not the one answered
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28849-ac1-words"
+    description: >-
+      AC1: the checks of the table, the adapters and each word rule. The checks
+      of the word rules are red while the frames are unfilled.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_rsd_delivery_observe_compute -q -k words_of_the_next_step"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn28849-integration-proof"
+    description: >-
+      Run the node's checks on a lab host at the pushed head. It binds no
+      criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28849 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_rsd_delivery_observe_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: "."
