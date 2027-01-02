@@ -7,8 +7,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    model_validator,
+)
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -20,6 +27,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.model_linear_snapshot import ModelLinearSnapshot
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.readings_owed import ModelReadingOwed
 
@@ -158,6 +166,10 @@ class ModelCriterionFalsifier(BaseModel):
     reason: str = Field(
         default="", description="Why the kind is undetermined; empty for a test run."
     )
+    settings: str = Field(
+        default="",
+        description="The raw text in front of the test command: the settings it asks for.",
+    )
 
 
 class ModelCheckResult(BaseModel):
@@ -293,6 +305,77 @@ class ModelEligibility(BaseModel):
         default=(), description="Requirements a lab reading answers."
     )
     lab_holds: tuple[ModelLabReadingHold, ...] = ()
+
+
+class EnumLeftOutReason(StrEnum):
+    """Why a ticket of the hourly list is not read by a run; the first that applies is counted."""
+
+    NO_MERGED_CHANGE = "no_merged_change"
+    NO_LABELLED_REQUIREMENT = "no_labelled_requirement"
+    REQUIREMENT_NOT_JUDGEABLE = "requirement_not_judgeable"
+    OPEN_CHILDREN = "open_children"
+
+
+class ModelTicketChoice(BaseModel):
+    """The tickets a run takes from the list, and the rest counted by reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_ids: tuple[str, ...] = ()
+    listed: int = Field(default=0, ge=0, description="Tickets on the list.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+
+
+class ModelTicketSelection(ModelTicketChoice):
+    """A choice with the time of the list it was made from, or why the list was not used."""
+
+    list_read_at: str | None = None
+    list_unread: str | None = None
+
+
+class ModelSprintCloserTicketListSettings(BaseModel):
+    """The ``sprint_closer_ticket_list`` record of the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_list_max_age_s: int = Field(
+        ge=1, description="Seconds since the tickets of the list were last read well."
+    )
+
+
+class ModelTicketListReadRequest(BaseModel):
+    """Which folder holds the hourly ticket list."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    folder: str = Field(min_length=1)
+
+
+class ModelTicketListRead(BaseModel):
+    """The list and the instant it is judged by, or why it was not used: exactly one of the two."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    snapshot: ModelLinearSnapshot | None = None
+    written_at: str | None = None
+    unread: str | None = None
+
+    @model_validator(mode="after")
+    def _one_of_list_or_reason(self) -> ModelTicketListRead:
+        if (self.snapshot is None) == (self.unread is None):
+            raise ValueError("a read holds a list or the reason there is none")
+        if (self.snapshot is None) != (self.written_at is None):
+            raise ValueError("a list and its write time come together")
+        return self
+
+
+class ModelTicketChoiceRequest(BaseModel):
+    """The list and the number each ticket is sorted by (the lower is read first)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    snapshot: ModelLinearSnapshot
+    read_numbers: dict[str, int] = Field(default_factory=dict)
 
 
 class ModelSprintCloserExclusions(BaseModel):
@@ -439,12 +522,32 @@ class ModelTicketOutcome(BaseModel):
     )
 
 
+# Validation context key: set only to replay a run recorded before the owner list could be refused.
+ACCEPT_RECORDED_OWNERS = "accept_recorded_owners"
+
+
+def _is_id_shaped(entry: str) -> bool:
+    try:
+        UUID(entry)
+    except ValueError:
+        return False
+    return True
+
+
 class ModelSprintCloserPlan(BaseModel):
     """The declared settings one workflow run uses (from contract.yaml plus the trigger)."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    # The refusal below is logged, and the input holds assignee names.
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
-    project_id: str
+    @model_validator(mode="before")
+    @classmethod
+    def _without_the_retired_project(cls, data: object) -> object:
+        """A schedule or a run recorded before OMN-28333 carries ``project_id``; it is dropped and never read."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "project_id"}
+        return data
+
     owner_assignees: tuple[str, ...]
     actor: str
     dry_run: bool = True
@@ -460,13 +563,27 @@ class ModelSprintCloserPlan(BaseModel):
         description="The stored limits this run read; None before the list activity has read them.",
     )
 
+    @model_validator(mode="after")
+    def _owner_list_can_match(self, info: ValidationInfo) -> ModelSprintCloserPlan:
+        """Owners are compared with the name the ticket read answers, so a list that can match nobody is refused."""
+        if info.context and info.context.get(ACCEPT_RECORDED_OWNERS):
+            return self
+        ids = sum(_is_id_shaped(entry.strip()) for entry in self.owner_assignees)
+        if ids:
+            raise ValueError(
+                f"owner_assignees holds {ids} id-shaped entries; it is compared with assignee names, so an id "
+                "matches nobody"
+            )
+        if not self.dry_run and not any(o.strip() for o in self.owner_assignees):
+            raise ValueError(
+                "owner_assignees is empty in a live run; every ticket would read as a collaborator's"
+            )
+        return self
 
-class ModelSprintCloserTicketList(BaseModel):
+
+class ModelSprintCloserTicketList(ModelTicketSelection):
     """The list activity's answer: the tickets in reading order and the worker's limits for reading them."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     publish_max_attempts: int | None = Field(
         default=None,
@@ -501,6 +618,12 @@ class ModelSprintCloserRunResult(BaseModel):
     not_reached: tuple[str, ...] = Field(
         default=(),
         description="Tickets not started before the run budget ran out; the next run reads them after the unread ones.",
+    )
+    listed: int = Field(default=0, description="Tickets on the list the run read.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+    list_read_at: str | None = None
+    list_unread: str | None = Field(
+        default=None, description="Why the list was not used; no ticket was read."
     )
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),

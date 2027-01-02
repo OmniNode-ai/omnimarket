@@ -14,6 +14,10 @@
 # against the contract's state_machine edges and this directory's
 # fsm_transitions.yaml, so a case and the frozen table cannot drift apart.
 #
+# The handler asks for no companion (OMN-28627), so where it no longer takes the
+# table's row a step carries `handler_expect` (and a case `handler_start`); the
+# table walk reads `expect`, the handler replay reads the override.
+#
 # Step shapes:
 #   obs:    one observation. `kind` is an EnumPrLandingObservationKind value,
 #           or `evaluation` for OBSERVED's immediate evaluation. `seq` is the
@@ -76,6 +80,7 @@ cases:
         expect: {trigger: pushed, to: OBSERVED, intents: []}
       - obs: {kind: evaluation}
         expect: {trigger: evaluated_companion_in_flight, to: COMPANION_PENDING, intents: [], note: "no second derive while c1 is in flight"}
+        handler_expect: {trigger: evaluated_checks_required, to: CHECKS_PENDING, intents: [github.read_head_checks]}
 
   - id: F5-companion-merged-by-the-other-pr
     change: F5
@@ -85,6 +90,7 @@ cases:
     steps:
       - obs: {kind: companion_merged}
         expect: {trigger: companion_merged, to: CHECKS_PENDING, intents: [github.read_head_checks]}
+        handler_expect: {drop: companion}
 
   - id: F5-stale-declined-for-another-command
     change: F5
@@ -94,6 +100,7 @@ cases:
     steps:
       - obs: {kind: companion_outcome, command_id: c1, outcome: DECLINED}
         expect: {drop: "14", note: "c1 is not the command in flight; c2 stays pending and no second derive goes out"}
+        handler_expect: {drop: companion}
 
   - id: F6-disarm-cancels-unsent-arm
     change: F6
@@ -158,10 +165,12 @@ cases:
         expect: {trigger: evaluated_parked, to: PARKED}
       - obs: {kind: companion_outcome, command_id: c1, outcome: MINTED}
         expect: {trigger: companion_outcome_recorded, to: PARKED, intents: [], note: "status open, command_id cleared"}
+        handler_expect: {drop: companion}
       - obs: {kind: ready_for_review, head: h2, seq: 3}
         expect: {trigger: ready_for_review, to: OBSERVED}
       - obs: {kind: evaluation}
         expect: {trigger: evaluated_companion_open, to: COMPANION_OPEN, intents: [companion.verify], note: "the P7 variant of the trace re-entered COMPANION_PENDING with nothing in flight"}
+        handler_expect: {trigger: evaluated_checks_required, to: CHECKS_PENDING, intents: [github.read_head_checks]}
 
   - id: R2a-parked-draft-is-not-stalled
     change: R2a
@@ -179,6 +188,7 @@ cases:
     property: TimerFresh
     model_run: M_R2_stateTagOnly
     start: {state: COMPANION_PENDING, head: h1, seq: 1, episode: 0, state_entry_generation: 1, companion: {status: pending, command_id: c1}}
+    handler_start: {state: CHECKS_PENDING, head: h1, seq: 1, episode: 0, state_entry_generation: 1}
     steps:
       - obs: {kind: converted_to_draft, head: h1, seq: 2}
         expect: {trigger: converted_to_draft, to: PARKED, note: "state_entry_generation 2"}
@@ -186,6 +196,7 @@ cases:
         expect: {trigger: ready_for_review, to: OBSERVED}
       - obs: {kind: evaluation}
         expect: {trigger: evaluated_companion_in_flight, to: COMPANION_PENDING, note: "state_entry_generation 4"}
+        handler_expect: {trigger: evaluated_checks_required, to: CHECKS_PENDING, intents: [github.read_head_checks]}
       - obs: {kind: bound_expired, episode: 0, state_entry_generation: 1}
         expect: {drop: "43", note: "the expiry of the first entry does not escalate the new one"}
 
@@ -208,6 +219,7 @@ cases:
     steps:
       - obs: {kind: head_checks, head: h1, verdict: change_control_open}
         expect: {trigger: verdict_change_control_open_companion_merged, to: CHECKS_PENDING, intents: [github.read_head_checks], note: "the row's companion fact wins; read again after the poll interval"}
+        handler_expect: {trigger: verdict_pending, to: CHECKS_PENDING, intents: [github.read_head_checks]}
       - obs: {kind: head_checks, head: h1, verdict: green}
         expect: {trigger: verdict_green, to: READY, intents: [github.arm]}
 
@@ -219,8 +231,10 @@ cases:
     steps:
       - obs: {kind: head_checks, head: h1, verdict: change_control_open}
         expect: {trigger: verdict_change_control_open_companion_not_merged, to: OBSERVED}
+        handler_expect: {trigger: verdict_pending, to: CHECKS_PENDING, intents: [github.read_head_checks]}
       - obs: {kind: evaluation}
         expect: {trigger: evaluated_companion_open, to: COMPANION_OPEN, intents: [companion.verify]}
+        handler_expect: {drop: no_row}
 
   - id: R4-new-head-on-a-confirmed-arm
     change: R4
@@ -270,6 +284,7 @@ cases:
     steps:
       - obs: {kind: companion_merged}
         expect: {closed_rule: "16", to: CLOSED, intents: []}
+        handler_expect: {drop: companion}
       - obs: {kind: reopened, head: h1, seq: 3}
         expect: {closed_rule: "39", to: OBSERVED}
       - obs: {kind: evaluation}

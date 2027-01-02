@@ -4,11 +4,13 @@
 
 ``python -m omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide`` reads the head of the dev branch over HTTPS, the runtime
 and onex-api tags (and the build labels of the runtime tags) from the lab registry, and the pinned commits from the
-extras file, asks the shared decision and writes the answer as a shell-sourceable file for the later steps. Every
-address, repository name and bound is an argument: the CronJob that runs it declares them, none is held here. It prints
+extras file, asks the node's decision and writes the answer as a shell-sourceable file for the later steps. The CronJob
+declares the addresses, repositories and read timeout. The command prints
 one JSON line. Exit 0 is build, skip or wait, 3 is hold, 2 is a read or declaration that cannot be used (no answer
 file). The four ``--infra-*`` arguments come together: with them the answer is wait while the infra dev head has no
-runtime base in the registry and is younger than the declared wait.
+runtime base in the registry and is younger than the declared wait. Scheduled polls omit --build-request.
+For an early build pass --build-request '{"source":"lab-update","head":"<40 hex>"}' or use the source
+"runtime-image-change". A request for a different head cannot expedite the current one.
 """
 
 from __future__ import annotations
@@ -21,7 +23,6 @@ from datetime import UTC, datetime
 
 from omnimarket.handlers.lab_dev_build_decision import (
     LabDevBuildError,
-    decide_lab_dev_build,
     parse_extras,
 )
 from omnimarket.handlers.lab_dev_build_reads import (
@@ -38,14 +39,14 @@ from omnimarket.models.lab_dev_build import (
     EnumDevBuildAction,
     ModelInfraBaseReading,
     ModelLabDevBuildDecisionRequest,
+    ModelLabDevBuildDemand,
+)
+from omnimarket.nodes.node_lab_dev_build_decision_compute.handlers.handler_lab_dev_build_decision import (
+    decide_lab_dev_build,
 )
 
 EXIT_REFUSED = 2
 EXIT_HOLD = 3
-
-
-def _registry(url: str, fetch: Fetch) -> ProtocolRegistryReader:
-    return HttpImageTagSource(url, fetch)
 
 
 _OPEN_READ = argparse.FileType("r", encoding="utf-8")
@@ -72,7 +73,9 @@ def main(
     *,
     fetch_head: Callable[..., str] = fetch_dev_head,
     fetch_committed_at: Callable[..., datetime] = fetch_commit_time,
-    registry_factory: Callable[[str, Fetch], ProtocolRegistryReader] = _registry,
+    registry_factory: Callable[
+        [str, Fetch], ProtocolRegistryReader
+    ] = HttpImageTagSource,
     clock: Callable[[], datetime] = _now,
     write: Callable[[str], object] = sys.stdout.write,
 ) -> int:
@@ -89,6 +92,11 @@ def main(
     parser.add_argument("--extras-file", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--timeout-seconds", type=int, required=True)
+    parser.add_argument(
+        "--build-request",
+        type=ModelLabDevBuildDemand.model_validate_json,
+        help="JSON with source (lab-update or runtime-image-change) and the requested full dev head",
+    )
     parser.add_argument("--infra-git-url")
     parser.add_argument("--infra-branch")
     parser.add_argument("--infra-base-repository")
@@ -100,9 +108,7 @@ def main(
         args.infra_base_repository,
         args.infra_base_wait_seconds,
     )
-    if any(value is None for value in infra_args) and any(
-        value is not None for value in infra_args
-    ):
+    if 0 < infra_args.count(None) < len(infra_args):
         parser.error("the four --infra-* arguments come together")
 
     now = clock()
@@ -135,6 +141,7 @@ def main(
                 api_tags=registry.tags(args.api_repository),
                 now=now,
                 infra=infra,
+                demand=args.build_request,
             )
         )
     except LabDevBuildError as error:

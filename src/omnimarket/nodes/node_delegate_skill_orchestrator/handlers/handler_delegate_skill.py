@@ -126,7 +126,9 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
+from omnimarket.models.priced_spend import OTHER_MODEL_ANSWERED
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     budget_cancelled_result,
     current_dispatch_progress,
@@ -170,6 +172,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delega
     HarnessDelegationDispatch,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
+    DispatchOptionRefusedError,
     ProtocolDelegationEventBus,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.session_model import (
@@ -689,14 +692,26 @@ def _as_usage_source(value: object) -> EnumUsageSource | None:
         return EnumUsageSource.UNKNOWN
 
 
-def _cost_measured(attempts: Sequence[ModelDelegateSkillAttemptRecord]) -> bool | None:
+def _cost_measured(
+    attempts: Sequence[ModelDelegateSkillAttemptRecord],
+    result: Mapping[str, object] | None = None,
+) -> bool | None:
     """Whether the delegation's cost was measured, from its rungs' sources.
 
     OMN-20717 AC2. True when any rung's cost was measured; False when rungs
     reported a source and none was measured, so the call was not priced and a
     zero cost means unknown rather than free; None when no rung reported a
     source, in which case the cost is taken as given.
+
+    OMN-26688 AC3: False too when the local dispatch marked a rung whose cost is the
+    price of another model than the one that answered. The run's cost holds that amount,
+    so a measured rung beside it does not make the whole measured.
     """
+    rungs = result.get("attempts") if result else None
+    if isinstance(rungs, list) and any(
+        isinstance(rung, dict) and rung.get(OTHER_MODEL_ANSWERED) for rung in rungs
+    ):
+        return False
     sources = [a.usage_source for a in attempts if a.usage_source is not None]
     if not sources:
         return None
@@ -1245,6 +1260,63 @@ def _handback_text(port_stop_reason: str | None) -> str | None:
         return None
 
 
+def _ladder_end_text(result: Mapping[str, object]) -> str:
+    """Why no further model was asked, and each rung passed over (OMN-23108).
+
+    Both are the port's own words: the ladder's stop reason and its
+    ``skipped_rungs`` rows, each with its rule where the row names one. Carried
+    in the message because the terminal's ``terminal_failure_reason`` is a
+    closed list. Nothing is added for a fact the port did not state.
+    """
+    parts: list[str] = []
+    stop = str(result.get("terminal_failure_reason") or "")
+    if stop:
+        parts.append(f"no further model asked: {stop}")
+    rows = result.get("skipped_rungs")
+    passed_over: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        rule = f" ({row['rule']})" if row.get("rule") else ""
+        passed_over.append(
+            f"{row.get('tier')}/{row.get('backend_id')}{rule}: {row.get('reason')}"
+        )
+    if passed_over:
+        parts.append(f"rungs passed over: {' | '.join(passed_over)}")
+    return "".join(f"; {part}" for part in parts)
+
+
+def _caller_reply(
+    response: ModelDelegateSkillResponse,
+) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+    """The terminal the caller is sent, saying what the stored row says (OMN-28293).
+
+    A completed code answer that no test ran stays accepted, with no pass flag
+    and no score.
+    """
+    terminal = delegate_skill_terminal_from_response(response)
+    if not (
+        isinstance(terminal, ModelDelegateSkillCompleted)
+        and terminal.quality_gate_passed
+        and ran_untested(terminal.rule_evaluations)
+    ):
+        return terminal
+    return terminal.model_copy(
+        update={
+            "quality_gate_passed": None,
+            "quality_score": None,
+            "required_quality_bar": None,
+            "score_vs_required_bar": None,
+        }
+    )
+
+
+def _last_refusal_reasons(result: dict[str, object]) -> list[str]:
+    """Return the quality check's reasons on the last escalation history row."""
+    history = result.get("escalation_history")
+    if isinstance(history, list | tuple) and history and isinstance(history[-1], dict):
+        return _as_str_list(history[-1].get("failure_reasons"))
+    return []
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1274,6 +1346,18 @@ def _response_from_result(
         result.get("quality_gate_passed", result.get("quality_passed", False))
     )
     attempts = _attempt_records(result)
+    # OMN-18925: a bus terminal whose retry never answered carries no check
+    # fields of its own; the refused rung's history row holds the check's reasons.
+    if (
+        status_value == "failed"
+        and "quality_gates_failed" not in result
+        and not result.get("rule_evaluations")
+        and not result.get("failed_acceptance_criteria")
+        and attempts
+        and attempts[-1].failure_class
+        == EnumDelegationFailureClass.QUALITY_GATE_FAILED.value
+    ):
+        quality_failures = _last_refusal_reasons(result) or quality_failures
     # OMN-19436: the accepted rung decides the terminal's stop reason, else the
     # last recorded rung. A completed terminal whose history holds no accepted
     # rung (history from before OMN-16932 lists rejected rungs only) names none,
@@ -1397,6 +1481,7 @@ def _response_from_result(
         handback_text = _handback_text(port_stop_reason)
         if handback_text:
             error_message = f"{error_message}; {handback_text}"
+        error_message += _ladder_end_text(result)
     score_vs_required_bar = _as_quality_score_comparison(
         result.get("score_vs_required_bar")
     )
@@ -1443,7 +1528,10 @@ def _response_from_result(
         # OMN-21264: no answer was accepted, so nothing was saved, whatever the
         # baseline or the pricing state.
         cost_savings_usd: float | None = 0.0
-    elif baseline.state == "BASELINE_UNRESOLVED" or _cost_measured(attempts) is False:
+    elif (
+        baseline.state == "BASELINE_UNRESOLVED"
+        or _cost_measured(attempts, result) is False
+    ):
         # OMN-21260: savings against an unpriced cost would be the full baseline
         # price, counted as measured. Unknown cost, unknown savings.
         cost_savings_usd = None
@@ -1550,6 +1638,9 @@ def _response_from_result(
         else _as_optional_float(result.get("required_quality_bar")),
         score_vs_required_bar=None if pre_dispatch_refusal else score_vs_required_bar,
         failed_acceptance_criteria=failed_acceptance_criteria,
+        # OMN-28293: the per-rule record says whether a code answer was tested;
+        # without it the projection stored an untested answer as passed.
+        rule_evaluations=result.get("rule_evaluations") or (),
         terminal_failure_cause=terminal_failure_cause,
         terminal_failure_reason=returned_reason or refusal_reason,
         response_contract_evidence=result.get("response_contract_evidence"),
@@ -1578,7 +1669,7 @@ def _response_from_result(
             tokens_to_compliance=_as_int(result.get("tokens_to_compliance")),
             compliance_attempts=_as_int(result.get("compliance_attempts")),
             cost_usd=actual_cost_usd,
-            cost_measured=_cost_measured(attempts),
+            cost_measured=_cost_measured(attempts, result),
             cost_savings_usd=cost_savings_usd,
             frontier_costs_usd=_frontier_cost_estimates(result),
             premium_counterfactual=_premium_counterfactual(
@@ -2130,6 +2221,24 @@ class HandlerDelegateSkill:
                 ),
                 attempts_count=0,
             )
+        impossible_bound = _output_bounds_no_answer_can_meet(request.response_contract)
+        if impossible_bound is not None:
+            return ModelDelegateSkillFailed(
+                status="failed",
+                prompt_text=request.prompt,
+                correlation_id=request.correlation_id,
+                task_type=request.task_type,
+                tenant_id=resolved_tenant_id,
+                provenance=request.provenance,
+                error_message=(
+                    f"output_bounds_no_answer_can_meet: {impossible_bound}; "
+                    f"task_type={request.task_type}; no rung was run"
+                ),
+                terminal_failure_cause=(
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                ),
+                attempts_count=0,
+            )
         execution_timeout_seconds = (
             timeout_ceiling_seconds
             if requested_timeout_seconds is None
@@ -2381,7 +2490,7 @@ class HandlerDelegateSkill:
                 "timeout",
                 f"handler execution budget expired at stage={cancelled_stage}",
             )
-            return delegate_skill_terminal_from_response(
+            return _caller_reply(
                 _response_from_result(
                     request,
                     budget_cancelled_result(
@@ -2408,6 +2517,14 @@ class HandlerDelegateSkill:
             # A cut connection raises a type with no words; the type is the reason.
             detail = str(exc).strip() or type(exc).__name__
             failure_cause = resolve_terminal_failure_cause((), error_message=detail)
+            # OMN-18925: a path that refuses an option has published nothing, so
+            # the run was refused: no attempt, and the refusal's own code.
+            option_refusal: str | None = None
+            if isinstance(exc, DispatchOptionRefusedError):
+                option_refusal = exc.refusal_code
+                failure_cause = (
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                )
             progress.finalize_run_steps(
                 "unknown" if failure_cause is None else failure_cause.value, detail
             )
@@ -2433,6 +2550,8 @@ class HandlerDelegateSkill:
                 # response here routed hard dispatch failures onto the SUCCESS
                 # terminal by map-miss fallback.
                 terminal_failure_cause=failure_cause,
+                terminal_failure_reason=option_refusal,
+                attempts_count=1 if option_refusal is None else 0,
                 budget_evidence=budget_evidence,
                 budget_source=budget_source,
             )
@@ -2450,7 +2569,7 @@ class HandlerDelegateSkill:
         result = drop_saving_priced_elsewhere(
             result, request, session_token is not None
         )
-        return delegate_skill_terminal_from_response(
+        return _caller_reply(
             _response_from_result(
                 request,
                 result,
@@ -2748,6 +2867,72 @@ def _hand_back_of(
         return True
 
     return _hand_back
+
+
+def _numeric_bound(schema: dict[str, object], key: str) -> int | float | None:
+    value = schema.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _impossible_bound(schema: dict[str, object], path: str) -> str | None:
+    if not isinstance(schema, dict):
+        return None
+    type_value = schema.get("type")
+    if type_value in ("number", "integer"):
+        lower_key = "exclusiveMinimum" if "exclusiveMinimum" in schema else "minimum"
+        upper_key = "exclusiveMaximum" if "exclusiveMaximum" in schema else "maximum"
+        lower = _numeric_bound(schema, lower_key)
+        upper = _numeric_bound(schema, upper_key)
+        if lower is not None and upper is not None:
+            exclusive = lower_key.startswith("exclusive") or upper_key.startswith(
+                "exclusive"
+            )
+            if lower > upper or (lower == upper and exclusive):
+                return f"{path}: {lower_key}={lower} is above {upper_key}={upper}"
+    for lower_key, upper_key, expected_type in (
+        ("minLength", "maxLength", "string"),
+        ("minItems", "maxItems", "array"),
+        ("minProperties", "maxProperties", "object"),
+    ):
+        if type_value == expected_type:
+            lower = _numeric_bound(schema, lower_key)
+            upper = _numeric_bound(schema, upper_key)
+            if lower is not None and upper is not None and lower > upper:
+                return f"{path}: {lower_key}={lower} is above {upper_key}={upper}"
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        for index, member in enumerate(all_of):
+            if isinstance(member, dict):
+                found = _impossible_bound(member, f"{path}.allOf[{index}]")
+                if found is not None:
+                    return found
+    if type_value == "object":
+        properties = schema.get("properties")
+        required = schema.get("required")
+        if isinstance(properties, dict) and isinstance(required, list):
+            for name in required:
+                if isinstance(name, str) and isinstance(properties.get(name), dict):
+                    found = _impossible_bound(
+                        properties[name], f"{path}.properties.{name}"
+                    )
+                    if found is not None:
+                        return found
+    if type_value == "array":
+        min_items = _numeric_bound(schema, "minItems")
+        items = schema.get("items")
+        if min_items is not None and min_items >= 1 and isinstance(items, dict):
+            return _impossible_bound(items, f"{path}.items")
+    return None
+
+
+def _output_bounds_no_answer_can_meet(
+    response_contract: dict[str, object] | None,
+) -> str | None:
+    if not isinstance(response_contract, dict):
+        return None
+    return _impossible_bound(response_contract, "$")
 
 
 def _request_tenant_id(request: ModelDelegateSkillRequest) -> str | None:

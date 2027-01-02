@@ -72,7 +72,7 @@ class _Linear:
     def comment(self, ticket_id: str, body: str) -> None:
         pass
 
-    def set_done(self, ticket_id: str) -> None:
+    def set_done(self, ticket_id: str, judged: object = None) -> None:
         self.done.append(ticket_id)
 
 
@@ -90,7 +90,7 @@ def _run(state: dict[str, object] | None, ticket: str) -> tuple[Any, _Linear]:
         overlay=load_scope_overlay(),
     )
     plan = ModelSprintCloserPlan(
-        project_id="p", owner_assignees=("Owner",), actor="t (none)", dry_run=False
+        owner_assignees=("Owner",), actor="t (none)", dry_run=False
     )
     return sources.run_ticket(plan, ticket), linear
 

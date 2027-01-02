@@ -23,7 +23,11 @@ from omnimarket.cloud.model_cloud_delegation import (
 from omnimarket.cloud.transport_cloud_delegation import (
     CLOUD_DELEGATION_WORKFLOW_TYPE,
 )
+from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
+    CUSTOMER_MODEL_LIST,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    FLAG_OFF_PROD,
     badge_for,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
@@ -153,20 +157,21 @@ def _rule_evaluation_lines(
     detail; a passed one has none to print and says nothing extra, rather than
     being padded to look symmetrical.
     """
-    lines: list[str] = []
+    lines: tuple[str, ...] = ()
     for evaluation in receipt.rule_evaluations:
-        verdict = "pass" if evaluation.passed else "FAIL"
         bound = (
             f" (>{evaluation.threshold} {evaluation.threshold_unit or 'units'})"
             if evaluation.threshold is not None
             else ""
         )
-        detail = f" -- {evaluation.detail}" if evaluation.detail else ""
-        lines.append(
-            f"{evaluation.rule:>24}: {verdict} [{evaluation.enforcement}]"
-            f"{bound}{detail}"
+        lines += CUSTOMER_MODEL_LIST.in_plain_words(
+            evaluation, receipt.terminal_model_used
+        ) or (
+            f"{evaluation.rule:>24}: {'pass' if evaluation.passed else 'FAIL'} "
+            f"[{evaluation.enforcement}]{bound}"
+            f"{f' -- {evaluation.detail}' if evaluation.detail else ''}",
         )
-    return tuple(lines)
+    return lines
 
 
 def _same_gateway(url: str) -> str:
@@ -191,7 +196,8 @@ def _same_gateway(url: str) -> str:
 
 
 class _Environment(Protocol):
-    """What these lines read from a sign-in environment: its name and gateway.
+    """What these lines read from a sign-in environment: its name, its gateway,
+    where its cloud keys are made and its dashboard.
 
     Typed structurally so this node does not import the sign-in node's model.
     """
@@ -202,15 +208,25 @@ class _Environment(Protocol):
     @property
     def gateway(self) -> str: ...
 
+    @property
+    def key_page(self) -> str: ...
+
+    @property
+    def dashboard(self) -> str: ...
+
 
 def _where(environment: _Environment) -> str:
     """How a line names the environment: DEV or STAGING, or OmniNode on prod."""
     return badge_for(environment.name) or "OmniNode"
 
 
+def _onex(environment: _Environment) -> str:
+    """How a command for this environment starts: ``onex``, or ``onex --dev`` off prod."""
+    return f"onex{FLAG_OFF_PROD.get(environment.name, '')}"
+
+
 def _sign_in_command(environment: _Environment) -> str:
-    flag = "" if not badge_for(environment.name) else f" --{environment.name}"
-    return f"onex{flag} login"
+    return f"{_onex(environment)} login"
 
 
 def _sign_in_first(environment: _Environment, onex_home: Path) -> str:
@@ -226,16 +242,14 @@ def _sign_in_first(environment: _Environment, onex_home: Path) -> str:
 
 def _account_still_needed(environment: _Environment) -> str:
     """Said at `onex cloud login`, when the saved key alone cannot run cloud work (OMN-27813)."""
-    flag = "" if not badge_for(environment.name) else f" --{environment.name}"
     return (
-        f"Not ready for cloud work yet: onex{flag} cloud delegate also needs your "
+        f"Not ready for cloud work yet: {_onex(environment)} cloud delegate also needs your "
         f"{_where(environment)} account sign-in. Run: {_sign_in_command(environment)}"
     )
 
 
 def _login_command(environment: _Environment) -> str:
-    flag = "" if not badge_for(environment.name) else f" --{environment.name}"
-    return f"onex{flag} cloud login --api-key-stdin"
+    return f"{_onex(environment)} cloud login --api-key-stdin"
 
 
 def _refusal_line(exc: ModelOnexError, environment: _Environment | None) -> str:
@@ -246,7 +260,7 @@ def _refusal_line(exc: ModelOnexError, environment: _Environment | None) -> str:
         return str(exc)
     return (
         f"{_where(environment)} did not accept your cloud key: run "
-        f"{_login_command(environment)} and paste a new one from your OmniNode dashboard."
+        f"{_login_command(environment)} and paste a new one from {environment.key_page}."
     )
 
 
@@ -255,7 +269,7 @@ def _needs_a_key(environment: _Environment) -> str:
     read with no echo, never typed on the command line) and where the key comes from."""
     return (
         f"{_where(environment)} needs a cloud key: run {_login_command(environment)} "
-        "and paste one from your OmniNode dashboard."
+        f"and paste one from {environment.key_page}."
     )
 
 
@@ -277,7 +291,7 @@ def _another_environments_key(stored: str, target: _Environment) -> str:
     belongs = _where(owner) if owner is not None else "another gateway"
     return (
         f"Your saved cloud key is for {belongs}, not {_where(target)}: run "
-        f"{_login_command(target)} and paste a key for {_where(target)}."
+        f"{_login_command(target)} and paste a key for {_where(target)} from {target.key_page}."
     )
 
 

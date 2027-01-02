@@ -314,13 +314,14 @@ class ModelTurnReply(BaseModel):
     backend_id: str = ""
     #: This turn's call was cut off by time, so it carries no answer (OMN-28279).
     cut_off: bool = False
-    #: Calls of this turn that were cut off before this one was asked.
-    earlier_cut_off: int = Field(default=0, ge=0)
+    #: The quality checks the run records as refusing the answer (OMN-28661).
+    refused_by: tuple[str, ...] = ()
+    #: The reply of this turn that was asked before this one and not used (OMN-28875).
+    retried: ModelTurnReply | None = None
 
     def after(self, earlier: ModelTurnReply) -> ModelTurnReply:
-        """This reply, counting the cut-off calls of the attempt it retried."""
-        count = earlier.earlier_cut_off + earlier.cut_off
-        return self.model_copy(update={"earlier_cut_off": count})
+        """This reply, keeping the whole reply of the attempt it retried."""
+        return self.model_copy(update={"retried": earlier})
 
 
 class ModelObservation(BaseModel):

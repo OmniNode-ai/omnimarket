@@ -25,14 +25,17 @@ from omnimarket.models.goal_scope_admission import (
 from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
     HandlerGoalScopeAdmission,
 )
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
     LiveGoalAdmissionSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
-    InMemoryLandingFactsSink,
     InMemoryWatcherStateSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
@@ -121,6 +124,7 @@ def _run(logins: frozenset[str]) -> tuple[ModelWatcherFactsResult, set[str]]:
         sink=sink,
         now=lambda: NOW,
         goal_admission=_Goal(logins),
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=RUN))
     return result, {p.pr.rpartition("#")[2] for p in sink.written[0].prs}
 
@@ -162,7 +166,7 @@ def _live(*, rule: ModelGoalTicketRule | None) -> LiveGoalAdmissionSource:
 
 def test_writer_goal_rule_an_unusable_scope_leaves_the_rule_deciding() -> None:
     request = _live(rule=RULE).admission_request({})
-    assert request is not None
+    assert isinstance(request, ModelGoalScopeAdmissionRequest)
     assert (request.rule, request.scope) == (RULE, None)
 
 
@@ -173,6 +177,7 @@ def test_writer_goal_rule_nothing_readable_writes_no_facts() -> None:
         sink=sink,
         now=lambda: NOW,
         goal_admission=_live(rule=None),
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=RUN))
     assert result.failure_reason is EnumWatcherFactsFailureReason.GOAL_UNREADABLE
     assert sink.written == []

@@ -481,7 +481,7 @@ src/omnimarket/nodes/node_delegate_skill_orchestrator/models/model_budget_readba
 src/omnimarket/nodes/node_delegate_skill_orchestrator/models/model_handler_execution_budget.py 3
 src/omnimarket/nodes/node_delegate_skill_orchestrator/models/model_prompt_size_bound.py 1
 src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_delegation_claim.py 1
-src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py 7
+src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py 5
 src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_routing_answer_judge.py 1
 src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_runtime_delegation_dispatch.py 1
 src/omnimarket/nodes/node_delegate_skill_orchestrator/quality_gate_record_recorder.py 1
@@ -492,7 +492,6 @@ src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/replay.py 1
 src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/handler_delegated_test_loop_orchestrator.py 3
 src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/replay.py 1
 src/omnimarket/nodes/node_delegated_test_loop_orchestrator/models/model_delegated_test_loop.py 1
-src/omnimarket/nodes/node_delegation_ab_runner/handlers/handler_delegation_ab_runner.py 1
 src/omnimarket/nodes/node_delegation_acceptance_judge_compute/models/enum_acceptance_issue_code.py 1
 src/omnimarket/nodes/node_delegation_acceptance_judge_request_compute/handlers/handler_delegation_acceptance_judge_request.py 1
 src/omnimarket/nodes/node_delegation_acceptance_judged_publish_effect/handlers/handler_delegation_acceptance_judged_publish.py 2
@@ -503,7 +502,7 @@ src/omnimarket/nodes/node_delegation_bus_probe_judge_effect/handlers/handler_del
 src/omnimarket/nodes/node_delegation_bus_probe_trigger_effect/handlers/handler_delegation_bus_probe_trigger.py 1
 src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/adapter_clean_install_machine.py 3
 src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/clean_delegation_driver.py 1
-src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/handler_delegation_check_probe.py 5
+src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/handler_delegation_check_probe.py 4
 src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/handler_regression_ticket.py 2
 src/omnimarket/nodes/node_delegation_check_probe_effect/models/model_delegation_check_probe.py 1
 src/omnimarket/nodes/node_delegation_check_probe_effect/runtime_delegation_check_probe_tick.py 1
@@ -531,7 +530,7 @@ src/omnimarket/nodes/node_delegation_failure_explanation_compute/handlers/handle
 src/omnimarket/nodes/node_delegation_gate_eval_compute/handlers/handler_delegation_gate_eval.py 1
 src/omnimarket/nodes/node_delegation_health_compute/handlers/handler_delegation_health.py 3
 src/omnimarket/nodes/node_delegation_health_compute/models/model_delegation_health.py 4
-src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py 3
+src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py 2
 src/omnimarket/nodes/node_delegation_orchestrator/contract_topics.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_delegation_request.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_delegation_workflow.py 1
@@ -539,7 +538,7 @@ src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_inferen
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_quality_gate_result.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_routing_decision.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_compliance_loop.py 8
-src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py 11
+src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py 10
 src/omnimarket/nodes/node_delegation_orchestrator/plugin.py 2
 src/omnimarket/nodes/node_delegation_orchestrator/state_codec.py 2
 src/omnimarket/nodes/node_delegation_orchestrator/wiring.py 2
@@ -821,7 +820,7 @@ src/omnimarket/nodes/node_hook_chain_probe_effect/models/model_hook_chain_probe.
 src/omnimarket/nodes/node_hook_chain_probe_trigger_effect/handlers/handler_hook_chain_probe_trigger.py 1
 src/omnimarket/nodes/node_hook_cloud_forward_effect/handlers/handler_hook_cloud_forward.py 1
 src/omnimarket/nodes/node_hook_delegate_effect/adapters/adapter_delegate_cli.py 1
-src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py 2
+src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py 1
 src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_claude_hook.py 3
 src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_prompt_delegate.py 5
 src/omnimarket/nodes/node_hook_event_capture/handlers/handler_hook_event_capture.py 1
@@ -1324,8 +1323,6 @@ src/omnimarket/nodes/node_local_done_gate_receipt_store_effect/handlers/handler_
 src/omnimarket/nodes/node_local_environment_observe_effect/handlers/handler_local_environment_observe.py 3
 src/omnimarket/nodes/node_local_file_bus_read_scan_effect/runtime_local_file_bus_read_scan.py 1
 src/omnimarket/nodes/node_local_file_bus_read_scan_scheduled_effect/handlers/handler_local_file_bus_read_scan_scheduled.py 2
-src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py 1
-src/omnimarket/nodes/node_local_supervisor/models/model_local_supervisor_request.py 2
 src/omnimarket/nodes/node_log_persistence_effect/handlers/handler_log_persistence_effect.py 4
 src/omnimarket/nodes/node_machine_grant_role_compute/handlers/handler_machine_grant_role.py 1
 src/omnimarket/nodes/node_manifest_fetch_effect/handlers/handler_manifest_fetch.py 2
@@ -2180,7 +2177,7 @@ src/omnimarket/nodes/node_work_ledger_host_mirror_effect/handlers/handler_work_l
 src/omnimarket/nodes/node_work_ledger_host_mirror_effect/runtime_work_ledger_host_mirror_tick.py 1
 src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/handlers/handler_no_file_readings.py 2
 src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/runtime_no_file_readings.py 1
-src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query.py 10
+src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query.py 9
 src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query_expiry.py 6
 src/omnimarket/nodes/node_work_ledger_reader_effect/adapters/point_read_adapters.py 1
 src/omnimarket/nodes/node_work_ledger_reader_effect/handlers/detail_capture_bound.py 1

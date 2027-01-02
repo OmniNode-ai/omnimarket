@@ -10,7 +10,9 @@ nightly_loop_controller runs first to read standing orders and dispatch
 mechanical tickets. The build loop then processes what it dispatched.
 
 Each phase is represented as a named step with its own success/failure state.
-In dry_run mode, all phases are simulated as successful. When dispatch_phases
+In dry_run mode, phases are simulated and the run acts on nothing: it
+dispatches no phase, publishes nothing, requeues no next start and neither
+writes nor removes the overseer flag or tick log. When dispatch_phases
 is True, the handler invokes the real compute-node handler for each phase
 (MVP wiring — OMN-8371). Without dispatch_phases, the handler stays a pure
 FSM and the caller supplies phase_results directly.
@@ -26,20 +28,29 @@ Related:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from time import monotonic
+from uuid import UUID, uuid4
 
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.delegation.model_delegation_target import (
+    ModelDelegationTargetRequest,
+    ModelDelegationTargetResult,
+)
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
+    contract_section,
     contract_subscribe_topics,
 )
 from omnimarket.nodes.node_overnight.handlers.overseer_tick import (
@@ -57,6 +68,9 @@ from omnimarket.nodes.node_overnight.models.model_overnight_contract import (
     ModelOvernightContract,
     ModelOvernightHaltCondition,
 )
+from omnimarket.nodes.node_overnight.models.model_skill_session_request import (
+    ModelSkillSessionRequest,
+)
 from omnimarket.nodes.node_overnight.protocols.di import DependencyResolutionError
 from omnimarket.nodes.node_overnight.protocols.protocol_phase_handlers import (
     ProtocolBuildLoopPhaseHandler,
@@ -65,6 +79,7 @@ from omnimarket.nodes.node_overnight.protocols.protocol_phase_handlers import (
     ProtocolNightlyLoopHandler,
     ProtocolPlatformReadinessHandler,
 )
+from omnimarket.topic_namespace import apply_topic_namespace
 
 logger = logging.getLogger(__name__)
 _DEFAULT_CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
@@ -77,6 +92,10 @@ class _OvernightTopics:
     phase_end: str
     phase_start: str
     start: str
+    skill_command: str
+    skill_terminal: str
+    skill_call_site: str
+    skill_max_seconds: float
 
 
 def _single_topic(
@@ -127,6 +146,17 @@ def _load_topic_bindings(contract_path: Path | str | None = None) -> _OvernightT
     subscribe_topics = contract_subscribe_topics(path)
     publish_topics = contract_publish_topics(path)
     return _OvernightTopics(
+        skill_command=_single_topic(
+            publish_topics,
+            "delegation-target-execute",
+            contract_path=path,
+            section="publish_topics",
+        ),
+        skill_terminal=str(contract_section(path, "skill_session", "terminal_topic")),
+        skill_call_site=str(contract_section(path, "skill_session", "call_site")),
+        skill_max_seconds=float(
+            str(contract_section(path, "skill_session", "max_session_seconds"))
+        ),
         complete=_single_topic(
             publish_topics,
             "overnight-session-completed",
@@ -181,6 +211,78 @@ PhaseDispatcher = Callable[
 # that adapts their bus to this shape (same pattern as TickEmitter in
 # overseer_tick.py from OMN-8375). Topic strings come from topics.py.
 EventPublisher = Callable[[str, bytes], None]
+
+# (skill name, timeout in seconds) -> the delegated session's receipt.
+SkillRunner = Callable[[str, float], ModelDelegationTargetResult]
+
+
+class HandlerSkillSession:
+    """Publish one delegation target request and wait for its receipt.
+
+    node_llm_delegation_call_effect runs the session. The receipt is the
+    completed event carrying the same ``request_id``.
+    """
+
+    @staticmethod
+    def handle(
+        request: ModelSkillSessionRequest,
+        bus_factory: Callable[[], EventBusKafka],
+    ) -> ModelDelegationTargetResult:
+        """Return the receipt; raise ``TimeoutError`` when none arrives in time."""
+        return asyncio.run(HandlerSkillSession._exchange(request, bus_factory))
+
+    @staticmethod
+    def _receipt_for(
+        raw: bytes, request_id: UUID
+    ) -> ModelDelegationTargetResult | None:
+        try:
+            document = json.loads(raw)
+            if isinstance(document, dict) and isinstance(document.get("payload"), dict):
+                document = document["payload"]
+            receipt = ModelDelegationTargetResult.model_validate(document)
+        except ValueError:
+            return None
+        return receipt if receipt.request_id == request_id else None
+
+    @staticmethod
+    async def _exchange(
+        request: ModelSkillSessionRequest,
+        bus_factory: Callable[[], EventBusKafka],
+    ) -> ModelDelegationTargetResult:
+        request_id = request.delegation.request_id
+        answer: asyncio.Future[ModelDelegationTargetResult] = (
+            asyncio.get_running_loop().create_future()
+        )
+
+        async def receive(message: ModelEventMessage) -> None:
+            receipt = HandlerSkillSession._receipt_for(message.value, request_id)
+            if receipt is not None and not answer.done():
+                answer.set_result(receipt)
+
+        bus = bus_factory()
+        try:
+            async with asyncio.timeout(request.wait_seconds):
+                await bus.start()
+                # Subscribe before publishing so an immediate receipt is read.
+                unsubscribe = await bus.subscribe_ungrouped(
+                    apply_topic_namespace(request.terminal_topic), receive
+                )
+                try:
+                    envelope = ModelEventEnvelope[dict[str, object]](
+                        payload=request.delegation.model_dump(mode="json"),
+                        correlation_id=request_id,
+                        event_type="omnimarket.delegation-target-execute",
+                    )
+                    await bus.publish(
+                        apply_topic_namespace(request.command_topic),
+                        key=str(request_id).encode(),
+                        value=json.dumps(envelope.model_dump(mode="json")).encode(),
+                    )
+                    return await answer
+                finally:
+                    await unsubscribe()
+        finally:
+            await bus.close()
 
 
 class EnumHaltDecision(StrEnum):
@@ -281,6 +383,36 @@ class ModelOvernightResult(BaseModel):
     evidence: dict[str, dict[str, bool]] = Field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class _RunEffects:
+    """Every way one run can act outside itself, chosen once per run."""
+
+    publish: Callable[[str, dict[str, object]], None]
+    write_flag: Callable[..., object]
+    append_tick: Callable[..., object]
+    remove_flag: Callable[..., None]
+    emit_tick: TickEmitter | None
+    halt_action: HaltActionHandler
+    dispatch_phases: bool
+
+
+def _do_nothing(*args: object, **kwargs: object) -> None:
+    return None
+
+
+# A dry run acts on nothing: phases are simulated and halt conditions are still
+# evaluated, by the default router, which only logs.
+_DRY_RUN_EFFECTS = _RunEffects(
+    publish=_do_nothing,
+    write_flag=_do_nothing,
+    append_tick=_do_nothing,
+    remove_flag=_do_nothing,
+    emit_tick=None,
+    halt_action=lambda cond, snapshot: _default_halt_action(cond, snapshot),
+    dispatch_phases=False,
+)
+
+
 class HandlerBuildLoopExecutor:
     """HandlerBuildLoopExecutor — outer session FSM for the autonomous build loop.
 
@@ -374,6 +506,7 @@ class HandlerBuildLoopExecutor:
         self._topic_overnight_phase_end = topics.phase_end
         self._topic_overnight_phase_start = topics.phase_start
         self._topic_overnight_start = topics.start
+        self._topics = topics
         # OMN-8449: 5 protocol DI slots — populated by _ensure_sub_handlers() (OMN-8450)
         self._nightly_loop: ProtocolNightlyLoopHandler | None = nightly_loop
         self._build_loop: ProtocolBuildLoopPhaseHandler | None = build_loop
@@ -382,6 +515,35 @@ class HandlerBuildLoopExecutor:
         self._platform_readiness: ProtocolPlatformReadinessHandler | None = (
             platform_readiness
         )
+
+    def _skill_runner(self, bus_factory: Callable[[], EventBusKafka]) -> SkillRunner:
+        """Run one skill dispatch_item as a delegated session."""
+
+        def run_skill(
+            skill: str, timeout_seconds: float
+        ) -> ModelDelegationTargetResult:
+            timeout = min(float(timeout_seconds), self._topics.skill_max_seconds)
+            return HandlerSkillSession.handle(
+                ModelSkillSessionRequest(
+                    command_topic=self._topics.skill_command,
+                    terminal_topic=self._topics.skill_terminal,
+                    wait_seconds=timeout,
+                    delegation=ModelDelegationTargetRequest(
+                        request_id=uuid4(),
+                        target="claude-code",
+                        brief=f"/{skill}",
+                        call_site=self._topics.skill_call_site,
+                        # The session works where this run was started, as the
+                        # overnight command line always has. The call site must
+                        # allow that root.
+                        workspace_path=str(Path.cwd()),
+                        timeout_seconds=timeout,
+                    ),
+                ),
+                bus_factory,
+            )
+
+        return run_skill
 
     # OMN-8450: resolve helpers — override these in tests to inject failures
     def _resolve_nightly_loop(self) -> ProtocolNightlyLoopHandler:
@@ -476,6 +638,22 @@ class HandlerBuildLoopExecutor:
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("[OVERNIGHT] event_bus publish to %s failed: %s", topic, exc)
 
+    def _effects_for(
+        self, command: ModelOvernightCommand, dispatch_phases: bool
+    ) -> _RunEffects:
+        """Decide once whether this run acts."""
+        if command.dry_run:
+            return _DRY_RUN_EFFECTS
+        return _RunEffects(
+            publish=self._publish,
+            write_flag=write_overseer_flag,
+            append_tick=append_tick_log,
+            remove_flag=remove_overseer_flag,
+            emit_tick=self._tick_emitter,
+            halt_action=self._halt_action_handler,
+            dispatch_phases=dispatch_phases,
+        )
+
     def handle(
         self,
         command: ModelOvernightCommand,
@@ -483,6 +661,7 @@ class HandlerBuildLoopExecutor:
         phase_results: dict[EnumPhase, bool] | None = None,
         phase_costs: dict[EnumPhase, float] | None = None,
         dispatch_phases: bool = False,
+        skill_bus: Callable[[], EventBusKafka] = EventBusKafka.default,
     ) -> ModelOvernightResult:
         """Run the overnight pipeline.
 
@@ -492,11 +671,15 @@ class HandlerBuildLoopExecutor:
                            If None, all non-skipped phases succeed (dry_run path).
             phase_costs: Optional per-phase cost in USD. Used for cost ceiling
                          enforcement when overnight_contract is set.
+            skill_bus: Builds the bus a skill dispatch_item's delegated session
+                       is requested on.
 
         Returns:
             ModelOvernightResult with per-phase outcomes, terminal status, and
             optional halt_reason if a contract halt condition was triggered.
         """
+        effects = self._effects_for(command, dispatch_phases)
+        run_skill = self._skill_runner(skill_bus)
         started_at = datetime.now(tz=UTC)
         started_mono = monotonic()
         results: list[ModelPhaseResult] = []
@@ -519,7 +702,7 @@ class HandlerBuildLoopExecutor:
         # PreToolUse hook (OMN-8376) can block foreground drift.
         flag_written = False
         if contract is not None:
-            write_overseer_flag(
+            effects.write_flag(
                 contract_path=self._contract_path,
                 current_phase="initializing",
                 session_id=contract.session_id,
@@ -538,7 +721,7 @@ class HandlerBuildLoopExecutor:
                     continue
 
                 # OMN-8405: phase-start envelope before dispatch
-                self._publish(
+                effects.publish(
                     self._topic_overnight_phase_start,
                     {
                         "correlation_id": command.correlation_id,
@@ -562,7 +745,12 @@ class HandlerBuildLoopExecutor:
                         break
 
                 success, error_msg = self._run_phase(
-                    phase, command, contract, overrides, dispatch_phases
+                    phase,
+                    command,
+                    contract,
+                    overrides,
+                    effects.dispatch_phases,
+                    run_skill,
                 )
                 accumulated_cost += costs.get(phase, 0.0)
                 duration_ms = int((monotonic() - phase_started_mono) * 1000)
@@ -602,7 +790,7 @@ class HandlerBuildLoopExecutor:
                 _phase_status = (
                     "skipped" if is_skipped else ("success" if success else "failed")
                 )
-                self._publish(
+                effects.publish(
                     self._topic_overnight_phase_end,
                     {
                         "correlation_id": command.correlation_id,
@@ -630,6 +818,7 @@ class HandlerBuildLoopExecutor:
                             consecutive_failures=consecutive_failures,
                             error_msg=error_msg,
                             halt_reason=halt_reason,
+                            effects=effects,
                         )
                     )
                     if halt_decision == EnumHaltDecision.HALT:
@@ -648,7 +837,7 @@ class HandlerBuildLoopExecutor:
                     )
         finally:
             if flag_written:
-                remove_overseer_flag(state_root=self._state_root)
+                effects.remove_flag(state_root=self._state_root)
 
         phases_run = [r.phase.value for r in results if not r.skipped]
         phases_failed = [
@@ -672,7 +861,7 @@ class HandlerBuildLoopExecutor:
         completed_at = datetime.now(tz=UTC)
 
         # OMN-8405: session-complete envelope published exactly once on all exit paths.
-        self._publish(
+        effects.publish(
             self._topic_overnight_complete,
             {
                 "correlation_id": command.correlation_id,
@@ -692,7 +881,7 @@ class HandlerBuildLoopExecutor:
         if command.enable_self_loop:
             import uuid
 
-            self._publish(
+            effects.publish(
                 self._topic_overnight_start,
                 {
                     "correlation_id": str(uuid.uuid4()),
@@ -734,10 +923,11 @@ class HandlerBuildLoopExecutor:
         contract: ModelOvernightContract | None,
         overrides: dict[EnumPhase, bool],
         dispatch_phases: bool,
+        run_skill: SkillRunner,
     ) -> tuple[bool, str | None]:
         """Determine success/error for a phase via dispatch, dry-run, or override."""
         if dispatch_phases and phase not in overrides:
-            return self._dispatch_phase(phase, command, contract)
+            return self._dispatch_phase(phase, command, contract, run_skill)
         if command.dry_run:
             return True, None
         success = overrides.get(phase, True)
@@ -839,6 +1029,7 @@ class HandlerBuildLoopExecutor:
         consecutive_failures: int,
         error_msg: str | None,
         halt_reason: str | None,
+        effects: _RunEffects,
     ) -> tuple[EnumHaltDecision, str | None, bool]:
         """Emit the overseer tick and evaluate declarative + legacy halt conditions.
 
@@ -854,7 +1045,7 @@ class HandlerBuildLoopExecutor:
             accumulated_cost=accumulated_cost,
             started_at=phase_started_at_wall,
         )
-        write_overseer_flag(
+        effects.write_flag(
             contract_path=self._contract_path,
             current_phase=phase.value,
             session_id=contract.session_id,
@@ -862,10 +1053,10 @@ class HandlerBuildLoopExecutor:
             snapshot=snapshot,
             state_root=self._state_root,
         )
-        append_tick_log(snapshot, state_root=self._state_root)
-        if self._tick_emitter is not None:
+        effects.append_tick(snapshot, state_root=self._state_root)
+        if effects.emit_tick is not None:
             try:
-                self._tick_emitter(snapshot)
+                effects.emit_tick(snapshot)
             except Exception as exc:
                 logger.warning("[OVERSEER] tick_emitter raised: %s", exc)
 
@@ -877,7 +1068,9 @@ class HandlerBuildLoopExecutor:
             consecutive_failures=consecutive_failures,
             phase_started_at=phase_started_at_wall,
         )
-        halt_decision, halt_msg = self._process_halt_triggers(triggered, snapshot)
+        halt_decision, halt_msg = self._process_halt_triggers(
+            triggered, snapshot, effects.halt_action
+        )
         if halt_decision == EnumHaltDecision.HALT:
             logger.error("Overnight halt triggered: %s", halt_msg)
             return EnumHaltDecision.HALT, halt_msg, False
@@ -941,6 +1134,7 @@ class HandlerBuildLoopExecutor:
         self,
         triggered: list[tuple[ModelOvernightHaltCondition, str]],
         snapshot: dict[str, object],
+        halt_action: HaltActionHandler,
     ) -> tuple[EnumHaltDecision, str | None]:
         """Route each triggered halt condition through its on_halt handler.
 
@@ -962,7 +1156,7 @@ class HandlerBuildLoopExecutor:
                 cond.on_halt,
             )
             try:
-                should_continue = self._halt_action_handler(cond, snapshot)
+                should_continue = halt_action(cond, snapshot)
             except Exception as exc:
                 logger.exception(
                     "[OVERSEER] halt_action_handler raised for %s: %s",
@@ -1020,6 +1214,7 @@ class HandlerBuildLoopExecutor:
         phase: EnumPhase,
         command: ModelOvernightCommand,
         contract: ModelOvernightContract | None,
+        run_skill: SkillRunner,
     ) -> tuple[bool, str | None]:
         """Invoke the compute-node handler for ``phase``.
 
@@ -1061,6 +1256,7 @@ class HandlerBuildLoopExecutor:
                 item_success, item_error = _execute_dispatch_items(
                     phase_spec.dispatch_items,
                     command,
+                    run_skill=run_skill,
                     timeout_seconds=phase_spec.timeout_seconds,
                     halt_on_failure=phase_spec.halt_on_failure,
                 )
@@ -1084,14 +1280,16 @@ def _execute_dispatch_items(
     dispatch_items: tuple[object, ...],
     command: ModelOvernightCommand,
     *,
+    run_skill: SkillRunner,
     timeout_seconds: int = 300,
     halt_on_failure: bool = False,
 ) -> tuple[bool, str | None]:
     """Execute each dispatch_item declared in a phase spec (OMN-8406).
 
-    Items with ``dispatch_mode == "skill"`` are invoked via ``claude -p
-    /<skill_or_command>`` subprocess. Any non-zero exit code or missing
-    skill_or_command causes a failure so halt_on_failure semantics apply.
+    Each item with ``dispatch_mode == "skill"`` is sent through delegation as a
+    session whose brief is ``/<skill_or_command>``. A session that does not
+    complete, no receipt in time, or a missing skill_or_command causes a failure
+    so halt_on_failure semantics apply.
 
     Items with other dispatch modes (``agent_team``, ``foreground_required``,
     ``blocked_on_human``, ``cron``) are logged and skipped at this layer —
@@ -1100,10 +1298,12 @@ def _execute_dispatch_items(
     Args:
         dispatch_items: Items declared in the phase spec.
         command: The overnight command (used for dry_run flag).
-        timeout_seconds: Per-subprocess timeout, taken from the phase spec's
+        run_skill: Runs one delegated skill session; not called for a dry run
+            or for items that run no skill.
+        timeout_seconds: Per-session timeout, taken from the phase spec's
             ``timeout_seconds`` field. Defaults to 300 when not set.
-        halt_on_failure: When True, any subprocess error (including
-            FileNotFoundError) immediately returns a failure. When False,
+        halt_on_failure: When True, any session error immediately returns
+            a failure. When False,
             the error is logged and the loop continues to the next item.
             Mirrors the halt_on_failure semantics of ModelOvernightPhaseSpec.
 
@@ -1146,20 +1346,8 @@ def _execute_dispatch_items(
             continue
 
         try:
-            proc = subprocess.run(
-                ["claude", "-p", f"/{skill}"],
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-            )
-        except FileNotFoundError:
-            msg = f"dispatch_item {item.theme_id}: 'claude' not found in PATH"
-            logger.error("[OVERNIGHT] %s", msg)
-            if halt_on_failure:
-                return False, msg
-            last_error = msg
-            continue
-        except subprocess.TimeoutExpired:
+            receipt = run_skill(skill, timeout_seconds)
+        except TimeoutError:
             msg = f"dispatch_item {item.theme_id}: skill {skill!r} timed out"
             logger.error("[OVERNIGHT] %s", msg)
             if halt_on_failure:
@@ -1167,18 +1355,17 @@ def _execute_dispatch_items(
             last_error = msg
             continue
         except Exception as exc:
-            msg = f"dispatch_item {item.theme_id}: subprocess error: {exc}"
+            msg = f"dispatch_item {item.theme_id}: delegation error: {exc}"
             logger.exception("[OVERNIGHT] %s", msg)
             if halt_on_failure:
                 return False, msg
             last_error = msg
             continue
 
-        if proc.returncode != 0:
-            stderr_snippet = (proc.stderr or "").strip()[:500]
+        if receipt.status != "completed":
             msg = (
-                f"dispatch_item {item.theme_id}: skill {skill!r} exited "
-                f"{proc.returncode}: {stderr_snippet}"
+                f"dispatch_item {item.theme_id}: skill {skill!r} "
+                f"{receipt.status} (exit {receipt.exit_code}): {receipt.detail[:500]}"
             )
             logger.error("[OVERNIGHT] %s", msg)
             if halt_on_failure:
@@ -1374,6 +1561,7 @@ __all__: list[str] = [
     "EventPublisher",
     "HandlerBuildLoopExecutor",
     "HandlerOvernight",
+    "HandlerSkillSession",
     "ModelOvernightCommand",
     "ModelOvernightContract",
     "ModelOvernightResult",

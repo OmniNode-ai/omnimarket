@@ -214,6 +214,7 @@ class EnumRepoWriteRefusal(StrEnum):
     CREDENTIAL_UNAVAILABLE = "credential_unavailable"
     TRANSPORT_ERROR = "transport_error"
     IDEMPOTENCY_KEY_CONFLICT = "idempotency_key_conflict"
+    READY_NOT_ALLOWED = "ready_not_allowed"
 
 
 _PR_SCOPED = frozenset(
@@ -512,6 +513,12 @@ class ModelRepoWriteRequest(BaseModel):
         default=False,
         description="Force dry_run even where the contract's mode is enforce.",
     )
+    writer_app_only: bool = Field(
+        default=False,
+        description="pr_comment: send only as the writer App. When the App's id or "
+        "key does not resolve the write is refused credential_unavailable and no "
+        "person's token is read. False leaves the field out of the envelope.",
+    )
 
     @field_validator("replaces")
     @classmethod
@@ -539,6 +546,8 @@ class ModelRepoWriteRequest(BaseModel):
     @model_validator(mode="after")
     def _operation_fields(self) -> ModelRepoWriteRequest:
         op = self.operation
+        if self.writer_app_only and op is not EnumRepoWriteOperation.PR_COMMENT:
+            raise ValueError("writer_app_only is read only by pr_comment")
         missing: list[str] = []
         if op in _PR_SCOPED and self.pr_number is None:
             missing.append("pr_number")
@@ -689,6 +698,8 @@ class ModelRepoWriteRequest(BaseModel):
             data.pop("lease", None)
         if self.replaces is None:
             data.pop("replaces", None)
+        if not self.writer_app_only:
+            data.pop("writer_app_only", None)
         if self.operation not in (
             EnumRepoWriteOperation.REPO_VARIABLE_SET,
             EnumRepoWriteOperation.REPO_VARIABLE_GET,

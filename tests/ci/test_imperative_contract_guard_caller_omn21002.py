@@ -112,7 +112,6 @@ RECORDED_PATHS = [
     "omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py",
     "omnimarket/nodes/node_llm_eval_harness/handlers/handler_llm_eval_harness.py",
     "omnimarket/nodes/node_local_review/handlers/handler_local_review.py",
-    "omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py",
     "omnimarket/nodes/node_log_projection/handlers/handler_log_projection.py",
     "omnimarket/nodes/node_memory_lifecycle_orchestrator/handlers/handler_memory_archive.py",
     "omnimarket/nodes/node_memory_lifecycle_orchestrator/handlers/handler_memory_expire.py",

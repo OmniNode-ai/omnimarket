@@ -41,7 +41,10 @@ from omnimarket.handlers.projection_table_sql import (
     select_list,
     serialise_row,
 )
-from omnimarket.models.priced_spend import historical_unpriced_zero_reader
+from omnimarket.models.priced_spend import (
+    OTHER_MODEL_ANSWERED,
+    historical_unpriced_zero_reader,
+)
 from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.table_reader import (
     RETAINED_WINDOW_FACTOR,
@@ -65,9 +68,11 @@ def _local_select_list(cfg: ProjectionTableConfig, available: tuple[str, ...]) -
     # zero no price stood behind is served as unknown with no saving, decided
     # from the row's own tier, model and attempt history; the stored record is
     # never changed. A column an older store lacks is passed as NULL.
-    arguments = ", ".join(
-        quote_identifier(column) if column in available else "NULL"
+    # The names here are plain literals, so none of them needs quoting.
+    price_source, *arguments = (
+        column if column in available else "NULL"
         for column in (
+            "price_source",
             "cost_usd",
             "cost_measurement_source",
             "cost_tier_name",
@@ -79,7 +84,11 @@ def _local_select_list(cfg: ProjectionTableConfig, available: tuple[str, ...]) -
             "backend_id",
         )
     )
-    unpriced = f"onex_historical_unpriced_zero({arguments})"
+    # OMN-26688 AC3: nor did a price stand behind a cost that is another model's.
+    unpriced = (
+        f"{price_source} = '{OTHER_MODEL_ANSWERED}' "
+        f"OR onex_historical_unpriced_zero({', '.join(arguments)})"
+    )
     replacement = {
         "cost_usd": "NULL",
         "modelled_savings_usd": "NULL",
@@ -87,12 +96,11 @@ def _local_select_list(cfg: ProjectionTableConfig, available: tuple[str, ...]) -
         "cost_savings_usd": "NULL",
         "savings_measurement": "'unknown_spend'",
     }
-    columns = available if cfg.columns == ("*",) else cfg.columns
     return ", ".join(
-        f"CASE WHEN {unpriced} THEN {replacement[column]} ELSE {quote_identifier(column)} END AS {quote_identifier(column)}"
+        f"CASE WHEN {unpriced} THEN {replacement[column]} ELSE {column} END AS {column}"
         if column in replacement
         else quote_identifier(column)
-        for column in columns
+        for column in (available if "*" in cfg.columns else cfg.columns)
     )
 
 

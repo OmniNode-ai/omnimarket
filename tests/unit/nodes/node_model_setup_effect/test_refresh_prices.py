@@ -11,6 +11,7 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.handlers import model_catalog
+from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.nodes.node_model_setup_effect.cli_catalog import (
     refresh_prices_command,
 )
@@ -25,8 +26,18 @@ _DOCUMENT = {
 def _serve(
     monkeypatch: pytest.MonkeyPatch, home: Path, body: bytes | None
 ) -> list[str]:
-    """The refresh over a recorded transport and an isolated ONEX home."""
+    """The refresh over a recorded transport and an isolated ONEX home.
+
+    The provider lists that the command reads too (OMN-26688 AC20) all answer here;
+    test_omn26688_live_prices.py is about them.
+    """
     reads: list[str] = []
+    monkeypatch.setattr(model_catalog, "_onex_home", lambda: home)
+    monkeypatch.setattr(
+        byok_model_discovery,
+        "get_models_json",
+        lambda **_: {"data": [{"id": "vendor/m", "name": "M"}]},
+    )
 
     def fetch(url: str, timeout: float) -> bytes:
         reads.append(url)

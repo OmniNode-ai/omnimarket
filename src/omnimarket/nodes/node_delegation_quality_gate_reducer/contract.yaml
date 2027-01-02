@@ -118,6 +118,19 @@ handler_routing:
         name: "HandlerQualityGateIntent"
         module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent"
       description: "Unwrap ModelQualityGateIntent from the orchestrator and publish ModelQualityGateResult to quality-gate-result.v1 (OMN-12294 — Kafka-native quality-gate-intent consumer for the pure-bus delegation chain)."
+# Built in process by container/container_numbers_grounded.py. The gate calls it for
+# the check numeric_grounding names. It subscribes to nothing, so it is declared here and not in handler_routing.
+in_process_handlers:
+  numbers_grounded:
+    handler:
+      module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_numbers_grounded"
+      class: "HandlerNumbersGrounded"
+  # Built in process by container/container_stated_limit.py. The gate calls it for
+  # the checks within_sentence_limit and within_word_limit. It subscribes to nothing.
+  stated_limit:
+    handler:
+      module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_stated_limit"
+      class: "HandlerStatedLimit"
 error_handling:
   retry_policy:
     max_retries: 0
@@ -255,7 +268,20 @@ identifier_grounding:
 # Measured on the matrix: zero refusals across the 20 prose trials whose DoD
 # passed, two refusals among the trials whose DoD failed.
 numeric_grounding:
-  policy_version: "numeric-grounding.v2"
+  # v3 (OMN-28676): the numbers of a file the model was shown count as given too.
+  # Only the text of a file that was read counts, not a folder listing and not a
+  # refused read. The files decide nothing else: whether the check runs, and which
+  # counts of a list are honest (counted_items), is read from the request alone, so
+  # a file can turn a refusal into a pass and never the reverse.
+  # v4 (OMN-28676): in such a file 30_000 is also read as 30000, as in code. A digit
+  # group inside a name (job_30_000) is no number. The request is read as before.
+  # v5 (OMN-28676): in such a file a comma joins digits only in the thousands form,
+  # as in 31,000. In [3,5], in rgb(255,0,0) and in the CSV row 17,29 it parts two
+  # numbers. Nor does it join the pieces that the pattern below names, as in 1e5,300.
+  # What has the thousands form still counts: (80,443) as 80443 and utf-8,100 as 8100.
+  # v6: a count of the input's own markdown headings is honest when the
+  # headings at the shallowest level with enough of them prove it (headings).
+  policy_version: "numeric-grounding.v6"
   check_name: "numbers_grounded"
   # A digit claim. The look-behind keeps numbers that belong to an identifier
   # (OMN-123, #45, v1.2, a/b/3, file.py:12, 2026-09-25) out of the claim set;
@@ -264,6 +290,21 @@ numeric_grounding:
   # Every digit run in the source, split below on its separators.
   source_pattern: '\d[\d,]*(?:\.\d+)?'
   source_part_separators: '[.,]'
+  file_grouped_pattern: '(?<![\w.])\d{1,3}(?:_\d{3})+(?![\d_])'
+  file_thousands_pattern: |-
+    (?x:
+      (?<!\d)(?<!\d,)                   # the whole run of digits and commas
+      (?<![^a-zA-Z.]\.)(?<!\A\.)        # not after 2. or [. but after Rs. or ..
+      (?<![^\W_]_)                      # not after 1_ or x_ but after _ alone
+      (?<!\d[eE][-+])                   # not in 1e-5
+      (?<![a-zA-Z]-\d-)                 # not in sonnet-5-5
+      (?!(?<=\d[-/:]\d\d[-/:])\d\d,)    # not the end of 2026-12-29 or 12:30:05
+      \d{1,3}(?:,\d{3})+
+      (?!(?:,\.?)?\d|_\d)               # not before ,5 or ,.5 or 0 or _000
+      (?!\.\d+\.\d)(?![eE][-+]?\d)      # not before .16.0 or e2
+      |                                 # or an id, taken whole: 1e5 or 0xA5
+      (?<![^\W_])(?![1-9]\d*[xX]\d+,)[^\W\d_]*\d[^\W_]*[^\W\d_]\d{1,3}(?=,)
+    )
   # Spans removed from the answer before claims are read: fenced code (a
   # constant in code is not a claim about the input), a list enumerator at
   # the start of a line, and a line citation. A line number is DERIVED from a
@@ -344,6 +385,21 @@ numeric_grounding:
       - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:count(?:ing)?|deriv(?:e|ed|ing)|comput(?:e|ing)|new numbers?|other numbers?)\\b"
       - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:add(?:ing)?|invent(?:ing)?|introduc(?:e|ing)|mak(?:e|ing) up)\\b[^.\\n]{0,30}\\b(?:numbers?|figures?|counts?)\\b"
       - '\bno (?:new|added|extra|derived|invented) (?:numbers?|figures?|counts?)\b'
+    # Headings: a count of the input's own markdown headings, read outside
+    # fenced code blocks, at the shallowest level with at least min_items.
+    # material_block_pattern is the material a request carries: "only counts
+    # the numbers" inside it is not the request forbidding a count.
+    headings:
+      material_block_pattern: '(?ms)^<document>[ \t]*$.*?^</document>[ \t]*$'
+      heading_pattern: '^ {0,3}(?P<marks>#{1,6})[ \t]+(?P<title>\S.*?)[ \t#]*$'
+      fence_pattern: '(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)'
+      # A numbered label counts once per distinct number.
+      label_pattern: '^(?P<noun>[^\W\d_]+)(?:_[^\W_]|[ \t]+(?P<number>\d+(?:\.\d+)*[A-Za-z]?))'
+      # The one word between a number and a wrapper noun. Of "a/b" the first is
+      # read; "non-a" and "a-specific" are words of their own and do not match.
+      kind_pattern: '^\W*(?P<kind>[^\W\d_]+)(?=/|\W*$)'
+      nouns: [section, heading]
+      wrapper_nouns: [module, component, description, specification]
   # Same convention as identifier grounding: a response may state a number it
   # could not check, provided it says so right after it.
   unverified_markers:

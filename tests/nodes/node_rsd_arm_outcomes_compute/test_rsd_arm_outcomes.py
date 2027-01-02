@@ -353,6 +353,18 @@ def test_a_terminal_with_no_closes_claim_cell_ends_the_newest_open_claim_of_its_
     assert (rsd.open_lanes, rsd.lane_hours) == (0, 2.0)
 
 
+def test_an_unstamped_end_credits_the_ticket_of_its_start_not_its_own_first() -> None:
+    rows = [
+        _claim(D1, "lane-28006", "OMN-28006", "rsd"),
+        f"{_t(D1 + timedelta(hours=2))} | TERMINAL | lane=lane-28006 | tickets=OMN-28010,OMN-28006 | outcome=blocked | rsd-check=NOT-READY | text",
+    ]
+    result = _handler().handle(_request(rows, [], []))
+    rsd = _arm(result, EnumRsdArm.RSD)
+    assert (rsd.n_tickets, rsd.lane_hours) == (1, 2.0)
+    assert [blocked.ticket for blocked in rsd.blocked] == ["OMN-28006"]
+    assert _arm(result, EnumRsdArm.CONTROL).lane_hours == 0.0
+
+
 def test_the_pr_source_states_the_earliest_merge_it_holds() -> None:
     rows, prs, reopens = _scenario()
     source = ModelPrSource(
@@ -684,10 +696,12 @@ def test_a_ticket_first_claimed_before_the_baseline_window_is_in_no_group() -> N
 def test_the_report_is_deterministic_and_prints_each_arm_and_the_comparison() -> None:
     first, second = _result(), _result()
     assert first.model_dump_json() == second.model_dump_json()
-    assert len(first.lines) == 1 + 3 + 1 + 3 + 1
+    # then the closing-row totals and one line per closing row that closed nothing
+    assert len(first.lines) == 1 + 3 + 1 + 3 + 1 + 1 + len(first.unmatched_closing_rows)
     assert first.lines[1].startswith("arm=baseline n=2")
     assert first.lines[4].startswith("primary outcome")
-    assert first.lines[-1].startswith("rsd versions verdict")
+    assert first.lines[8].startswith("rsd versions verdict")
+    assert first.lines[9].startswith("rsd closing rows | ")
 
 
 def test_the_node_entry_point_is_the_handler() -> None:
@@ -953,6 +967,157 @@ def test_an_arm_none_claim_its_work_kind_does_not_support_is_reported() -> None:
     assert flagged == ["OMN-28011", "OMN-28016"]
 
 
+def test_rsd_arm_outcomes_intake_end_no_control_is_the_last_dealing_and_the_boundary() -> (
+    None
+):
+    config = load_config(CONTRACT_PATH)
+    assert config.intake_end == datetime(2026, 12, 31, 17, 53, 48, tzinfo=UTC)
+    assert config.holdout_modulus == 5
+    before = _handler().handle(
+        _request(
+            _lane(
+                "OMN-28006",
+                config.intake_end - timedelta(seconds=1),
+                2.0,
+                "rsd",
+            ),
+            [],
+            [],
+        )
+    )
+    at = _handler().handle(
+        _request(_lane("OMN-28006", config.intake_end, 2.0, "rsd"), [], [])
+    )
+    assert _arm(before, EnumRsdArm.RSD).n_mature == 1
+    assert (_arm(at, EnumRsdArm.RSD).n_tickets, _arm(at, EnumRsdArm.RSD).n_mature) == (
+        0,
+        0,
+    )
+
+
+def _recorded_pair() -> list[str]:
+    return [
+        *_lane("OMN-28006", D1, 2.0, "rsd", extra=" | rsd-check=READY"),
+        *_lane("OMN-28010", D1, 2.0, "control"),
+    ]
+
+
+def _late(ticket: str, start: datetime, lane: str) -> list[str]:
+    """A job of today: every number is arm=rsd and its rows carry the RSD cells."""
+    return [
+        _claim(start, lane, ticket, "rsd"),
+        f"{_t(start + timedelta(minutes=30))} | STATUS | lane={lane} | principal=p | ticket={ticket} | rsd-build=yes | text",
+        _handoff(start + timedelta(hours=1), lane, ticket),
+        _terminal(
+            start + timedelta(hours=3),
+            lane,
+            ticket,
+            start,
+            extra=" | rsd-check=READY",
+        ),
+    ]
+
+
+@pytest.mark.parametrize("late_ticket", ["OMN-28010", "OMN-28900", "OMN-28905"])
+def test_rsd_arm_outcomes_intake_end_a_later_job_changes_nothing_of_the_comparison(
+    late_ticket: str,
+) -> None:
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    reading = intake_end + timedelta(days=25)
+    recorded = _handler().handle(_request(_recorded_pair(), [], [], now=reading))
+    rows = [*_recorded_pair(), *_late(late_ticket, intake_end, "lane-late")]
+    with_late = _handler().handle(_request(rows, [], [], now=reading))
+    assert recorded.control_contaminated == 0
+    assert with_late.control_contaminated == 0
+    assert with_late.arms == recorded.arms
+    assert with_late.comparison == recorded.comparison
+    assert with_late.assignment_violations == recorded.assignment_violations
+    assert with_late.unassigned == recorded.unassigned
+
+
+@pytest.mark.parametrize("ticket", ["OMN-28006", "OMN-28010"])
+def test_rsd_arm_outcomes_intake_end_a_later_version_2_job_removes_no_recorded_ticket(
+    ticket: str,
+) -> None:
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    reading = intake_end + timedelta(days=25)
+    recorded = _handler().handle(_request(_recorded_pair(), [], [], now=reading))
+    late = _claim(intake_end, "lane-late", ticket, "rsd") + " | rsd=2"
+    result = _handler().handle(_request([*_recorded_pair(), late], [], [], now=reading))
+    assert result.version2_excluded == 0
+    assert result.arms == recorded.arms
+    assert result.comparison == recorded.comparison
+
+
+def test_rsd_arm_outcomes_intake_end_an_earlier_version_2_job_still_excludes() -> None:
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    early = _claim(D1, "lane-two", "OMN-28006", "rsd") + " | rsd=2"
+    result = _handler().handle(
+        _request(
+            [*_recorded_pair(), early], [], [], now=intake_end + timedelta(days=25)
+        )
+    )
+    assert result.version2_excluded == 1
+    assert _arm(result, EnumRsdArm.RSD).n_tickets == 0
+
+
+def test_rsd_arm_outcomes_intake_end_a_recorded_job_closed_after_its_lane_name_is_reused() -> (
+    None
+):
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    start = intake_end - timedelta(hours=1)
+    rows = [
+        _claim(start, "lane-x", "OMN-28006", "rsd"),
+        _claim(intake_end, "lane-x", "OMN-28900", "rsd"),
+        _terminal(
+            start + timedelta(hours=3),
+            "lane-x",
+            "OMN-28006",
+            start,
+            extra=" | rsd-check=READY",
+        ),
+    ]
+    arm = _arm(
+        _handler().handle(_request(rows, [], [], now=intake_end + timedelta(days=25))),
+        EnumRsdArm.RSD,
+    )
+    assert (arm.n_tickets, arm.lane_hours) == (1, 3.0)
+
+
+def test_rsd_arm_outcomes_intake_end_a_recorded_job_that_ends_later_keeps_its_hours() -> (
+    None
+):
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    start = intake_end - timedelta(hours=1)
+    rows = _lane("OMN-28006", start, 3.0, "rsd", extra=" | rsd-check=READY")
+    arm = _arm(
+        _handler().handle(_request(rows, [], [], now=intake_end + timedelta(days=25))),
+        EnumRsdArm.RSD,
+    )
+    assert (arm.n_tickets, arm.lane_hours) == (1, 3.0)
+
+
+def test_rsd_arm_outcomes_intake_end_an_open_later_job_adds_no_hours() -> None:
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    reading = intake_end + timedelta(days=25)
+    open_job = _late("OMN-28010", intake_end, "lane-late")[:2]
+    recorded = _handler().handle(_request(_recorded_pair(), [], [], now=reading))
+    result = _handler().handle(
+        _request([*_recorded_pair(), *open_job], [], [], now=reading)
+    )
+    assert result.arms == recorded.arms
+
+
+def test_rsd_arm_outcomes_intake_end_a_lane_name_used_again_later_keeps_the_first_job() -> (
+    None
+):
+    intake_end = load_config(CONTRACT_PATH).intake_end
+    reading = intake_end + timedelta(days=25)
+    recorded = _handler().handle(_request(_recorded_pair(), [], [], now=reading))
+    rows = [*_recorded_pair(), *_late("OMN-28010", intake_end, "lane-28010")]
+    assert _handler().handle(_request(rows, [], [], now=reading)).arms == recorded.arms
+
+
 def test_a_ticket_first_claimed_after_the_intake_never_joins_the_primary_cohort() -> (
     None
 ):
@@ -960,7 +1125,7 @@ def test_a_ticket_first_claimed_after_the_intake_never_joins_the_primary_cohort(
     rows = _lane("OMN-28006", late, 2.0, "rsd")
     result = _handler().handle(_request(rows, [], [], now=late + timedelta(days=60)))
     rsd = _arm(result, EnumRsdArm.RSD)
-    assert (rsd.n_tickets, rsd.n_mature) == (1, 0), (
+    assert (rsd.n_tickets, rsd.n_mature) == (0, 0), (
         "the cohort is fixed: age alone adds no ticket to it"
     )
 
@@ -1131,7 +1296,13 @@ def test_lanes_nobody_closed_beyond_the_share_state_no_verdict_and_no_hours_is_n
     unclosed = [
         r.replace("| TERMINAL | lane=lane-", "| TERMINAL | lane=other-") for r in rows
     ]
-    result = _handler().handle(_request(unclosed, prs, reopens))
+    # a closing row of another lane names no claim of its own, so it delivers no rsd-check either; that gate is
+    # opened here so that the open-lanes gate is the one read
+    config = _request(unclosed, prs, reopens).config.model_copy(
+        update={"max_rsd_undelivered_share": 1.0}
+    )
+    result = _handler().handle(_request(unclosed, prs, reopens, config=config))
+    assert result.rsd_undelivered == 20
     assert result.comparison.state is EnumComparisonState.OPEN_LANES
     assert _arm(result, EnumRsdArm.RSD).lane_hours_mature == 0.0
     assert _arm(result, EnumRsdArm.RSD).clean_per_lane_hour is None
@@ -1438,3 +1609,95 @@ def test_the_rollout_tickets_and_their_children_are_in_neither_arm_nor_the_basel
     assert _arm(unexcluded, EnumRsdArm.CONTROL).n_tickets == 5
     assert unexcluded.rollout_excluded == 0
     assert [v for v in unexcluded.assignment_violations if "OMN-28005" in v]
+
+
+# --- the ticket reduction binds a closing row to its own start (OMN-28582) ----------------------
+
+
+def _pair(*ends: str, second: str = "OMN-28006") -> list[str]:
+    """Two starts of one lane, an hour apart, then the closing rows."""
+    return [
+        _claim(D1, "lane-pair", "OMN-28006", "rsd"),
+        _claim(D1 + timedelta(hours=1), "lane-pair", second, "rsd"),
+        *ends,
+    ]
+
+
+def _end(
+    hours: float,
+    named: float | None,
+    ticket: str = "OMN-28006",
+    key: str = "closes-CLAIM",
+    extra: str = "",
+) -> str:
+    name = "" if named is None else f" | {key}={_t(D1 + timedelta(hours=named))}"
+    return f"{_t(D1 + timedelta(hours=hours))} | TERMINAL | lane=lane-pair | ticket={ticket}{name}{extra} | text"
+
+
+def _of_rows(rows: list[str]) -> ModelRsdArmOutcomesResult:
+    return HandlerRsdArmOutcomes().handle(_request(rows, [], []))
+
+
+def _refused(result: ModelRsdArmOutcomesResult) -> dict[str, int]:
+    return {c.reason.value: c.count for c in result.closing_refusals}
+
+
+_LATE = " | outcome=blocked | blocker=late | rsd-check=BLOCKED"
+
+
+def test_a_stale_reference_credits_no_second_hour_or_block_to_the_ticket() -> None:
+    result = _of_rows(_pair(_end(2, 0), _end(5, 0, extra=_LATE)))
+    arm = _arm(result, EnumRsdArm.RSD)
+    assert arm.open_lanes == 1
+    # 2 h of the closed start; the open one has written nothing since it began
+    assert arm.lane_hours == 2.0 + 1.0
+    assert arm.blocked_count == 0
+    assert result.rsd_undelivered == 1
+    assert _refused(result) == {"already-closed": 1}
+
+
+def test_an_unknown_reference_adds_nothing_to_the_ticket() -> None:
+    result = _of_rows(_pair(_end(5, 0.5, extra=_LATE)))
+    arm = _arm(result, EnumRsdArm.RSD)
+    assert (arm.open_lanes, arm.blocked_count) == (2, 0)
+    # both starts are open and count only up to the lane's last row that was no refused end
+    assert arm.lane_hours == 1.0
+    assert result.rsd_undelivered == 1
+    assert _refused(result) == {"unknown-claim": 1}
+
+
+def test_a_wrong_ticket_adds_nothing_to_either_ticket() -> None:
+    result = _of_rows(_pair(_end(5, 0, ticket="OMN-28007", extra=_LATE)))
+    arm = _arm(result, EnumRsdArm.RSD)
+    assert (arm.n_tickets, arm.open_lanes, arm.blocked_count) == (1, 2, 0)
+    assert arm.lane_hours == 1.0
+    assert _refused(result) == {"wrong-ticket": 1}
+
+
+def test_the_exact_claim_a_name_points_at_gets_the_ticket_hours() -> None:
+    # OMN-28010 is a control-number ticket, so each arm shows which of the two starts stayed open
+    result = _of_rows(_pair(_end(3, 0, key="closes-claim"), second="OMN-28010"))
+    rsd, control = (
+        _arm(result, EnumRsdArm.RSD),
+        _arm(result, EnumRsdArm.CONTROL),
+    )
+    assert (rsd.open_lanes, control.open_lanes) == (0, 1)
+    assert (rsd.lane_hours, control.lane_hours) == (3.0, 2.0)
+    assert result.closed_by_name == 1
+
+
+def test_an_unstamped_end_takes_the_ticket_start_not_the_newest_of_the_lane() -> None:
+    result = _of_rows(
+        _pair(_end(3, None, extra=" | outcome=blocked"), second="OMN-28007")
+    )
+    arm = _arm(result, EnumRsdArm.RSD)
+    assert (arm.open_lanes, arm.lane_hours) == (1, 5.0)
+    assert [b.ticket for b in arm.blocked] == ["OMN-28006"]
+    assert result.closed_unnamed == 1
+
+
+def test_an_unknown_reference_leaves_the_start_for_the_row_that_names_it() -> None:
+    result = _of_rows(_pair(_end(4, 0.5), _end(5, 1)))
+    arm = _arm(result, EnumRsdArm.RSD)
+    # the newer start closes after 4 h; the older one stays open up to that row
+    assert (arm.open_lanes, arm.lane_hours) == (1, 9.0)

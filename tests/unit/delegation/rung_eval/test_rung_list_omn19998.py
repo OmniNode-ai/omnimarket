@@ -55,10 +55,11 @@ def _write_nights(
 
 def test_the_declared_list_holds_no_cloud_rung() -> None:
     rungs = load_rungs()
-    assert len(rungs) == 3
+    assert len(rungs) == 2
     assert {r.kind for r in rungs} <= {"local", "planner"}
     assert all(r.kind != "cloud" for r in rungs)
-    assert all(r.backend_id_env is None and r.tenant_env is None for r in rungs)
+    assert all(r.tenant_env is None for r in rungs)
+    assert all(r.backend_id_env is None for r in rungs)
     root = Path(__file__).resolve().parents[4]
     text = (root / "src/omnimarket/configs/delegation_rung_eval.v1.yaml").read_text()
     assert not any(

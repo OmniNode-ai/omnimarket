@@ -153,7 +153,7 @@ class ModelLabHostRow(_ModelOverlayBase):
     fallback_proxy_jump: SshJump | None = None
     fallback_ssh_identity: SshIdentity | None = None
     local: bool = False
-    codex: bool = False
+    codex: bool = Field(default=False, strict=True)
     # The host is admitted as a Tart VM host of the clean-VM walk (OMN-23204): its admission receipt names the tart version,
     # the image digest and the probe results. Omitted means not admitted. Independent of ``roles``, whose declaration makes the
     # table require one desired-publisher.
@@ -197,7 +197,7 @@ class ModelLabHostRow(_ModelOverlayBase):
     # The cores of the host (OMN-24489): when declared, a ``cap`` above it is refused, so a cap set through the store stays within the hardware.
     cores: int | None = Field(default=None, ge=1, strict=True)
     # The units the host's lab-work serve process runs at once (``serve --max-units``); omitted: the serve default.
-    unit_slots: int | None = Field(default=None, ge=1, le=64)
+    unit_slots: int | None = Field(default=None, ge=1, le=64, strict=True)
     reserve: int | None = Field(default=None, ge=0)
     unit_cores: float | None = Field(default=None, gt=0)
     penalty: float = Field(default=0.0, ge=0)
@@ -239,6 +239,11 @@ class ModelLabHostRow(_ModelOverlayBase):
     lab_cache_root: (
         Annotated[str, StringConstraints(pattern=r"^/[A-Za-z0-9_./+-]+$")] | None
     ) = None
+    # The size in GiB the host's system volume (the logical volume mounted at ``/``) is wanted at (OMN-28167). The host
+    # installer's system-volume step grows the volume to it online and never shrinks one. Omitted: the step refuses.
+    system_volume_gib: int | None = Field(default=None, ge=1, strict=True)
+    # The minute of the hour at which the host's adopt-merged timer fires (OMN-25621). Omitted: the timer renderer refuses the host.
+    adopt_merged_minute: int | None = Field(default=None, ge=0, le=59, strict=True)
     report_retention_days: int | None = Field(default=None, ge=1)
     # Variables set in the environment of a lane that runs on this host (OMN-19998), by environment variable name; the lane
     # launcher reads them from the host row, so a value is declared once per host and never in the lane's own command.

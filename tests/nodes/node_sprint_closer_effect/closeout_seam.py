@@ -37,9 +37,6 @@ from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumRuntimeReceiptKind,
     ModelRuntimeReceipt,
 )
-from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
-    HandlerCreateTicket,
-)
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
     HandlerLinearTicketWriteEffect,
 )
@@ -178,11 +175,13 @@ def _git(clone: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def watcher_pr(number: int, state: str, title: str) -> dict[str, Any]:
+def watcher_pr(
+    number: int, state: str, title: str, repository: str = "omnimarket"
+) -> dict[str, Any]:
     return {
         "facts": {
             "state": state,
-            "repo": "omnimarket",
+            "repo": repository,
             "number": number,
             "title": title,
             "head_ref": f"branch-{number}",
@@ -208,13 +207,19 @@ class LabPass:
 class World:
     """A registry root with one repository, one merged pull request naming the ticket and every stored source."""
 
-    def __init__(self, root: Path, environment: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self,
+        root: Path,
+        environment: pytest.MonkeyPatch,
+        repository: str = "omnimarket",
+        running_receipt: str | None = None,
+    ) -> None:
         self.home = root / "home"
         self.state_dir = root / "state"
         self.store = InMemoryOverlayStore()
         self._loads = 0
         self.watcher_path = root / "watcher.json"
-        self.clone = self.home / "omnimarket"
+        self.clone = self.home / repository
         self.clone.mkdir(parents=True)
         self.state_dir.mkdir()
         _git(self.clone, "init", "-q")
@@ -229,16 +234,17 @@ class World:
         self.sha = _git(self.clone, "rev-parse", "HEAD")
         _git(self.clone, "update-ref", "refs/remotes/origin/dev", self.sha)
         scope = yaml.safe_load(PACKAGED_OVERLAY.read_text(encoding="utf-8"))
-        scope["pr_repositories"] = [
-            {
-                "name": "omnimarket",
-                "default_branch": "dev",
-                "location": "under_registry",
-            }
-        ]
+        entry = {
+            "name": repository,
+            "default_branch": "dev",
+            "location": "under_registry",
+        }
+        if running_receipt is not None:
+            entry["running_receipt"] = running_receipt
+        scope["pr_repositories"] = [entry]
         self.scope_path = root / "scope.yaml"
         self.scope_path.write_text(yaml.safe_dump(scope), encoding="utf-8")
-        self.watcher(watcher_pr(7, "MERGED", f"fix({TICKET}): the work"))
+        self.watcher(watcher_pr(7, "MERGED", f"fix({TICKET}): the work", repository))
         self.exclude()
         for name, value in (
             ("OMNI_HOME", str(self.home)),
@@ -291,12 +297,12 @@ class World:
         )
 
     def sources(
-        self, linear: Linear, *, dod: Dod | None = None
+        self, linear: Linear, *, dod: Dod | None = None, live_image: bool = False
     ) -> LiveSprintCloserSources:
         build = getattr(runtime_sprint_closer, "live_sources", live_sources_from_env)
         built: LiveSprintCloserSources = build(self.home)
         node = HandlerLinearTicketWriteEffect(
-            handler_factory=lambda _lane: HandlerCreateTicket(
+            handler_factory=lambda _lane: closer_seam.JudgedAnswers(
                 linear_client=cast(Any, linear),
                 tracker=cast(Any, linear),
                 state_resolver=_Resolver(),
@@ -306,18 +312,20 @@ class World:
             linear, self.state_dir, node=node, approved=(TICKET,)
         )
         built.dod = cast(Any, dod or Dod(self.sha))
-        built.integration_rows = lambda: ()
+        built.integration_rows = lambda _window_s: ()
         # No bus here: a test that reads lab readings declares its own source.
         built.criterion_readings = None
         closeout = getattr(built, "closeout", None)
         if closeout is not None:
             closeout.settings_store = self.store
             closeout.running.lab_pass = LabPass(self.sha)
+            # An image that was read and names no commit. ``live_image`` keeps the closer's own reader.
+            if not live_image:
+                closeout.running.image_labels = dict
         return built
 
     def run(self, linear: Linear, *, dod: Dod | None = None) -> ModelTicketOutcome:
         plan = ModelSprintCloserPlan(
-            project_id="p",
             owner_assignees=(closer_seam.OWNER,),
             actor="test (none)",
             dry_run=False,

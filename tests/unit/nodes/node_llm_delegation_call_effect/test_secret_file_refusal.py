@@ -43,12 +43,10 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_selection impo
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
-from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
-    read_only_file_tools,
-)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
     ReadOnlyFileTools,
 )
+from omnimarket.nodes.node_open_project_effect.handlers import handler_open_project
 from tests.test_omn19998_read_only_file_tools import _ask, _body, _request
 
 pytestmark = pytest.mark.unit
@@ -78,6 +76,23 @@ _NAMES = [
     "credentials",
     "credentials.json",
     "prod.tfvars",
+    # OMN-28690
+    "creds.json",
+    "Creds.JSON",
+    "secrets.yaml",
+    "secrets.yml",
+    "terraform.tfstate",
+    "Terraform.TFSTATE",
+    "terraform.tfstate.backup",
+    # what `terraform state mv` and `state rm` leave beside the state, and -state=custom.tfstate
+    "terraform.tfstate.1767000000.backup",
+    "custom.tfstate.backup",
+    "custom.tfstate.1767000000.backup",
+    "errored.tfstate",
+    "vault.kdbx",
+    "Vault.KDBX",
+    ".htpasswd",
+    ".bash_history",
 ]
 _FOLDERS = [
     ".ssh",
@@ -101,6 +116,9 @@ _ORDINARY = [
     "src/credentials/store.py",
     ".github/workflows/ci.yml",
     ".config/app.toml",
+    "secrets.py",
+    "creds.md",
+    "main.tf",
 ]
 
 
@@ -211,6 +229,25 @@ def test_ordinary_files_stay_readable(tmp_path: Path, name: str) -> None:
     assert record.get("result") == "ordinary text", record
     folder = str(Path(name).parent)
     assert ReadOnlyFileTools(tmp_path).call("list_dir", {"path": folder})["ok"]
+
+
+@pytest.mark.parametrize(
+    ("secret", "near"),
+    [
+        ("secrets.yaml", "secrets.py"),
+        ("creds.json", "creds.md"),
+        ("terraform.tfstate", "main.tf"),
+    ],
+)
+def test_a_near_name_is_read_beside_its_refused_secret(
+    tmp_path: Path, secret: str, near: str
+) -> None:
+    """M2: a wider pattern would also refuse the near name, a missing one would let the secret through."""
+    _plant(tmp_path, secret)
+    _plant(tmp_path, near, "ordinary text")
+    _refused(tmp_path, "read_file", secret)
+    record = ReadOnlyFileTools(tmp_path).call("read_file", {"path": near})
+    assert record.get("result") == "ordinary text", record
 
 
 def _asked_from(
@@ -333,7 +370,7 @@ def volumes(monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path) -> Path
         assert os.path.samestat(os.fstat(opened), home.stat())
         return inside.ljust(len(room), b"\0")
 
-    monkeypatch.setattr(read_only_file_tools, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(handler_open_project, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(fcntl, "fcntl", macos)
     return volumes
 

@@ -1,0 +1,137 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28703
+title: "A signed-in user connects this computer, and their own model server answers the account's cloud tasks"
+summary: >-
+  The onex part: one effect node that connects this computer after the person's yes, onex cloud connect, onex cloud disconnect, the state in
+  onex cloud status, and the same on the model server rows of /config in the TUI. AC6, the runs on cloud dev, stays open.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28703-own-computer-connect
+    statement: >-
+      This computer answers its account's cloud tasks with the person's own model, only after their yes, and says plainly when it is away.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: given a signed-in user with a Local Provider, when they connect this computer from the CLI, then onex announces only the
+          model they chose. -- falsifier: uv run pytest
+          tests/nodes/node_own_computer_connect_effect/test_golden_chain_own_computer_connect_effect.py -x -q --no-cov
+      - id: AC2
+        statement: >-
+          AC2: given an OpenAI-Compatible server with a key, when this computer answers cloud tasks, then neither the key nor the address
+          leaves the computer. -- falsifier: uv run pytest
+          tests/nodes/node_own_computer_connect_effect/test_onex_connect_keeps_key_local.py -x -q --no-cov
+      - id: AC3
+        statement: >-
+          AC3: given a saved server of the person's own, when the TUI or the CLI connects or disconnects this computer, then both show the
+          same state and model names. -- falsifier: uv run pytest
+          tests/unit/nodes/node_onex_setup_effect/test_onex_connect_tui_matches_cli_omn28703.py -x -q --no-cov -n 4
+          -k "on_each_row or seen_and_ended or what_the_tui_connected or several_models"
+      - id: AC4
+        statement: >-
+          AC4: given a computer that was never connected, when the person gives no answer, says no, or has no terminal, then nothing is
+          sent. -- falsifier: uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_asks_first.py -x -q --no-cov
+      - id: AC5
+        statement: >-
+          AC5: given a connected computer, when it disconnects, signs out, closes onex or its model server stops, then it is no longer
+          offered, and a task that needed it says so in one plain sentence. -- falsifier: uv run pytest
+          tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so.py -x -q --no-cov -n 4
+evidence_requirements:
+  - kind: tests
+    description: Real HTTP on this computer, against a stand-in cloud and a stand-in model server.
+    command: >-
+      uv run pytest tests/nodes/node_own_computer_connect_effect/ -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28703-integration-proof
+    description: >-
+      Run the tests of the own-computer node at the pushed revision on a lab worker. It needs the pushed commit, so it is open until the
+      pull request names its result. It binds no criterion; the runs on cloud dev are AC6.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28703 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_own_computer_connect_effect -q --no-cov'
+        cwd: .
+  - id: dod-omn28703-this-computer
+    description: >-
+      A stand-in model server lists three models and only the chosen one is announced, after the server answered and one full exchange passed.
+      A task is answered, also by a real onex process. A task for another computer is left, and a task that comes twice is asked once.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_golden_chain_own_computer_connect_effect.py -x -q --no-cov
+        cwd: .
+  - id: dod-omn28703-key-local
+    description: >-
+      A planted key, the server's address and the host name are searched for in every request to the stand-in cloud, every log line, state and
+      file, on a good answer, a refused key, a server error and a server that is down. The key is found where it belongs, in the request to
+      the model server.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_keeps_key_local.py -x -q --no-cov
+        cwd: .
+  - id: dod-omn28703-tui-matches-cli
+    description: >-
+      The keys a person presses on the Local Provider and OpenAI-Compatible rows of /config, against the same stand-ins. The question is the
+      CLI's, the state and the model name are those of onex cloud status, and each side ends what the other connected. The other cases of the
+      file run with the normal tests.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_tui_matches_cli.py -x -q --no-cov
+        cwd: .
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_connect_tui_matches_cli_omn28703.py -x -q --no-cov -n 4
+          -k "on_each_row or seen_and_ended or what_the_tui_connected or several_models"
+        cwd: .
+  - id: dod-omn28703-asks-first
+    description: >-
+      Real onex processes on a terminal. The question is shown before anything is sent; no, an empty answer, Ctrl+C, the end of input and no
+      terminal all send nothing. A yes is remembered for that server and that model only. Outside cloud dev onex refuses before it asks.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_asks_first.py -x -q --no-cov
+        cwd: .
+  - id: dod-omn28703-away
+    description: >-
+      One case for each way to end the connection, for a server that stops and comes back, for a cloud out of reach, for a server that hangs,
+      and for each code of a person's own computer in the task's text, its JSON and its receipt. A server busy with a task stays connected,
+      a disconnect works during the first check, and a disconnect the cloud did not confirm says so. A clock that is 45 seconds wrong on
+      this computer loses no task and no session.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so.py -x -q --no-cov -n 4
+        cwd: .
+  - id: dod-omn28703-away-cause
+    description: >-
+      A task that failed while the person's own computer was away says so, also for an account without a provider key. Where the person
+      has to do something about a connection that ended, the sentence about it names the step.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/delegation/test_onex_connect_away_says_so_without_a_provider_key.py
+          tests/unit/delegation/test_away_machine_answer_says_so_omn27599.py
+          tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so_what_next.py -x -q --no-cov -n 4
+        cwd: .

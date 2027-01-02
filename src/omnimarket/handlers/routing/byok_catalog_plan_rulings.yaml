@@ -1,14 +1,24 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 #
-# The coding and token plans a customer may add a key for (OMN-26688). Empty on
-# purpose: a plan is offered only once its provider's own official page allows its
-# API key in other tools. Each row needs the operator's approval, and a coding plan
-# also needs the OMN-20173 rule amended first. A row:
+# The coding, token and subscription plans a customer may add a key for (OMN-26688).
+# A plan is offered only once its provider's own official page allows its API key in
+# other tools. Each row needs the operator's approval, and a coding plan also needs
+# the OMN-20173 rule amended first. A row:
 #
 #   - provider: <models.dev provider id>
 #     doc_url: <the provider's own page the ruling rests on>
 #     quote: <the sentence on that page that allows it>
 #     read_on: <YYYY-MM-DD>
 schema_version: "byok_catalog_plan_rulings.v1"
-rulings: []
+rulings:
+  # Operator 2026-12-28 (YES OMN-26688): a subscription plan, not a coding plan as
+  # OMN-20173 means it (z.ai's /api/coding endpoint). The page asks a client to send
+  # typical coding agent traffic, its own user agent and a stable session id in
+  # x-opencode-session; provider_client_headers.py sends the last two.
+  - provider: opencode-go
+    doc_url: https://opencode.ai/docs/console/go
+    quote: >-
+      OpenCode Go is designed for OpenCode and other coding agents that produce
+      similar types of requests.
+    read_on: "2026-12-28"

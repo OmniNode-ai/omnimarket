@@ -1,0 +1,130 @@
+{
+  "frame_root": "src/omnimarket/nodes",
+  "header": [
+    "SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.",
+    "SPDX-License-Identifier: MIT",
+    "",
+    "Written by write_node_documents.py from documents_request.json and the generated frame."
+  ],
+  "contract": {
+    "lifecycle": "experimental",
+    "node_type": "COMPUTE_GENERIC",
+    "contract_version": {
+      "major": 1,
+      "minor": 0,
+      "patch": 0
+    },
+    "node_version": {
+      "major": 1,
+      "minor": 0,
+      "patch": 0
+    },
+    "description": "Pure decision: whether the versions row of one scheduled run reached the work record, from the facts of the run.",
+    "input_description": "The facts of one scheduled run.",
+    "output_description": "The delivery: a closed state, a reason and whether it counts as delivered.",
+    "routing_strategy": "operation_match",
+    "operation": "handle",
+    "descriptor": {
+      "node_archetype": "compute",
+      "purity": "pure",
+      "idempotent": true,
+      "runtime_profiles": [
+        "main"
+      ]
+    },
+    "runtime_dispatch": {
+      "command_topic": "onex.cmd.omnimarket.versions-row-delivery-requested.v1",
+      "on_demand": {
+        "command": "uv run onex node node_versions_row_delivery_compute --input <request.json>",
+        "owner": "OmniNode Platform Team"
+      }
+    },
+    "event_bus": {
+      "subscribe_topics": [
+        "onex.cmd.omnimarket.versions-row-delivery-requested.v1"
+      ],
+      "publish_topics": [
+        "onex.evt.omnimarket.versions-row-delivery-decided.v1"
+      ]
+    },
+    "terminal_event": "onex.evt.omnimarket.versions-row-delivery-decided.v1",
+    "externally_consumed_topics": [
+      "onex.evt.omnimarket.versions-row-delivery-decided.v1"
+    ],
+    "caller_owed": {
+      "ticket": "OMN-28363",
+      "criterion": "AC1"
+    },
+    "broker_acl_grants": [
+      {
+        "principal": "${ONEX_ACL_RUNTIME_PRINCIPAL}",
+        "grants": [
+          {
+            "resource_type": "TOPIC",
+            "pattern": "LITERAL",
+            "name": "onex.cmd.omnimarket.versions-row-delivery-requested.v1",
+            "operation": "READ"
+          },
+          {
+            "resource_type": "TOPIC",
+            "pattern": "LITERAL",
+            "name": "onex.cmd.omnimarket.versions-row-delivery-requested.v1",
+            "operation": "DESCRIBE"
+          },
+          {
+            "resource_type": "TOPIC",
+            "pattern": "LITERAL",
+            "name": "onex.evt.omnimarket.versions-row-delivery-decided.v1",
+            "operation": "WRITE"
+          },
+          {
+            "resource_type": "TOPIC",
+            "pattern": "LITERAL",
+            "name": "onex.evt.omnimarket.versions-row-delivery-decided.v1",
+            "operation": "DESCRIBE"
+          }
+        ]
+      }
+    ],
+    "replay": {
+      "deterministic": true
+    },
+    "metadata": {
+      "description": "One delivery decision for the versions row of a scheduled run.",
+      "author": "OmniNode Team",
+      "license": "MIT",
+      "created": "2026-12-28",
+      "transport_type": "kafka",
+      "tags": [
+        "compute",
+        "pure"
+      ]
+    }
+  },
+  "metadata": {
+    "version": "0.1.0",
+    "description": "Whether the versions row of one scheduled run reached the work record",
+    "omnibase_core_compat": ">=0.39.0,<1.0.0",
+    "capabilities": {
+      "standalone": true,
+      "full_runtime": false,
+      "requires_network": false,
+      "requires_repo": false,
+      "requires_secrets": false,
+      "requires_docker": false,
+      "side_effect_class": "none"
+    },
+    "dependencies": [],
+    "authors": [
+      "OmniNode Platform Team"
+    ],
+    "license": "MIT",
+    "tags": [
+      "compute",
+      "pure"
+    ],
+    "pack": "operator_tooling",
+    "display_name": "Versions Row Delivery Compute",
+    "node_role": "compute"
+  }
+}

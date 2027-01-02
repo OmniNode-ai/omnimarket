@@ -49,6 +49,13 @@ from omnimarket.nodes.node_code_enrichment_effect.handlers.handler_code_enrichme
 from omnimarket.nodes.node_code_enrichment_effect.models.model_code_enrichment_request import (
     ModelCodeEnrichmentRequest,
 )
+from omnimarket.nodes.node_embedding_request_effect.handlers.handler_embedding_request_effect import (
+    PluginEmbeddingRequestEffect,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+    ModelTransportResponse,
+)
 from omnimarket.plugins.plugin_code_entity_repository import PluginCodeEntityRepository
 from omnimarket.protocols.protocol_code_entity_repository import (
     ProtocolCodeEntityRepository,
@@ -209,6 +216,7 @@ async def test_plugin_registration_makes_embedding_dispatch_functional(
     entities = [_entity("Alpha"), _entity("Beta")]
     repository = _repository_double(entities)
     container = await _wired_container(repository)
+    await PluginEmbeddingRequestEffect().wire_handlers(MagicMock(container=container))
     qdrant = _FakeQdrantClient()
 
     async def _fake_embedding(*_args: Any, **_kwargs: Any) -> list[float]:
@@ -244,10 +252,20 @@ async def test_plugin_registration_makes_enrichment_dispatch_functional(
     repository = _repository_double(entities)
     container = await _wired_container(repository)
 
-    async def _post(*_args: Any, **_kwargs: Any) -> httpx.Response:
-        return _llm_response("handler", 0.95)
+    def _post(**_: Any) -> ModelTransportResponse:
+        return ModelTransportResponse(
+            status_code=200,
+            json_body=_llm_response("handler", 0.95).json(),
+            latency_ms=1,
+        )
 
-    with patch.object(httpx.AsyncClient, "post", new=_post):
+    with (
+        patch.object(transport, "post_chat_completion", _post),
+        patch.object(transport, "get_served_model_ids", return_value=None),
+        patch.object(
+            transport, "probe_served_models", return_value=frozenset({"served-model"})
+        ),
+    ):
         handler = HandlerCodeEnrichmentEffect(container=container)
         result = await handler.handle(
             ModelCodeEnrichmentRequest(correlation_id=str(uuid4()), batch_size=5)

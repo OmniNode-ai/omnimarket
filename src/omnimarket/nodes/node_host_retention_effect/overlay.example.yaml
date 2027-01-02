@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-# A root written `~/...` or `$OMNI_HOME/...` is expanded where the pass runs; an unset variable leaves it relative and the pass refuses it.
+# A variable in a path is expanded where the pass or the list-only read runs; an unset one leaves the path relative and it is refused.
+# HOST_OWNER_HOME is the home of the account that owns these folders. No row writes a tilde: the account that asks is not always
+# the owner, and the list-only read refuses it.
 # Example host retention declaration (OMN-22290), with one placeholder host row. The lab's real rows live in the overlays repository at
 # node_host_retention_effect/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS. Read by `node_host_retention_effect`; nothing in the node names a host,
 # a path or a number. Every number is the keep window or size of one path class, set from the 2026-11-13 census of h053's root
@@ -23,8 +25,8 @@ hosts:
   - name: pool-a
     docker_timeout_seconds: 120
     lane_run_roots: [/data/lab-run/runs]
-    receipt_roots: [~/.local/state/omni/remote-lanes]
-    unit_roots: [/etc/systemd/system, ~/.config/systemd/user]
+    receipt_roots: [$HOST_OWNER_HOME/.local/state/omni/remote-lanes]
+    unit_roots: [/etc/systemd/system, $HOST_OWNER_HOME/.config/systemd/user]
     docker_mount_guard: true
     age_classes:
       - name: lane-scratch
@@ -47,7 +49,7 @@ hosts:
           terminal_keep_days: 7
           lane_pattern: "(?P<lane>.+)"
           receipt:
-            root: ~/.local/state/omni/remote-lanes
+            root: $HOST_OWNER_HOME/.local/state/omni/remote-lanes
             glob: "{lane}/rlane-*.json"
             dead_after_days: 30
       # The ended lanes' run folders (a repository copy and a virtual environment each): a folder goes within the hour of its lane's TERMINAL
@@ -67,7 +69,7 @@ hosts:
           finished_ignores_age: true
           lane_pattern: '(?P<run>(?:rlane-)?(?P<lane>.+?)-[0-9a-f]{6})(?:\.ctx)?'
           receipt:
-            root: ~/.local/state/omni/remote-lanes
+            root: $HOST_OWNER_HOME/.local/state/omni/remote-lanes
             glob: "*/{run}.json"
             dead_after_days: 30
       - name: delegation-receipts
@@ -84,7 +86,7 @@ hosts:
         keep_days: 7
       - name: remote-lane-receipts
         kind: lane_results
-        root: ~/.local/state/omni/remote-lanes
+        root: $HOST_OWNER_HOME/.local/state/omni/remote-lanes
         keep_days: 7
         archive: true
     runner_groups:
@@ -173,12 +175,12 @@ hosts:
   - name: pool-mac
     docker_timeout_seconds: 5
     docker_mount_guard: false
-    lane_run_roots: [~/lab-run/runs]
-    receipt_roots: [~/.local/state/omni/remote-lanes]
+    lane_run_roots: [$HOST_OWNER_HOME/lab-run/runs]
+    receipt_roots: [$HOST_OWNER_HOME/.local/state/omni/remote-lanes]
     age_classes:
       - name: remote-lane-receipts
         kind: lane_results
-        root: ~/.local/state/omni/remote-lanes
+        root: $HOST_OWNER_HOME/.local/state/omni/remote-lanes
         keep_days: 14
         archive: true
         terminal:
@@ -190,12 +192,12 @@ hosts:
           terminal_keep_days: 1
           lane_pattern: "(?P<lane>.+)"
           receipt:
-            root: ~/.local/state/omni/remote-lanes
+            root: $HOST_OWNER_HOME/.local/state/omni/remote-lanes
             glob: "{lane}/rlane-*.json"
             dead_after_days: 30
       - name: lab-run-runs
         kind: lane_results
-        root: ~/lab-run/runs
+        root: $HOST_OWNER_HOME/lab-run/runs
         keep_days: 7
         archive: true
         terminal:
@@ -207,17 +209,17 @@ hosts:
           terminal_keep_days: 1
           lane_pattern: '(?P<run>(?:rlane-)?(?P<lane>.+)-[0-9a-f]{6})(?:\.ctx)?'
           receipt:
-            root: ~/.local/state/omni/remote-lanes
+            root: $HOST_OWNER_HOME/.local/state/omni/remote-lanes
             glob: "*/{run}.json"
             dead_after_days: 30
       - name: pre-commit-store
         kind: pre_commit_store
-        root: ~/.cache/pre-commit
-        index_db: ~/.cache/pre-commit/db.db
+        root: $HOST_OWNER_HOME/.cache/pre-commit
+        index_db: $HOST_OWNER_HOME/.cache/pre-commit/db.db
         keep_days: 7
     uv_caches:
-      - path: ~/.cache/uv
-        uv_binary: ~/.local/bin/uv
+      - path: $HOST_OWNER_HOME/.cache/uv
+        uv_binary: $HOST_OWNER_HOME/.local/bin/uv
         timeout_seconds: 1800
         free_disk:
           min_free_gib: 30
@@ -246,15 +248,15 @@ hosts:
           glob: $OMNI_HOME/.claude_scratch/ledger-detail/**
           min_age_days: 30
         - name: remote-lane-receipts
-          glob: ~/.local/state/omni/remote-lanes/**
+          glob: $HOST_OWNER_HOME/.local/state/omni/remote-lanes/**
           min_age_days: 30
         - name: claude-transcripts
-          glob: ~/.claude/projects/**/*.jsonl
+          glob: $HOST_OWNER_HOME/.claude/projects/**/*.jsonl
           min_age_days: 30
         - name: scratch-reports
           glob: $OMNI_HOME/.claude_scratch/reports/**
           min_age_days: 30
         - name: launchd-logs
-          glob: ~/.local/state/omni/**/*.log
+          glob: $HOST_OWNER_HOME/.local/state/omni/**/*.log
           min_age_days: 30
-          exclude: [~/.local/state/omni/remote-lanes/**]
+          exclude: [$HOST_OWNER_HOME/.local/state/omni/remote-lanes/**]

@@ -48,16 +48,30 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine, Panel
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key import (
+    first_step,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_stored_status import (
+    HandlerSetupStoredStatus,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_undo_removal import (
+    with_cloud_lines,
+)
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     ModelSetupPickerProvider,
     setup_provider_traits,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_save_models import (
+    ModelSetupModelsSaved,
+    ModelSetupSaveModels,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import ModelTuiUsage
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _CATALOG,
+    _KEYS,
     _LOG,
     _SAVED_KEY,
     _STACK_WIDTH,
@@ -78,14 +92,12 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _hint_text,
     _hosted,
     _is_route,
-    _json_rows,
     _keyed_server,
     _label,
     _lazy,
     _list_and_remember_models,
     _listed_entry,
     _listing_problem,
-    _not_saved,
     _on_server,
     _picker,
     _provider_labels,
@@ -180,6 +192,7 @@ class SetupScreen(_TabbedScreen[None]):
     on the first cut with a provider list and key box here, "after enter api
     why this"). Providers and keys are Config's; this screen is only models."""
 
+    _stored_status = HandlerSetupStoredStatus()
     TAB = "model"
     HINT = "hint_add_models"
     NOTE = "#note"
@@ -340,10 +353,19 @@ class SetupScreen(_TabbedScreen[None]):
         mark = _say("model_glyph")
         return _say("selected", models="  ".join(f"{mark} {n}" for n in names))
 
+    #: The page has said why its provider gets no key window (OMN-26688 AC7). A list
+    #: read that ends later still fills the table, and leaves those words alone.
+    _refused = False
+
+    def _tell(self, text: str) -> None:
+        """What this page says about its source: the key, the address, the list."""
+        if not self._refused:
+            self.query_one("#note", Static).update(text)
+
     def on_mount(self) -> None:
         self.query_one("#found").display = False
         self._show_fields()
-        self.query_one("#note", Static).update(self._source_hint())
+        self._tell(self._source_hint())
         self._schedule_find()
 
     def _provider(self) -> str:
@@ -356,13 +378,6 @@ class SetupScreen(_TabbedScreen[None]):
     def _has_saved_key(self, provider: str) -> bool:
         """A hosted provider of yours: its key is saved, so none is asked for."""
         return _hosted(provider) and provider in self._set_up()
-
-    def _needs_key(self, provider: str) -> bool:
-        return (
-            _hosted(provider)
-            and not self._has_saved_key(provider)
-            and not self._value("key")
-        )
 
     def _source_hint(self) -> str:
         provider = self._provider()
@@ -403,24 +418,6 @@ class SetupScreen(_TabbedScreen[None]):
             ),
         )
 
-    def _as_stored(self, entry: ModelCatalogEntry, url: str) -> ModelCatalogEntry:
-        """A found model already set up shows its stored status, not "listed"."""
-        stored = next(
-            (
-                e
-                for e in self._selection.entries
-                if e.provider == entry.provider
-                and e.model_id == entry.model_id
-                and (e.server_url is None or e.server_url == _base(url))
-            ),
-            None,
-        )
-        if stored is None:
-            return entry
-        return entry.model_copy(
-            update={"status": stored.status, "status_reason": stored.status_reason}
-        )
-
     def _value(self, widget_id: str) -> str:
         return self.query_one(f"#{widget_id}", Input).value.strip()
 
@@ -446,7 +443,7 @@ class SetupScreen(_TabbedScreen[None]):
         # A key belongs to the provider it was typed for: never offer it to the next.
         self.query_one("#key", Input).value = ""
         self._show_fields()
-        self.query_one("#note", Static).update(self._source_hint())
+        self._tell(self._source_hint())
         self._show_rows([])
         self._schedule_find()
 
@@ -484,14 +481,13 @@ class SetupScreen(_TabbedScreen[None]):
         self.run_worker(self._find(), exclusive=True, group="find")
 
     async def _find(self) -> None:
-        note = self.query_one("#note", Static)
         provider = self._provider()
         wanted = self._source()
-        note.update(_say("loading", provider=_label(provider)))
+        self._tell(_say("loading", provider=_label(provider)))
         self._loading = True
         self._reading = wanted
         try:
-            await self._fetch(note, provider, wanted)
+            await self._fetch(provider, wanted)
         except NoMatches:  # the user left this tab while the list was loading
             return
         except Exception as error:  # a listing that raised: say so, calmly
@@ -509,9 +505,7 @@ class SetupScreen(_TabbedScreen[None]):
         saved = await asyncio.to_thread(self._stored_key, provider)
         return saved.get_secret_value() if saved else ""
 
-    async def _fetch(
-        self, note: Static, provider: str, wanted: tuple[str, str]
-    ) -> None:
+    async def _fetch(self, provider: str, wanted: tuple[str, str]) -> None:
         tested = self._tested_catalog
         if _hosted(provider):
             key = await self._key_for(provider)
@@ -519,7 +513,7 @@ class SetupScreen(_TabbedScreen[None]):
                 word = (
                     "saved_key_unread" if self._has_saved_key(provider) else "key_first"
                 )
-                note.update(_say(word, provider=_label(provider)))
+                self._tell(_say(word, provider=_label(provider)))
                 return
             if tested is not None and not isinstance(tested, tuple):
                 listing = tested
@@ -569,14 +563,16 @@ class SetupScreen(_TabbedScreen[None]):
         if self._source() != wanted:  # the key, URL or provider changed meanwhile
             return
         self._tested_catalog = None
-        entries = [self._as_stored(e, wanted[1]) for e in entries]
+        kept, server = self._selection.entries, _base(wanted[1])
+        entries = [self._stored_status.handle(e, kept, server) for e in entries]
         self._accepted = accepted
         if isinstance(self, ProviderModelsScreen) and not accepted:
             self._show_rows([])
-            self._note(
-                problem or _say("add_unreachable", provider=_label(provider)),
-                "warning",
-            )
+            if not self._refused:
+                self._note(
+                    problem or _say("add_unreachable", provider=_label(provider)),
+                    "warning",
+                )
             return
         table = self.query_one("#found", ModelTable)
         # A late answer for the list already shown keeps the ticks made meanwhile.
@@ -603,7 +599,7 @@ class SetupScreen(_TabbedScreen[None]):
             say = _say("models_found", count=len(entries))
         if isinstance(self, ProviderModelsScreen):
             say = self.header_text()
-        note.update(say)
+        self._tell(say)
         self._show_step()
 
     def _load_index(self) -> ModelsDevIndex:
@@ -645,9 +641,7 @@ class SetupScreen(_TabbedScreen[None]):
             and not key
             and not self._has_saved_key(provider)
         ):
-            self.query_one("#note", Static).update(
-                _say("needs_key", provider=_label(provider))
-            )
+            self._tell(_say("needs_key", provider=_label(provider)))
             return False
         url = None if _hosted(provider) else self._value("url") or None
         # Two servers of one provider are two choices: each keeps its own models.
@@ -703,6 +697,8 @@ class SetupScreen(_TabbedScreen[None]):
 
         self._run(save)
 
+    #: What the page beneath says once this one is closed, for the toast goes.
+    ended: Text | None = None
     #: What the save said, carried to your model list.
     _saved_outcome: Text | str | None = None
 
@@ -937,9 +933,9 @@ class ProviderModelsScreen(SetupScreen):
         if tested is not None:
             return tested.outcome == "listed"
         provider = self._provider()
-        if _hosted(provider) and not self._has_saved_key(provider):
-            return False
-        return any(e.status == "ready" for e in self._original().values())
+        return (not _hosted(provider) or self._has_saved_key(provider)) and any(
+            e.status == "ready" for e in self._original().values()
+        )
 
     def _show_initial(self) -> None:
         table = self.query_one("#found", ModelTable)
@@ -948,6 +944,8 @@ class ProviderModelsScreen(SetupScreen):
     def _problem(self, error: BaseException) -> None:
         self._accepted = False
         self._listed = None
+        if self._refused and self._reading:
+            return
         provider = self._provider()
         self._note(
             _say(
@@ -958,16 +956,21 @@ class ProviderModelsScreen(SetupScreen):
         )
 
     def action_change_key(self) -> None:
-        if _hosted(self._provider()) and not self._busy:
+        if _hosted(self._provider()):
             self._ask_source()
 
     @on(ProviderModelTable.AddAnotherEndpointChosen)
     def _ask_source(self) -> None:
         if self._busy:
             return
-        hosted = _hosted(self._provider())
+        provider = self._provider()
+        # The window sends a typed key before Save: refused here (OMN-26688 AC7).
+        if words := _lazy(_KEYS).outside_provider_words(provider):
+            self._refused = True
+            self._note(words, "warning")
+            return
         window = KeyScreen(
-            self._provider(),
+            provider,
             change=False,
             runner=self._runner,
             list_models=self._list_models,
@@ -978,11 +981,12 @@ class ProviderModelsScreen(SetupScreen):
                 self._tested_catalog = window.tested_catalog
                 self._accepted = False
                 self._listed = None
-                self.query_one("#key" if hosted else "#url", Input).value = value
-                if not hosted and window.entered_key is not None:
-                    self.query_one(
-                        "#key", Input
-                    ).value = window.entered_key.get_secret_value()
+                self.query_one(
+                    "#key" if _hosted(provider) else "#url", Input
+                ).value = value
+                # Only the window for an address keeps a key of its own.
+                if key := window.entered_key:
+                    self.query_one("#key", Input).value = key.get_secret_value()
                 self._show_rows([])
                 self._schedule_find()
 
@@ -1085,7 +1089,7 @@ class ProviderModelsScreen(SetupScreen):
         url = None if _hosted(provider) else self._value("url")
         key = self._value("key")
         models = chosen if key else added
-        failures: list[str] = []
+        saved = ModelSetupModelsSaved()
         try:
             if models:
                 choice = ModelTuiSetupChoice(
@@ -1094,31 +1098,26 @@ class ProviderModelsScreen(SetupScreen):
                     models=models,
                     key=SecretStr(key) if key else None,
                 )
-                argv = choice.models_argv()
-                if argv[:2] == ("models", "add"):
-                    argv += ("--json",)
                 self._note(_say("add_testing_save", models=", ".join(models)))
-                code, out, _ = await self._runner.capture(
-                    argv, stdin=key + "\n" if key else None
+                saved = await app.save_models.handle(
+                    ModelSetupSaveModels(
+                        provider=provider,
+                        label=_label(provider),
+                        hosted=_hosted(provider),
+                        argv=choice.models_argv(),
+                        models=models,
+                        key=choice.key,
+                        url=url,
+                    ),
+                    self._runner,
+                    app.cloud_end,
                 )
-                refused = _not_saved(argv, _json_rows(out))
-                if refused:  # nothing was added, so nothing is removed either
-                    self._note(refused, "warning")
-                    self._accepted = False
+                if saved.problem:
+                    self._note(saved.problem, "warning")
+                    if saved.refused:  # nothing was added, so nothing is removed either
+                        self._accepted = False
                     return
-                tested = {
-                    str(row["model"]): row.get("status")
-                    for row in _json_rows(out)
-                    if row.get("model") and row.get("status")
-                }
-                if code and not tested:
-                    self._note(_say("add_save_retry"), "warning")
-                    return
-                failures.extend(m for m, status in tested.items() if status != "passed")
-                if not url:
-                    # The add may already report a tested model, including a fallback.
-                    remaining = [m for m in models if m not in tested]
-                    failures.extend(await self._test_models(provider, remaining))
+            end = saved.in_cloud
             # Replacing a key writes the exact chosen list in one operation.
             if removed and not (key and chosen):
                 flags: tuple[str, ...] = ("--url", url) if url else ()
@@ -1126,13 +1125,19 @@ class ProviderModelsScreen(SetupScreen):
                 flags += tuple(part for m in removed for part in (flag, m))
                 if last:
                     flags += ("--allow-last",)
-                code, _, _ = await self._runner.capture(
+                code, _, err = await self._runner.capture(
                     ("models", "remove", provider, *flags)
                 )
                 if code:
-                    self._note(_say("add_save_retry"), "warning")
+                    self._note(
+                        with_cloud_lines(
+                            Text(_say("add_save_retry"), _style("warning")),
+                            end.lines,
+                        )
+                    )
                     self._accepted = False
                     return
+                end = app.cloud_end.handle(err, end)
             selection = await app.load_selection()
             if (
                 removed
@@ -1147,35 +1152,36 @@ class ProviderModelsScreen(SetupScreen):
                 )
             app.refresh_status_soon()
             app.read_usage_again()
-            if failures:
-                app.notify(
-                    _say("add_failed_test", model=", ".join(failures)),
-                    severity="warning",
-                )
-            if not failures:
-                changed = ", ".join((*models, *removed)) or self._provider()
-                app.toast(_say("key_saved", models=changed), "success")
+            if saved.failures:
+                ended = _say("add_failed_test", model=", ".join(saved.failures))
+                app.notify(ended, severity="warning")
+            else:
+                changed = ", ".join((*models, *removed)) or provider
+                ended = _say("key_saved", models=changed)
+                app.toast(ended, "success")
+            if end.lines:
+                self.ended = with_cloud_lines(Text(ended), end.lines)
+            in_cloud = tuple(map(Text, end.lines))
+            if saved.for_cloud:  # the key that was typed here (OMN-27629 AC16)
+                in_cloud += await app.offer_in_cloud((saved.for_cloud,), self._note)
+            await app.computer_on_page()
             self.dismiss(None)
-            if models and not failures and app.kept_task is None:
-                app.change_page(partial(app.switch_tab, "model"))
+            if models and not saved.failures and app.kept_task is None:
+                app.change_page(partial(self._on_to_models, app, in_cloud))
+            elif (first := first_step()) in [t.plain for t in in_cloud]:
+                app.toast(first, "info")  # no toast has said it yet
         except Exception:
             self._accepted = False
             self._note(_say("add_save_retry"), "warning")
         finally:
             self._busy = False
 
-    async def _test_models(self, provider: str, models: list[str]) -> list[str]:
-        failed = []
-        for model in models:
-            code, output, _ = await self._runner.capture(
-                ("models", "test", provider, "--model", model, "--json")
-            )
-            if code or not any(
-                row.get("model") == model and row.get("status") == "passed"
-                for row in _json_rows(output)
-            ):
-                failed.append(model)
-        return failed
+    @staticmethod
+    async def _on_to_models(app: OnexApp, in_cloud: tuple[Text, ...]) -> None:
+        """Your models, and under them what the cloud answered."""
+        await app.switch_tab("model")
+        if in_cloud and isinstance(app.screen, ModelPickScreen):
+            app.screen.outcome(Text("\n").join(in_cloud))
 
 
 class RemoveModelScreen(ModalScreen[bool]):

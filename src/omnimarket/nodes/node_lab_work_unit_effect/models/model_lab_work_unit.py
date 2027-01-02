@@ -44,7 +44,9 @@ from omnimarket.models.model_host_capacity_probe_request import (
 
 #: A unit may run at most this long; the caller's wait adds slack on top.
 MAX_TIMEOUT_SECONDS: int = 7200
-#: The receipt carries at most this much of the tail of the output.
+#: A receipt without ``output_facts`` carries at most this much of the tail of the
+#: output. It is the message a caller that names no byte count gets; OMN-28657
+#: (AC1) removes it when the limit comes from the settings store.
 MAX_TAIL_CHARS: int = 8000
 
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -94,6 +96,9 @@ class EnumLabWorkUnitStatus(StrEnum):
     TIMED_OUT = "timed_out"
     REFUSED = "refused"
     INFRA_ERROR = "infra_error"
+
+
+_STARTED_STATUSES = (EnumLabWorkUnitStatus.COMPLETED, EnumLabWorkUnitStatus.TIMED_OUT)
 
 
 #: Upper bound of ``ModelLabCodeDraft.max_diff_bytes``; the caller's overlay
@@ -159,6 +164,26 @@ class ModelLabCodeDraft(BaseModel):
     code_interface: ModelCodeInterface | None = None
 
 
+class ModelLabWorkTimeLimitStop(BaseModel):
+    """The contract's ``time_limit_stop``: how long a unit that reached a limit
+    has to end by itself, and how often it is looked at (OMN-28657)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    grace_seconds: float = Field(..., gt=0)
+    poll_seconds: float = Field(..., gt=0)
+
+
+class ModelLabWorkRecordedTime(BaseModel):
+    """The contract's ``recorded_time``: where a repository records seconds per
+    test file, and which ``-m`` expressions that record was measured under."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    record_path: str = Field(..., min_length=1)
+    recorded_marker_expressions: tuple[str, ...]
+
+
 class ModelLabWorkUnitRequest(BaseModel):
     """One heavy command at one pushed commit, addressed to one pool host."""
 
@@ -174,6 +199,14 @@ class ModelLabWorkUnitRequest(BaseModel):
     lane: str
     need_tools: list[str] = Field(default_factory=list, max_length=16)
     code_draft: ModelLabCodeDraft | None = None
+    #: How many bytes from the end of the output the caller asks for. Unset never
+    #: travels: a host whose model lacks the field forbids it (OMN-28657).
+    receipt_output_bytes: int | None = Field(
+        default=None, gt=0, strict=True, exclude_if=lambda value: value is None
+    )
+    #: The token of the host process the caller chose (OMN-28708): run the unit at once or say its place is taken.
+    #: Unset never travels, as above.
+    start_now: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _draft_kind(self) -> ModelLabWorkUnitRequest:
@@ -216,6 +249,55 @@ class ModelLabWorkUnitRequest(BaseModel):
         return value
 
 
+class EnumLabWorkExecution(StrEnum):
+    """Whether this unit's process was started, as far as the receipt's author knows."""
+
+    STARTED = "started"
+    NOT_STARTED = "not_started"
+    UNKNOWN = "unknown"
+
+
+OutputRepresentation = Literal["utf-8", "utf-8+escaped"]
+
+#: Why a host did not start a ``start_now`` unit. Only ``place_taken`` allows asking again.
+LabUnitRefusal = Literal["place_taken", "unknown_before_restart"]
+
+
+class ModelLabWorkOutputFacts(BaseModel):
+    """What the output of a receipt is, in source bytes of the unit's log.
+
+    The three counts and the representation stand only for a started unit whose
+    log was read. The output was cut exactly when ``omitted_source_bytes > 0``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    execution: EnumLabWorkExecution
+    source_bytes: int | None = Field(default=None, ge=0)
+    sent_source_bytes: int | None = Field(default=None, ge=0)
+    omitted_source_bytes: int | None = Field(default=None, ge=0)
+    representation: OutputRepresentation | None = None
+
+    @model_validator(mode="after")
+    def _counts_add_up(self) -> ModelLabWorkOutputFacts:
+        counts = (
+            self.source_bytes,
+            self.sent_source_bytes,
+            self.omitted_source_bytes,
+            self.representation,
+        )
+        if all(count is None for count in counts):
+            return self
+        if any(count is None for count in counts):
+            raise ValueError("the three counts and representation stand together")
+        if self.execution is not EnumLabWorkExecution.STARTED:
+            raise ValueError("byte counts stand only for a started unit")
+        parts = (self.sent_source_bytes or 0) + (self.omitted_source_bytes or 0)
+        if self.source_bytes != parts:
+            raise ValueError("source_bytes must equal sent plus omitted")
+        return self
+
+
 class ModelLabWorkUnitReceipt(BaseModel):
     """What the host that ran (or refused) a unit answers."""
 
@@ -231,7 +313,7 @@ class ModelLabWorkUnitReceipt(BaseModel):
     status: EnumLabWorkUnitStatus
     exit_code: int | None = None
     log_path: str = ""
-    output_tail: str = Field(default="", max_length=MAX_TAIL_CHARS)
+    output_tail: str = ""
     duration_seconds: float = 0.0
     detail: str = Field(default="", max_length=2000)
     #: A ``code_draft`` unit: the worktree's staged diff against the unit's
@@ -241,17 +323,70 @@ class ModelLabWorkUnitReceipt(BaseModel):
     diff_truncated: bool = False
     #: The loop receipt's ``result`` when the loop wrote one.
     code_edit_result: ModelCodeEditResult | None = None
+    #: Sent only to a ``start_now`` request whose unit was not started (OMN-28708).
+    refusal: LabUnitRefusal | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    #: Sent only to a request that named ``receipt_output_bytes`` (OMN-28657).
+    output_facts: ModelLabWorkOutputFacts | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _refusal_is_a_refusal(self) -> ModelLabWorkUnitReceipt:
+        if self.refusal is not None and (
+            self.status is not EnumLabWorkUnitStatus.REFUSED
+            or self.exit_code is not None
+        ):
+            raise ValueError("a refusal word stands only beside refused and no exit")
+        return self
+
+    @model_validator(mode="after")
+    def _output_agrees_with_facts(self) -> ModelLabWorkUnitReceipt:
+        facts = self.output_facts
+        if facts is None:
+            if len(self.output_tail) > MAX_TAIL_CHARS:
+                raise ValueError(
+                    f"output_tail holds at most {MAX_TAIL_CHARS} characters "
+                    "without output_facts"
+                )
+            return self
+        if self.status in _STARTED_STATUSES and facts.execution is not (
+            EnumLabWorkExecution.STARTED
+        ):
+            raise ValueError(f"a {self.status} unit was started")
+        if (
+            self.status is EnumLabWorkUnitStatus.REFUSED
+            and facts.execution is not EnumLabWorkExecution.NOT_STARTED
+        ):
+            raise ValueError("a refused unit was not started")
+        sent = facts.sent_source_bytes
+        if sent is None:
+            if self.output_tail:
+                raise ValueError("output without byte counts")
+            return self
+        if bool(self.output_tail) != bool(sent):
+            raise ValueError("output is empty exactly when nothing was sent")
+        if facts.representation == "utf-8" and len(self.output_tail.encode()) != sent:
+            raise ValueError("utf-8 output must encode to the sent byte count")
+        return self
 
 
 __all__ = [
     "MAX_DRAFT_DIFF_BYTES",
     "MAX_TAIL_CHARS",
     "MAX_TIMEOUT_SECONDS",
+    "EnumLabWorkExecution",
     "EnumLabWorkUnitStatus",
+    "LabUnitRefusal",
     "ModelHostCapacityAdvertisement",
     "ModelHostCapacityProbeRequest",
     "ModelLabCodeDraft",
+    "ModelLabWorkOutputFacts",
+    "ModelLabWorkRecordedTime",
+    "ModelLabWorkTimeLimitStop",
     "ModelLabWorkUnitReceipt",
     "ModelLabWorkUnitRequest",
+    "OutputRepresentation",
     "WorkKind",
 ]

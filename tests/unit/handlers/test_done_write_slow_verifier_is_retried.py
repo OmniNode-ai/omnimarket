@@ -29,6 +29,7 @@ from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedErr
 
 import omnimarket.delegated_test_loop.lane_bus as lane_bus
 from omnimarket.handlers.ticket import ticket_cli
+from omnimarket.models.model_guarded_done import ModelExpectedTicket
 from omnimarket.models.model_ticket_io import (
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
@@ -287,5 +288,13 @@ def test_closer_done_write(
         else contextlib.nullcontext()
     )
     with expected:
-        closer.set_done("OMN-1")
+        closer.set_done(
+            "OMN-1",
+            ModelExpectedTicket(
+                issue_id="uuid-1",
+                state_id="st-review",
+                assignee_id=None,
+                updated_at="2026-12-01T00:00:00.000Z",
+            ),
+        )
     assert [c.operation.value for c in bus.commands].count("transition") == sends

@@ -433,6 +433,7 @@ def test_a_successful_split_unit_rung_names_the_endpoint_source(
         _acceptance_criteria=(),
         _system_prompt=None,
         _response_format=None,
+        _files_read=(),
     )
     unit = MagicMock()
     unit.size_band.value = "S"
@@ -572,6 +573,7 @@ def test_a_split_unit_with_no_answer_names_the_endpoint_source(
         _acceptance_criteria=(),
         _system_prompt=None,
         _response_format=None,
+        _files_read=(),
     )
     unit = MagicMock()
     unit.size_band.value = "S"

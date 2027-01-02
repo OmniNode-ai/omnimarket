@@ -7,34 +7,33 @@ The person's Cloud choice is saved per environment (``~/.onex/cloud.json``) by
 shift+tab in the onex TUI and by ``onex delegation cloud on|off``. This reads
 it for every prompt (C6). With Cloud off nothing changes (C9). When Cloud is on
 but cannot run, the prompt runs on this computer with one line saying why (C1,
-C3); a run the cloud started is never also run here (C4); a rejected key turns
-Cloud off (C5). The lines name onex commands, since Claude Code runs in a
-terminal; they never carry provider or gateway text.
+C3); a rejected key turns Cloud off (C5). A task runs here only when it is certain
+that the cloud never took it (Amendment 26): a run the cloud started, or may have
+started, is never also run here (C4), because the person could pay twice. The lines
+name onex commands, since Claude Code runs in a terminal; they never carry provider or
+gateway text.
 """
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
 from typing import Final
 
-from omnimarket.nodes.node_hook_delegate_effect.models import (
-    EnumDelegateCliState,
-    ModelDelegateCliRun,
+from omnimarket.nodes.node_hook_delegate_effect.models.model_cloud_run_end import (
+    CloudOutcome,
+    ModelCloudRunEnd,
 )
 from omnimarket.nodes.node_hook_delegate_effect.protocols.protocol_delegate_cli import (
     ProtocolDelegateCli,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     CLOUD_KEPT_OUT,
-    CLOUD_OWN_LINES,
     CLOUD_SIGN_IN_FIRST,
     cloud_blocker,
+    cloud_key_page,
     cloud_runs_dir,
     cloud_saved,
     cloud_where_and_flag,
     run_environment,
-    save_cloud,
 )
 
 #: C1: why Cloud cannot run here, by the reason cloud_blocker() names.
@@ -50,63 +49,23 @@ _BLOCKED: Final[dict[str, str]] = {
     "cloud_not_set_up": (
         "Cloud is off: {where} needs a cloud key, so onex ran this on this "
         "computer; run onex{flag} cloud login --api-key-stdin and paste one from "
-        "your OmniNode dashboard."
+        "{page}."
     ),
     "cloud_other_environment": (
         "Cloud is off: your saved cloud key is for another environment, so onex "
         "ran this on this computer; run onex{flag} cloud login --api-key-stdin and "
-        "paste a key for {where}."
+        "paste a key for {where} from {page}."
     ),
 }
 _BLOCKED_ANY: Final[str] = (
     "Cloud is off for {where}, so onex ran this on this computer. Run "
     "onex{flag} doctor to see why."
 )
-_NOT_STARTED: Final[str] = (
-    "Cloud could not start this task, so onex ran it on this computer."
-)
-_TIMED_OUT: Final[str] = (
-    "The cloud task on {where} did not finish in time. It may still finish; you "
-    "can see it on your {where} dashboard. Ask again, or start your prompt with "
-    "@claude to ask Claude."
-)
-_FAILED: Final[str] = (
-    "The cloud task on {where} did not finish (run {run}). Ask again in a "
-    "moment, or start your prompt with @claude to ask Claude."
-)
-_GATEWAY_REJECTED: Final[str] = (
-    "Cloud is now off: {where} did not accept your cloud key, so onex ran this "
-    "on this computer. Open the onex TUI (onex{flag}) and choose Set up cloud in "
-    "/settings to add a new one."
-)
-_PROVIDER_REJECTED: Final[str] = (
-    "Cloud is now off: the model provider refused your team's provider key on "
-    "{where}, so onex ran this on this computer. Add a new one in the OmniNode "
-    "app under Provider keys, then turn Cloud on again."
-)
-_NO_PROVIDER_KEY: Final[str] = (
-    "Your team has no model provider key on {where} yet, so onex ran this on "
-    "this computer. Add one in the OmniNode app under Provider keys."
-)
 #: The cloud waits the delegation's whole limit, so a run of up to that limit is
 #: answered (OMN-21261 AC9; it waited 20 s less until 2026-12-19). The onex process
 #: gets this much more to report and exit; the hook's own alarm is the limit plus
 #: cli_claude_hook.GRACE_SECONDS (30 s), so the hook still has time to answer (C4).
 _CLOUD_EXIT_MARGIN_S: Final[float] = 15.0
-
-
-@dataclass(frozen=True)
-class CloudOutcome:
-    """What the cloud did with one prompt."""
-
-    answer: str = ""
-    model: str = ""
-    run_id: str = ""
-    where: str = ""
-    #: One plain line for the person, or "".
-    line: str = ""
-    #: Nothing ran in the cloud: run the prompt on this computer (C1, C3, C5).
-    run_here: bool = False
 
 
 def cloud_first(
@@ -119,14 +78,23 @@ def cloud_first(
     hook used to pick it from the classifier's intent and, for an intent with no
     task class, sent the onex TUI's "Auto" label, which the command refuses.
     """
+    # Here, not above: the container package loads the prompt handler, which loads this.
+    from omnimarket.nodes.node_hook_delegate_effect.container.container_cloud_run_end import (
+        CLOUD_RUN_END,
+    )
+
     name = run_environment()[0]
     if not cloud_saved(name):
         return None
     where, flag = cloud_where_and_flag(name)
     why = cloud_blocker()
     if why is not None:
-        line = _BLOCKED.get(why, _BLOCKED_ANY)
-        return CloudOutcome(line=line.format(where=where, flag=flag), run_here=True)
+        return CloudOutcome(
+            line=_BLOCKED.get(why, _BLOCKED_ANY).format(
+                where=where, flag=flag, page=cloud_key_page()
+            ),
+            run_here=True,
+        )
     wait = max(1, int(limit))
     ran = cli.run(
         [
@@ -141,63 +109,9 @@ def cloud_first(
         ],
         wait + _CLOUD_EXIT_MARGIN_S,
     )
-    return _read(ran, name, where, flag)
-
-
-def _last_document(stdout: str) -> dict[str, object] | None:
-    for line in reversed(stdout.splitlines()):
-        try:
-            document = json.loads(line.strip())
-        except ValueError:
-            continue
-        if isinstance(document, dict) and "workflow_id" in document:
-            return document
-    return None
-
-
-def _read(ran: ModelDelegateCliRun, name: str, where: str, flag: str) -> CloudOutcome:
-    if ran.state is EnumDelegateCliState.TIMED_OUT:
-        return CloudOutcome(where=where, line=_TIMED_OUT.format(where=where))
-    if ran.state is not EnumDelegateCliState.EXITED:
-        return CloudOutcome(where=where, line=_NOT_STARTED, run_here=True)
-    document = _last_document(ran.stdout)
-    if document is None:  # the onex CLI refused before any run started
-        said = ran.stderr
-        if CLOUD_OWN_LINES[3] in said:  # C5: the gateway refused the saved key
-            save_cloud(False, name)
-            return CloudOutcome(
-                where=where,
-                line=_GATEWAY_REJECTED.format(where=where, flag=flag),
-                run_here=True,
-            )
-        if CLOUD_OWN_LINES[4] in said:  # signed out after the check above
-            return CloudOutcome(
-                where=where,
-                line=_BLOCKED[CLOUD_SIGN_IN_FIRST].format(where=where, flag=flag),
-                run_here=True,
-            )
-        return CloudOutcome(where=where, line=_NOT_STARTED, run_here=True)
-    run = str(document.get("workflow_id") or "")
-    response = document.get("response")
-    if (
-        document.get("status") == "completed"
-        and isinstance(response, str)
-        and response.strip()
-    ):
-        return CloudOutcome(
-            answer=response,
-            model=str(document.get("model") or "the cloud model"),
-            run_id=run,
-            where=where,
+    signed_out = _BLOCKED[CLOUD_SIGN_IN_FIRST].format(where=where, flag=flag)
+    return CLOUD_RUN_END.handle(
+        ModelCloudRunEnd(
+            ran=ran, name=name, where=where, flag=flag, signed_out=signed_out
         )
-    reason = str(document.get("failure_reason") or "").split(":", 1)[0].strip()
-    if reason == "provider_key_rejected":  # C5: nothing ran at the provider
-        save_cloud(False, name)
-        return CloudOutcome(
-            where=where, line=_PROVIDER_REJECTED.format(where=where), run_here=True
-        )
-    if document.get("failure_code") == "ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT":
-        return CloudOutcome(
-            where=where, line=_NO_PROVIDER_KEY.format(where=where), run_here=True
-        )
-    return CloudOutcome(where=where, line=_FAILED.format(where=where, run=run[:8]))
+    )
