@@ -59,14 +59,19 @@ if argv[:2] == ["-n", "workflows"]:
     sys.stderr.buffer.write(done.stderr)
     sys.stdout.buffer.write(done.stdout[: state.get("cut_at") or len(done.stdout)])
     sys.exit(done.returncode)
-assert argv[:2] == ["-n", "lab"]
+assert argv[0] == "-n" and argv[1] in ("lab", "lane-ns")
 args = argv[2:]
 
 def rows(pod, which):
     for name, value in state[which].get(pod, state["tables"]).items():
         print(f"T|{name}|{value}", flush=True)
 
-if args[0] == "get":
+if args[:2] == ["get", "pods"]:
+    print("\n".join(f"pod/{name}" for name in state.get("pods", [])))
+elif args[0] == "get":
+    # a workload reference names no pod, as ``kubectl get pod`` refuses it
+    if "/" in args[2]:
+        sys.exit(1)
     print(state["node"], end="")
 elif args[0] in ("run", "delete"):
     pass
@@ -79,7 +84,11 @@ elif args[0] == "exec":
     if pod in state["down"]:
         print("error: " + state["secret"], file=sys.stderr)
         sys.exit(1)
-    if command[0] == "psql":
+    if "pg_database" in script:
+        if pod not in state["databases"]:
+            sys.exit(1)
+        print("\n".join(state["databases"][pod]))
+    elif command[0] == "psql":
         rows(pod, "restored")
     elif "exec psql" in script:
         for line in iter(sys.stdin.readline, ""):
@@ -134,6 +143,7 @@ class _Lab:
             "restored": {},
             "down": [],
             "restore_fails": [],
+            "databases": {},
             "secret": SECRET,
         }
 
@@ -168,6 +178,7 @@ class _Lab:
                 lab.rows.append(reporter.stores_row(result, datetime.now(UTC)))
 
         handler = HandlerWorkLedgerStoreSnapshot(
+            lanes=None,
             dumps=KubeStoreDumps(self.settings()),
             reporter=Reporter(),
             min_free_bytes=1,
@@ -322,9 +333,9 @@ def test_an_overlay_without_stores_raises_the_alert() -> None:
         def report_stores(self, result: ModelStoreSnapshotResult) -> None:
             return None
 
-    result = HandlerWorkLedgerStoreSnapshot(dumps=None, reporter=Reporter()).handle(
-        ModelDailyRequest(run_id=RUN, started_at=datetime.now(UTC))
-    )
+    result = HandlerWorkLedgerStoreSnapshot(
+        lanes=None, dumps=None, reporter=Reporter()
+    ).handle(ModelDailyRequest(run_id=RUN, started_at=datetime.now(UTC)))
     assert {s.outcome for s in result.stores} == {EnumStoreOutcome.NOT_DECLARED}
     assert result.alert
 
@@ -371,7 +382,10 @@ def _run_workflow_store(
             return None
 
     return HandlerWorkLedgerStoreSnapshot(
-        dumps=KubeStoreDumps(settings), reporter=Reporter(), min_free_bytes=1
+        lanes=None,
+        dumps=KubeStoreDumps(settings),
+        reporter=Reporter(),
+        min_free_bytes=1,
     ).handle(ModelDailyRequest(run_id=RUN, started_at=datetime.now(UTC)))
 
 

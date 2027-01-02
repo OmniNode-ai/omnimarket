@@ -74,6 +74,8 @@ class EnumFreshnessOutcome(StrEnum):
     NOT_DECLARED = "store-not-declared"
     # The ledger's copy is fresh and at least one store's is not.
     STORES_STALE = "stores-stale"
+    # A lane pod holds a database that is in neither the copy list nor the throwaway list.
+    UNLISTED = "store-unlisted"
 
 
 class ModelDailySource(BaseModel):

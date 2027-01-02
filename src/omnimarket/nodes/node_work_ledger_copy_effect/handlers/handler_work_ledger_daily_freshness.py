@@ -24,6 +24,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
     CopyStepError,
     ProtocolDailyFreshnessReporter,
     ProtocolDailyVerifiedStore,
+    ProtocolLaneVerifiedMarkers,
     ProtocolStoreVerifiedMarkers,
 )
 
@@ -38,11 +39,15 @@ class HandlerWorkLedgerDailyFreshness:
         stores: ProtocolStoreVerifiedMarkers | None,
         reporter: ProtocolDailyFreshnessReporter,
         max_age: timedelta,
+        lanes: ProtocolLaneVerifiedMarkers | None,
+        lane_max_age: timedelta | None = None,
     ) -> None:
         self._store = store
         self._stores = stores
         self._reporter = reporter
         self._max_age = max_age
+        self._lanes = lanes
+        self._lane_max_age = lane_max_age or max_age
 
     def handle(self, request: ModelFreshnessRequest) -> ModelFreshnessResult:
         result = self._with_stores(self._judge(request.now), request.now)
@@ -53,7 +58,13 @@ class HandlerWorkLedgerDailyFreshness:
         self, ledger: ModelFreshnessResult, now: datetime
     ) -> ModelFreshnessResult:
         names = LAB_STORES if self._stores is None else self._stores.declared_stores()
-        stores = tuple(self._judge_store(name, now) for name in names)
+        stores = (
+            *(
+                self._judge_store(self._stores, self._max_age, name, now)
+                for name in names
+            ),
+            *self._judge_lanes(now),
+        )
         bad = [s.store for s in stores if s.outcome is not EnumFreshnessOutcome.FRESH]
         if not bad:
             return ledger.model_copy(update={"stores": stores})
@@ -69,7 +80,41 @@ class HandlerWorkLedgerDailyFreshness:
             }
         )
 
-    def _judge_store(self, name: str, now: datetime) -> ModelStoreFreshness:
+    def _judge_lanes(self, now: datetime) -> tuple[ModelStoreFreshness, ...]:
+        lanes = self._lanes
+        if lanes is None:
+            return ()
+        listing = lanes.unlisted_databases()
+        return (
+            *(
+                self._judge_store(lanes, self._lane_max_age, name, now)
+                for name in lanes.declared_stores()
+            ),
+            *(
+                ModelStoreFreshness(
+                    store=name,
+                    outcome=EnumFreshnessOutcome.UNLISTED,
+                    newest_verified=None,
+                )
+                for name in listing.unlisted
+            ),
+            *(
+                ModelStoreFreshness(
+                    store=f"{lane}.*",
+                    outcome=EnumFreshnessOutcome.STALE,
+                    newest_verified=None,
+                )
+                for lane in listing.unread
+            ),
+        )
+
+    def _judge_store(
+        self,
+        stores: ProtocolStoreVerifiedMarkers | None,
+        max_age: timedelta,
+        name: str,
+        now: datetime,
+    ) -> ModelStoreFreshness:
         def end(
             outcome: EnumFreshnessOutcome, newest: str | None = None
         ) -> ModelStoreFreshness:
@@ -77,16 +122,16 @@ class HandlerWorkLedgerDailyFreshness:
                 store=name, outcome=outcome, newest_verified=newest
             )
 
-        if self._stores is None:
+        if stores is None:
             return end(EnumFreshnessOutcome.NOT_DECLARED)
         try:
-            newest = self._stores.newest_verified(name)
+            newest = stores.newest_verified(name)
             if newest is None:
                 return end(EnumFreshnessOutcome.NONE_VERIFIED)
             age = now - datetime.strptime(newest, _STAMP).replace(tzinfo=UTC)
         except (CopyStepError, ValueError):
             return end(EnumFreshnessOutcome.STALE)
-        if age > self._max_age:
+        if age > max_age:
             return end(EnumFreshnessOutcome.STALE, newest)
         return end(EnumFreshnessOutcome.FRESH, newest)
 
