@@ -39,6 +39,8 @@ def step_owner(reason: str) -> str:
         return "observer"
     if reason == "author_unread":
         return "observer"
+    if reason in ("head_unread", "row_names_step"):
+        return "orchestrator"
     if reason in (
         "read",
         "closed",
@@ -107,6 +109,34 @@ def reader_needed(
     """
     ordered = sorted(rows, key=lambda r: (r.stamp, r.row_id))
 
+    if live_head is not None and not any(
+        row.kind == "TERMINAL"
+        and row.head is not None
+        and same_revision(row.head, live_head)
+        for row in ordered
+    ):
+        if any(row.kind == "TERMINAL" and row.head_unclear for row in ordered):
+            return ModelReaderNeeded(
+                needed=False,
+                reason="head_unread",
+                head=live_head,
+                writer=None,
+                since=None,
+                row_id=None,
+            )
+        if any(
+            (row.kind == "TERMINAL" and row.head is not None) or row.kind == "CLAIM"
+            for row in ordered
+        ) and not lane_holds(rows):
+            return ModelReaderNeeded(
+                needed=True,
+                reason="reader_needed",
+                head=live_head,
+                writer=None,
+                since=ordered[-1].stamp if ordered else None,
+                row_id=None,
+            )
+
     ends = [
         (row.head, row)
         for row in ordered
@@ -161,15 +191,43 @@ def reader_needed(
                 row_id=row_id,
             )
         if verdict == "refused":
-            return ModelReaderNeeded(
-                needed=False,
-                reason="refused",
-                head=writer_head,
-                writer=writer,
-                since=since,
-                row_id=row_id,
-            )
-        if verdict != "incomplete":
+            refusing = verdict_rows[-1]
+            lifting = [
+                row
+                for row in head_ends
+                if row.lane != refusing.lane
+                and (row.stamp, row.row_id) > (refusing.stamp, refusing.row_id)
+                and row.outcome in ended_with_draft
+            ]
+            if not lifting:
+                return ModelReaderNeeded(
+                    needed=False,
+                    reason="refused",
+                    head=writer_head,
+                    writer=writer,
+                    since=since,
+                    row_id=row_id,
+                )
+            needs = lifting[-1].needs
+            if needs == "writer":
+                return ModelReaderNeeded(
+                    needed=False,
+                    reason="refused",
+                    head=writer_head,
+                    writer=writer,
+                    since=since,
+                    row_id=row_id,
+                )
+            if needs is not None and needs != "reader":
+                return ModelReaderNeeded(
+                    needed=False,
+                    reason="row_names_step",
+                    head=writer_head,
+                    writer=writer,
+                    since=since,
+                    row_id=row_id,
+                )
+        elif verdict != "incomplete":
             return ModelReaderNeeded(
                 needed=False,
                 reason="reading_unclear",

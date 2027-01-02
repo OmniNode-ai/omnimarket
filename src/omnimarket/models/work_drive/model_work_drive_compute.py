@@ -35,6 +35,8 @@ class ModelWorkRow(BaseModel):
     verdict: str | None
     lane_ended: bool = False
     blocker: str | None = None
+    needs: str | None = None
+    head_unclear: bool = False
 
     @field_validator("verdict")
     @classmethod

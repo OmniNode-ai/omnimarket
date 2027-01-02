@@ -21,6 +21,8 @@ class ModelWorkDriveScheduleOverlay(ModelScheduleDeclaration):
     """The cadence of the pass, the window it reads and the words and repositories it judges by."""
 
     window_seconds: int = Field(gt=0)
+    #: A claim that names no run is live this long after its stamp, then dead; the contract's value where unnamed.
+    claim_without_run_seconds: int | None = Field(default=None, gt=0)
     ended_with_draft: frozenset[str] = Field(min_length=1)
     repositories: tuple[str, ...] = Field(min_length=1)
     #: The placing switch. Off unless the record turns it on: a pass with it off stores no queue line.

@@ -28,8 +28,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "not_listed",
-   "why_hand_differs": "The rows of the window hold no end row of a writer, so no head is finished and no reader can be named."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-03",
@@ -38,8 +38,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "not_listed",
-   "why_hand_differs": "The end row names several heads in one cell, which the list does not read."
+   "expected": "writer_blocked",
+   "why_hand_differs": "Rule 3: the head in this change's place of the cell stands with it; its writer ended blocked, and a blocked writer gets no reader."
   },
   {
    "case": "case-04",
@@ -48,8 +48,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "read",
-   "expected": "refused",
-   "why_hand_differs": "No typed cell says the refusal was cleared without a new head."
+   "expected": "reader_due",
+   "why_hand_differs": "Rule 4: the rows after the refusal name no new head and no step, so a reader is due. The hand reading took read."
   },
   {
    "case": "case-05",
@@ -68,8 +68,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "head_moved",
-   "why_hand_differs": "The rows hold no end row of a writer at the live head; the newest end row is of an older head."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-07",
@@ -78,8 +78,8 @@
    "draft": false,
    "planned_author": true,
    "hand": "nobody",
-   "expected": "head_moved",
-   "why_hand_differs": "Neither answer has work due; the reason words differ. The rows hold no end row of a writer at the live head; the newest end row is of an older head."
+   "expected": "reader_due",
+   "why_hand_differs": "Rule 2: the live head is newer than the newest end row and no lane is live, so a reader of it is due. The hand reading took nobody."
   },
   {
    "case": "case-08",
@@ -108,8 +108,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "not_listed",
-   "why_hand_differs": "The rows of the window hold no end row of a writer, so no head is finished and no reader can be named."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-11",
@@ -128,8 +128,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "not_listed",
-   "why_hand_differs": "The rows of the window hold no end row of a writer, so no head is finished and no reader can be named."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-13",
@@ -138,8 +138,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "not_listed",
-   "why_hand_differs": "The rows of the window hold no end row of a writer, so no head is finished and no reader can be named."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-14",
@@ -168,8 +168,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "head_moved",
-   "why_hand_differs": "The rows hold no end row of a writer at the live head; the newest end row is of an older head."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-17",
@@ -198,8 +198,8 @@
    "draft": true,
    "planned_author": true,
    "hand": "reader_due",
-   "expected": "head_moved",
-   "why_hand_differs": "The rows hold no end row of a writer at the live head; the newest end row is of an older head."
+   "expected": "reader_due",
+   "why_hand_differs": ""
   },
   {
    "case": "case-20",

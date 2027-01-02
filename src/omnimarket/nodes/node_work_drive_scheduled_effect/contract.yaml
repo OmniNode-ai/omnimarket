@@ -33,6 +33,10 @@ handler:
 hand_pass:
   tick_interval_ms: 1000
 
+# A CLAIM row that names no run is held live this long after its stamp where the schedule record names no other time.
+claims:
+  claim_without_run_seconds: 7200
+
 handler_routing:
   routing_strategy: operation_match
   handlers:

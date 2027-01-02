@@ -99,6 +99,8 @@ _WRITER_TASK = {
 _NO_RULE = {
     "writer_blocked": "the writer ended blocked; a writer is next and no reader",
     "reading_unclear": "a reading of this head has no verdict the rules know",
+    "head_unread": "the end row names several heads and none can be told",
+    "row_names_step": "the row that lifted the refusal names a step no rule takes",
 }
 _RULES = "Keep the change a draft. Mark nothing ready, arm nothing, merge nothing."
 

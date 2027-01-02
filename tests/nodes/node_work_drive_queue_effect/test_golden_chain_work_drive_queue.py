@@ -699,3 +699,44 @@ def test_work_drive_places_once_only_a_waiting_line_is_a_job_alive(
             assert held.refuse(lane, "placer", "no host")
     result = place(held, steps(step(8)).model_copy(update={"max_jobs_alive": 1}))
     assert [job.number for job in result.sent] == sent
+
+
+def limited(*changes: ModelWorkDriveStep) -> ModelWorkDriveSteps:
+    return steps(*changes).model_copy(update={"max_jobs_alive": 1})
+
+
+def writer_step(number: int = 7, **changes: Any) -> ModelWorkDriveStep:
+    return step(number, owner="writer", reason="refused", **changes)
+
+
+def test_work_drive_places_once_a_job_past_its_bound_is_not_alive() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    place(held, limited(step()))
+    later = NOW + timedelta(seconds=3601)
+    clock[0] = later
+    again = place(held, limited(step()), at=later)
+    assert [(job.number, job.attempt) for job in again.sent] == [(7, 2)]
+
+
+def test_work_drive_places_once_a_sent_writer_job_counts_as_alive() -> None:
+    held = queue()
+    assert len(place(held, limited(writer_step())).sent) == 1
+    other = step(8, since="2026-12-30T20:30:00Z")
+    again = place(held, limited(writer_step(), other))
+    assert again.sent == ()
+    assert again.skipped == {"already_sent": 1, "alive_limit": 1}
+
+
+def test_work_drive_places_once_the_newest_try_of_a_job_counts_as_alive() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    place(held, limited(step()))
+    later = NOW + timedelta(seconds=3601)
+    clock[0] = later
+    place(held, limited(step()), at=later)
+    again = place(
+        held, limited(step(), step(8, since="2026-12-30T20:30:00Z")), at=later
+    )
+    assert again.sent == ()
+    assert again.skipped == {"already_sent": 1, "alive_limit": 1}

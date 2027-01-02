@@ -289,13 +289,16 @@ def test_work_drive_next_step_not_open_is_closed(state: EnumChangeState) -> None
 
 
 def test_work_drive_next_step_other_head_has_moved() -> None:
-    assert ask((WRITTEN,), now(head=NEXT_HEAD)).step.reason == "head_moved"
+    live = claim("fix-two", "2026-12-31T05:00:00Z", ended=False)
+    assert ask((WRITTEN, live), now(head=NEXT_HEAD)).step.reason == "head_moved"
+    assert ask((WRITTEN,), now(head=NEXT_HEAD)).step.reason == "reader_due"
 
 
 def test_work_drive_next_step_accepted_at_old_head_with_new_head_now_is_head_moved() -> (
     None
 ):
-    answer = ask((WRITTEN, READ), now(head=NEXT_HEAD))
+    live = claim("fix-two", "2026-12-31T05:00:00Z", ended=False)
+    answer = ask((WRITTEN, READ, live), now(head=NEXT_HEAD))
     assert (answer.step.due, answer.step.reason, answer.owner) == (
         False,
         "head_moved",
@@ -480,9 +483,12 @@ def test_work_drive_next_step_writer_that_died_wants_a_writer_again() -> None:
     assert (answer.step.due, answer.step.reason) == (True, "refused")
 
 
-def test_work_drive_next_step_refusal_of_an_old_head_wants_nobody_new() -> None:
+def test_work_drive_next_step_refusal_of_an_old_head_wants_a_reader_of_the_new() -> (
+    None
+):
     answer = ask((WRITTEN, REFUSED), now(head=NEXT_HEAD))
-    assert (answer.step.due, answer.step.reason) == (False, "head_moved")
+    assert (answer.step.due, answer.step.reason) == (True, "reader_due")
+    assert answer.accepted_head is None
 
 
 def test_work_drive_next_step_red_check_wants_a_writer_not_a_reader() -> None:
@@ -698,7 +704,8 @@ def test_work_drive_state_from_rows_no_end_at_the_live_head_folds_the_newest_end
     None
 ):
     repaired = row("21:00:00", "r03", lane="fix-one", head=NEXT_HEAD)
-    answer = ask((WRITTEN, repaired), now(head="c" * 40))
+    live = claim("fix-two", "2026-12-31T05:00:00Z", ended=False)
+    answer = ask((WRITTEN, repaired, live), now(head="c" * 40))
     reader = answer.reader
     assert (reader.head, reader.writer, reader.since, reader.row_id) == (
         NEXT_HEAD,
@@ -716,7 +723,9 @@ def test_work_drive_state_from_rows_row_that_ends_nothing_does_not_name_the_head
         "23:00:00", "r03", kind="STATUS", lane="read-one", outcome=None, head=NEXT_HEAD
     )
     answer = ask((WRITTEN, beat), now(head=NEXT_HEAD))
-    assert (answer.reader.head, answer.step.reason) == (HEAD, "head_moved")
+    # The new head has no writer the rows can name.
+    assert (answer.reader.head, answer.reader.writer) == (NEXT_HEAD, None)
+    assert answer.step.reason == "reader_due"
 
 
 def lane_end(lane: str, stamp: str) -> ModelWorkRow:

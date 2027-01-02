@@ -245,9 +245,15 @@ def _changes_named(cell: str | None, repositories: Sequence[str]) -> list[Change
     return named
 
 
-def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> ModelWorkRow:
+def _work_row(
+    row: ModelLedgerEvidenceRow,
+    *,
+    lane_ended: bool = False,
+    head_cell: str | None = None,
+    head_unclear: bool = False,
+) -> ModelWorkRow:
     """One row by its typed cells only; no word of its sentence is read."""
-    head = row.cells.get("head", "").lower()
+    head = (head_cell if head_cell is not None else row.cells.get("head", "")).lower()
     return ModelWorkRow(
         stamp=row.stamp.astimezone(UTC).strftime(_STAMP),
         row_id=row.key,
@@ -258,6 +264,8 @@ def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> Model
         verdict=row.cells.get("verdict"),
         lane_ended=lane_ended,
         blocker=row.cells.get("blocker"),
+        needs=row.cells.get("needs"),
+        head_unclear=head_unclear,
     )
 
 
@@ -285,6 +293,8 @@ def _live_job_lanes(
     rows: Sequence[ModelLedgerEvidenceRow],
     running: frozenset[str],
     answered: frozenset[str],
+    now: datetime,
+    claim_without_run: timedelta,
 ) -> tuple[str, ...]:
     """The work drive's own lanes with an open CLAIM; one whose host could not be read still counts."""
     terminal_stamp = _terminal_stamps(rows)
@@ -295,6 +305,8 @@ def _live_job_lanes(
         if not row.lane.startswith((READER_LANE_PREFIX, WRITER_LANE_PREFIX)):
             continue
         run = row.cells.get("run")
+        if not run and now - row.stamp >= claim_without_run:
+            continue
         if run and run not in running and row.cells.get("host") in answered:
             continue
         live.add(row.lane)
@@ -312,11 +324,23 @@ def _last_named(
     return found
 
 
+def _head_for(row: ModelLedgerEvidenceRow, index: int) -> tuple[str, bool]:
+    heads = row.cells.get("head", "").split(",")
+    if len(heads) == 1:
+        return (heads[0], False)
+    parts = row.cells.get("pr", "").split(",")
+    if len(parts) == len(heads):
+        return (heads[index].strip(), False)
+    return ("", True)
+
+
 def _rows_by_change(
     rows: Sequence[ModelLedgerEvidenceRow],
     repositories: Sequence[str],
     running: frozenset[str],
     answered: frozenset[str],
+    now: datetime,
+    claim_without_run: timedelta,
 ) -> tuple[dict[Change, list[ModelWorkRow]], set[Change]]:
     """Each change the pr cells name, with its rows and the claims with no pr cell that hold it.
 
@@ -329,7 +353,10 @@ def _rows_by_change(
             return False
         if _ended(row, terminal_stamp):
             return True
-        return row.cells.get("run") not in running
+        run = row.cells.get("run")
+        if run:
+            return run not in running
+        return now - row.stamp >= claim_without_run
 
     def unread(row: ModelLedgerEvidenceRow) -> bool:
         if row.row_type != "CLAIM" or _ended(row, terminal_stamp):
@@ -346,8 +373,19 @@ def _rows_by_change(
     for row in rows:
         named = _changes_named(row.cells.get("pr"), repositories)
         for change in named:
+            index = next(
+                i
+                for i, part in enumerate(row.cells.get("pr", "").split(","))
+                if change in _changes_named(part, repositories)
+            )
+            head_cell, head_unclear = _head_for(row, index)
             changes.setdefault(change, []).append(
-                _work_row(row, lane_ended=lane_ended(row))
+                _work_row(
+                    row,
+                    lane_ended=lane_ended(row),
+                    head_cell=head_cell,
+                    head_unclear=head_unclear,
+                )
             )
             if unread(row):
                 unread_changes.add(change)
@@ -684,8 +722,19 @@ class HandlerWorkDriveScheduled:
         counts: Counter[str] = Counter()
         listed: list[ModelWorkDriveStep] = []
         blocked: list[ModelWorkDriveStep] = []
+        claim_without_run = timedelta(
+            seconds=overlay.claim_without_run_seconds
+            or cast("Mapping[str, int]", CONTRACT_SECTION(NODE_NAME, "claims"))[
+                "claim_without_run_seconds"
+            ]
+        )
         by_change, unread_changes = _rows_by_change(
-            rows, overlay.repositories, running, answered
+            rows,
+            overlay.repositories,
+            running,
+            answered,
+            now,
+            claim_without_run,
         )
         # Every open change gets an answer, not only those a row of the window names.
         for change, seen in readings.items():
@@ -737,7 +786,13 @@ class HandlerWorkDriveScheduled:
             placing=overlay.placing,
             max_lines_per_pass=overlay.max_lines_per_pass,
             max_jobs_alive=overlay.max_jobs_alive,
-            live_job_lanes=_live_job_lanes(rows, running, answered),
+            live_job_lanes=_live_job_lanes(
+                rows,
+                running,
+                answered,
+                now,
+                claim_without_run,
+            ),
             last_try_backend_id=overlay.last_try_backend_id,
         )
         detail = " ".join(
