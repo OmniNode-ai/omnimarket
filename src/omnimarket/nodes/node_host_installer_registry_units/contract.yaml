@@ -3273,6 +3273,40 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/landing-snapshot/last-run.json
     state_directory: .onex_state/landing-snapshot
+  # The floor owner map publish (OMN-23391): installed on the host that runs the landing controller, because the owner
+  # map is read from that controller's state file.
+  floor-owner-map-publish-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-floor-owner-map-publish
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 240
+      run_at_load: true
+      description: every 300 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_floor_owner_map_publish_effect
+    entry_file: src/omnimarket/nodes/node_floor_owner_map_publish_effect/__main__.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/floor-owner-map-publish/last-run.json
+    state_directory: .onex_state/floor-owner-map-publish
   # The lane host pool snapshot writer on a Linux pool host (OMN-23664; node_lane_host_pool_snapshot_effect): every 60 s one pass
   # reads the lab hosts' capacity advertisements, the lab host table, the open lane claims and each host's token pool, writes the
   # snapshot file the lane start and the fill read with its read-time record, and publishes the record on the dev bus lane. The

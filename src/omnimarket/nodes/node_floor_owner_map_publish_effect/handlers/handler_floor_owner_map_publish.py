@@ -11,10 +11,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
-from omnimarket.handlers.floor_projection import LaneOwners
+from omnimarket.handlers.floor_projection import LaneOwners, publish_envelope
 from omnimarket.models.floor_projection import (
+    DEFAULT_SIZE_WARNING_SHARE,
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishRequest,
     ModelFloorProjectionPublishResult,
@@ -33,6 +34,29 @@ class InMemoryEnvelopePublisher:
 
     async def publish(self, envelope: ModelFloorProjectionEnvelope) -> None:
         self.published.append(envelope)
+
+
+class BusEnvelopePublisher:
+    """The real backend: one publication on the contract's topic."""
+
+    def __init__(
+        self,
+        open_bus: Callable[[], Any],
+        topic: str,
+        size_warning_share: float = DEFAULT_SIZE_WARNING_SHARE,
+    ) -> None:
+        self._open_bus = open_bus
+        self._topic = topic
+        self._size_warning_share = size_warning_share
+
+    async def publish(self, envelope: ModelFloorProjectionEnvelope) -> None:
+        async with self._open_bus() as bus:
+            await publish_envelope(
+                bus,
+                self._topic,
+                envelope,
+                size_warning_share=self._size_warning_share,
+            )
 
 
 class HandlerFloorOwnerMapPublish:
@@ -54,6 +78,18 @@ class HandlerFloorOwnerMapPublish:
         self._producer = producer
         self._state_name = state_name
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    @staticmethod
+    def leave_heartbeat(
+        state_dir: Path | None, result: ModelFloorProjectionPublishResult
+    ) -> None:
+        """Write the pass's result as ``last-run.json``, the heartbeat the host installer's status reads."""
+        if state_dir is None:
+            return
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "last-run.json").write_text(
+            result.model_dump_json() + "\n", encoding="utf-8"
+        )
 
     async def handle(
         self, request: ModelFloorProjectionPublishRequest
