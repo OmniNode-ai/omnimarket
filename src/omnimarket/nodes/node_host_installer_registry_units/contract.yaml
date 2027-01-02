@@ -153,6 +153,7 @@ host_units_reconcile:
       - temporal-worker-systemd
       - agent-message-relay-systemd
       - test-selector-collect-serve-systemd
+      - host-disk-evict-serve-systemd
     ordered_steps:
       # Landing and review gate units, on both schedulers: a stale one is reported and never installed (OMN-28581).
       - landing-bus-tick-pass-systemd
@@ -4075,6 +4076,38 @@ units:
     ssh_options: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
     staging_directory: .onex-agent-wake-staging
     state_directory: .onex_state/agent-wake-units
+  # The serve process of one host's disk eviction command (OMN-28939): one long-running service per pool host, restarted
+  # after RestartSec on failure. It serves the watermark overlay's row that is the machine it runs on; with no such row the
+  # run ends with exit 3 saying so. It removes nothing until that row names a records file and turns practice off.
+  host-disk-evict-serve-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    service_type: simple
+    label: onex-host-disk-evict
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 60
+      run_timeout_s: 2592000
+      run_at_load: true
+      description: at load and within 60 s of any exit
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lab_disk_watermark_effect.runtime_host_disk_evict
+    entry_file: src/omnimarket/nodes/node_lab_disk_watermark_effect/runtime_host_disk_evict.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/host-disk-evict/last-run.json
+    state_directory: .onex_state/host-disk-evict
   # The Agent Hub relay (OMN-26583): one long-running service joins the loopback Agent Hub room to the agent message topic
   # (`onex agent-message relay-agent-hub --interval`), restarted after RestartSec on failure so a broker that is down at start
   # is retried. The pilot ran as a bounded hand command that ended and left the topic quiet; this unit is the declared owner.

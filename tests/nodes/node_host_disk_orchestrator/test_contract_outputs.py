@@ -31,7 +31,15 @@ def test_result_topics_it_reads_are_declared_with_a_named_producer() -> None:
     assert isinstance(produced, list)
     assert {entry["topic"] for entry in produced} == {
         "onex.evt.omnimarket.host-disk-low-reported.v1",
-        "onex.evt.omnimarket.host-disk-evict-completed.v1",
-        "onex.evt.omnimarket.host-disk-evict-failed.v1",
     }
     assert all(entry["producer"].strip() for entry in produced)
+    # OMN-28939: the two evict results are produced by a node of this graph, which declares them as its terminals.
+    evictor = yaml.safe_load(
+        (
+            NODE_DIR.parent / "node_lab_disk_watermark_effect" / "contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    assert sorted(evictor["runtime_dispatch"]["terminal_events"].values()) == [
+        "onex.evt.omnimarket.host-disk-evict-completed.v1",
+        "onex.evt.omnimarket.host-disk-evict-failed.v1",
+    ]
