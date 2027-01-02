@@ -68,6 +68,8 @@ class ModelUnworkedRepairPlanRequest(BaseModel):
     issues: tuple[dict[str, Any], ...]
     settings: ModelUnworkedRepairSettings
     #: Tickets a CLAIM with no TERMINAL after it names.
+    #: The tickets a live CLAIM names, and as ``repo#n`` in lower case each change a live CLAIM of any starter holds
+    #: (OMN-28580).
     claimed_tickets: tuple[str, ...] = ()
     #: Every lane name the queue holds, in any state.
     queued_lanes: tuple[str, ...] = ()

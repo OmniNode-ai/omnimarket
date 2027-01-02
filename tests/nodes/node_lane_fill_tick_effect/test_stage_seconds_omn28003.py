@@ -18,6 +18,9 @@ import pytest
 
 from omnimarket.models.lane_settlement import ModelLaneSettlement, ModelOpenClaim
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
     ModelLaneRows,
@@ -74,6 +77,12 @@ class _TimedLab(_Lab):
                 )
                 for lane, (ticket, pr) in self.holders.items()
             ),
+            # A running lane that names a pull request is a second lane of it here.
+            pr_holders={
+                pr: ModelPrHolder(seconds=(lane,))
+                for lane, (_, pr) in self.holders.items()
+                if pr
+            },
         )
 
     def _settle_lanes(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement:

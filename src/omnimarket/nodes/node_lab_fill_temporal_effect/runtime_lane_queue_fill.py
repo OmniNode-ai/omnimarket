@@ -93,6 +93,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement import (
     HandlerLanePlacement,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_pr_holders import (
+    HandlerPrHolders,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
     SETTINGS_DOCUMENT as READ_FIRST_DOCUMENT,
 )
@@ -210,6 +213,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria i
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+    ModelPrHoldersRequest,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_step_admission import (
     ModelQueueStepAdmissionRequest,
@@ -454,18 +461,8 @@ class LedgerRowBatch:
 
 
 def running_holders(lanes: ModelLaneRows) -> dict[str, str]:
-    """Each ticket and pull request a running remote lane holds, with that lane, by their CLAIM rows."""
+    """Each ticket a running remote lane holds, with that lane, by their CLAIM rows."""
     return HandlerQueuePlaces().running_holders(lanes.open_claims, lanes.running)
-
-
-def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
-    """The tickets the running remote lanes hold."""
-    return frozenset(key for key in running_holders(lanes) if "#" not in key)
-
-
-def running_prs(lanes: ModelLaneRows) -> frozenset[str]:
-    """The pull requests the running remote lanes claim, as ``<repo>#<n>``."""
-    return frozenset(key for key in running_holders(lanes) if "#" in key)
 
 
 def already_met_row(
@@ -880,6 +877,8 @@ _SAVED_PATCH = re.compile(
     r"\.patch\b|\bpatch\b[^|;]{0,40}\b(?:saved|under|beside|at|on)\b|\b(?:saved|staged)\b[^|;]{0,20}\bpatch\b",
     re.IGNORECASE,
 )
+read_pr_holders = HandlerPrHolders().handle
+
 #: The layout of a kept hour; a hour kept in another layout is read again.
 _DIGEST_SHAPE = 12
 
@@ -909,6 +908,8 @@ class ModelLaneRows(NamedTuple):
     remote_claims: tuple[ModelOpenClaim, ...] = ()
     #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
     claimed_tickets: frozenset[str] = frozenset()
+    #: Who holds each pull request by a live CLAIM, whatever started its lane (``HandlerPrHolders``).
+    pr_holders: Mapping[str, ModelPrHolder] = {}
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -1321,28 +1322,36 @@ def lane_rows(
         or terminal_at[lane] < _row_time({"row_timestamp": stamp})
         for ticket in named.split(",")
     )
+    why = {lane: row["why"] for lane, row in newest_terminal.items() if row["why"]}
     remote = {
         str(row["row_lane"])
         for row in claims
         if row["raw_row"] and _may_run(row, alive_since)
     }
     return ModelLaneRows(
+        pr_holders=read_pr_holders(
+            ModelPrHoldersRequest(
+                starts=starts,
+                digests=digests,
+                ended_at=terminal_at,
+                alive_since=alive_since,
+                cache=cache,
+            )
+        ).holders,
         claimed=claimed - starts_said.unclaimed,
         running=frozenset(remote - ended),
         claim_at=claim_at,
         terminal_at=terminal_at,
-        crashed=frozenset(lane for lane, row in newest_terminal.items() if row["why"]),
-        why={lane: row["why"] for lane, row in newest_terminal.items() if row["why"]},
-        notes={
-            lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
-        },
+        crashed=frozenset(why),
+        why=why,
+        notes={lane: newest_terminal[lane]["note"] for lane in why},
         no_host=no_host,
         host_state=starts_said.host_state,
         runner_refused=runner_refused,
         open_claims=tuple(
             ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
             for lane, (at, host, run, ticket, pr) in newest_claim.items()
-            if run and not terminal_at.get(lane, at) > at
+            if run and terminal_at.get(lane, at) <= at
         ),
         remote_claims=tuple(
             ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
@@ -1462,6 +1471,18 @@ def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
     except ValueError:
         return True
     return claimed_at.replace(tzinfo=UTC) >= alive_since
+
+
+def start_guard(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    then: ResendGuard | None = None,
+) -> ResendGuard:
+    return HandlerQueuePlaces().start_guard(
+        lambda: _recent_lanes(config, queue, env, now()).pr_holders, then
+    )
 
 
 def placement_settings(queue: HandlerFloorFillWorkQueue) -> ModelLaneQueueSettings:
@@ -2237,7 +2258,13 @@ def _place(
         empty_endings=empty_endings_reader(config, env, now, queue)
         if plan.take
         else None,
-        resend=resend_reader(config, env, now) if plan.take else None,
+        resend=start_guard(
+            config,
+            queue,
+            env,
+            now,
+            resend_reader(config, env, now) if plan.take else None,
+        ),
         attempt_noted=None if look is None else look.attempt,
     )
     for each in launched.placements:
@@ -2340,8 +2367,8 @@ def _answer(
             gone_pr=reader_from_config(config["pr_state"]),
             draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=batch.refused(),
-            busy_tickets=running_tickets(lanes),
-            busy_prs=running_prs(lanes),
+            busy_tickets=running_holders(lanes),
+            pr_holders=lanes.pr_holders,
             holders=running_holders(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,

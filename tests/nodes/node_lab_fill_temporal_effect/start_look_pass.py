@@ -84,6 +84,8 @@ class Pass:
         root.mkdir(parents=True)
         self.root = root
         self.monkeypatch = monkeypatch
+        # These passes have no ledger to read: no CLAIM appears between their plan and their starts (OMN-28580).
+        monkeypatch.setattr(fill, "start_guard", lambda *_: lambda *_: None)
         self.sends: list[dict[str, Any]] = []
         self.rows: list[str] = []
         self.looks: list[Any] = []

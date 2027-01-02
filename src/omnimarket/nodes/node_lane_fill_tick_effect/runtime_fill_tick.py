@@ -55,6 +55,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
     HandlerLabAlarmDeliverRoute,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     AlreadyMet,
     ModelLaneQueueBounds,
@@ -77,6 +80,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     placement_settings,
     plan_lines,
     runner_placer,
+    start_guard,
     store_secrets,
     with_store_limits,
 )
@@ -364,20 +368,10 @@ def lane_launcher(
             empty_endings=empty_endings_reader(config, env, now, queue)
             if plan.take
             else None,
+            resend=start_guard(config, queue, env, now),
         )
 
     return launch
-
-
-def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
-    """The P0 lines waiting, for a pass that refused; a store that cannot be read is named on stderr instead."""
-    try:
-        return tuple(lane for lane in queue.pending() if queue.is_p0(lane))
-    except (
-        Exception
-    ) as exc:  # the pass is already refusing; its own refusal must still be printed
-        sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
-        return ()
 
 
 def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
@@ -749,7 +743,7 @@ def main(
             wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,
             lease_factor=budget.lease_factor,
-            read_p0=lambda: p0_waiting(queue),
+            read_p0=lambda: HandlerQueuePlaces().p0_waiting(queue),
             read_previous=lambda: previous_pass(queue),
             keep_previous=lambda mark: keep_pass(queue, mark),
             stage=stage_writer(memory, clock),

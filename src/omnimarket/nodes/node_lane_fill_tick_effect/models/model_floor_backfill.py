@@ -94,6 +94,8 @@ class ModelFloorBackfillRequest(BaseModel):
     #: Slots of the pass's room the queue did not fill.
     unfilled: int = Field(default=0, ge=0)
     #: Tickets a CLAIM with no TERMINAL after it names.
+    #: The tickets a live CLAIM names, and as ``repo#n`` in lower case each change a live CLAIM of any starter holds
+    #: (OMN-28580).
     claimed_tickets: tuple[str, ...] = ()
     #: The refusal that ended the pass after it read the count; such a pass derives nothing.
     refusal: str = ""

@@ -58,6 +58,10 @@ handler_routing:
       handler:
         name: HandlerQueuePlaces
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places
+    - operation: queue_pr_holders
+      handler:
+        name: HandlerPrHolders
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_pr_holders
     - operation: queue_refused_starts
       handler:
         name: HandlerRefusedStarts

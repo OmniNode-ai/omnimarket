@@ -107,7 +107,7 @@ class HandlerUnworkedRepairLine:
                 continue
             repo, _, number = ref.partition("#")
             lane = repair_lane_name(repo, number, head)
-            if ticket in request.claimed_tickets:
+            if {ticket, ref.lower()} & set(request.claimed_tickets):
                 skipped["claimed"] += 1
                 continue
             if lane in request.queued_lanes or ref in request.waiting_changes:

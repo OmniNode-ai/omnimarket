@@ -10,7 +10,8 @@ The plan step reopens a placed line whose lane never wrote its CLAIM, closes a l
 fill sent it), retires a line whose pull request is merged (done) or closed (refused with its reason), and leases at most
 ``room`` lines (the ceiling on running lanes less those running, never a fixed count), one per ticket. A line whose brief
 has ``second-lane-pr=<repo>#<n>`` on a line of its own accepts a change another lane wrote: it is leased by that pull
-request instead, so it waits only while a live lane claims it or a line continuing it is leased or on its way (OMN-24049).
+request instead, so it waits only while another second lane of it is live, leased or on its way (OMN-24049). A line that
+writes to a pull request waits while any lane holds that request, under any ticket (OMN-28580).
 The launch step marks each line started, places it and settles it, and keeps starting lines until the run's own deadline: a
 slot freed by a refused line takes the next leased line, and a line the deadline reaches first goes back uncounted. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
 that was started but not settled is never started again until the ledger shows, after ``settle_seconds``, that no lane
@@ -61,11 +62,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     ModelGonePr,
     first_gone,
     named_prs,
-    second_lane_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     NO_HOST,
-    RESEND_HELD,
     RESEND_REFUSED,
     ModelPlacementVerdict,
     ModelResendRuling,
@@ -82,6 +81,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     is_read_only,
     public_lab_refusals,
     read_at,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlacesRequest,
@@ -191,6 +193,8 @@ class ModelLaneQueuePlan(BaseModel):
     umbrella_tickets: tuple[str, ...] | None = None
     #: Why this pass loaded no line from the closer's list of owed lab readings, or from one entry of it (OMN-28330).
     owed_readings_unread: tuple[str, ...] = ()
+    #: Each waiting line a pull request held back: the request and the lane that holds it.
+    pr_held: Mapping[str, str] = Field(default_factory=dict)
     #: What this pass did with the changes that asked for a second reader; None when no plan pass read them.
     second_readers: ModelSecondReaderOutcome | None = None
 
@@ -777,7 +781,7 @@ def plan_tick(
     host_state: Mapping[str, tuple[datetime, str]] | None = None,
     runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
     busy_tickets: Collection[str] = (),
-    busy_prs: Collection[str] = (),
+    pr_holders: Mapping[str, ModelPrHolder] | None = None,
     holders: Mapping[str, str] | None = None,
     draft_pr: DraftPrReader | None = None,
     places: ProtocolQueuePlaces,
@@ -795,9 +799,10 @@ def plan_tick(
     not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
     verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,
-    nor a line of a ticket another pass holds or has sent and whose lane has not claimed yet. A second lane's line is
-    held by its pull request instead: by ``busy_prs``, the pull requests the running lanes' CLAIMs name, and by a line
-    continuing it that is leased or on its way. ``draft_pr`` answers
+    nor a line of a ticket another pass holds or has sent and whose lane has not claimed yet. A line that writes to a
+    pull request is also held by every live CLAIM naming it (``pr_holders``, of any starter and any ticket) and by a
+    line writing to it that is leased or on its way. A second lane's line is held by its pull request instead of its
+    ticket, and only by another second lane, live, leased or on its way. ``draft_pr`` answers
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
     until the change is ready again (OMN-27100). ``bounds.ordinary_places`` allows ordinary lines to start alongside P0
     only on independent pinned hosts. A line held by its ticket or pull request carries that reason on its row,
@@ -935,8 +940,9 @@ def plan_tick(
     holding = started_lines + _lines_in_flight(
         queue, rows, placer, every_claim, now, settle=settle, grace=grace
     )
-    owners = places.owners((*busy_tickets, *busy_prs), holders, holding)
+    owners = places.owners(busy_tickets, holders, holding, pr_holders)
     already, unsettled, malformed = [], [], []
+    pr_held: dict[str, str] = {}
     pr_merged: list[str] = []
     pr_closed: list[str] = []
     held_draft: list[str] = []
@@ -977,26 +983,27 @@ def plan_tick(
                 _told(on_refused, queue, lane, str(exc))
                 malformed.append(lane)
             continue
-        second = second_lane_prs(line.brief)
-        keys = second or (line.ticket,)
+        busy, by_pr, holder, pr = places.held(
+            owners, lane, line.ticket, line.pr, line.brief
+        )
+        if pr:
+            pr_held[lane] = f"{pr} held by {holder}"
         if not places.admit(
             queue,
             placer,
             lane,
             row,
             resumed=lane in resumed,
-            busy=not owners.keys().isdisjoint(keys),
-            by_pr=bool(second),
+            busy=busy,
+            by_pr=by_pr,
             full_reason=RUN_FULL if full else "",
-            holder=places.holder(owners, lane, keys),
+            holder=holder,
         ):
             continue
         if started is not None:
             queue.clear_started(lane, placer)
         hosts[lane] = line.host
-        places.take(
-            owners, lane, (line.ticket, *named_prs(line.pr, line.brief), *second)
-        )
+        places.take(owners, line)
     # Resumed leases use the same rank and age as freshly leased lines.
     order = places.handle(
         ModelQueuePlacesRequest(
@@ -1041,6 +1048,7 @@ def plan_tick(
         unsettled=tuple(unsettled),
         malformed=tuple(malformed),
         held_draft=tuple(held_draft),
+        pr_held=pr_held,
         pr_merged=tuple(pr_merged),
         pr_closed=tuple(pr_closed),
         p0_taken=order.p0_taken,
@@ -1211,9 +1219,9 @@ def launch_tick(
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
         if resend is not None and (ruled := resend(line, start_by)):
-            if ruled.outcome == RESEND_HELD:
+            if ruled.outcome != RESEND_REFUSED:
                 queue.release(lane, plan.placer, ruled.reason, counted=False)
-                return said(RESEND_HELD, ruled.reason)
+                return said(ruled.outcome, ruled.reason)
             if not queue.refuse(lane, plan.placer, ruled.reason):
                 return said("lost-lease")
             if on_refused:

@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+import sys
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -16,8 +17,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     NO_TICKET,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    CLAIM_HELD,
+    ModelResendRuling,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    is_read_only,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,
@@ -25,12 +36,17 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places im
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.protocols.protocol_queue_places import (
     ProtocolHoldingLine,
+    ProtocolPendingRows,
     ProtocolQueueRows,
 )
 
 #: The row's reason of a line a plan did not lease because another lane or line holds its ticket or pull request.
 HELD_TICKET = "not taken: another lane or line holds its ticket"
 HELD_PR = "not taken: a live lane or line holds its pull request"
+#: The mark of the key that a second lane of a pull request holds, and another second lane waits for.
+SECOND = "second:"
+#: A line that writes to a pull request is not started while the claims cannot be read.
+CLAIMS_UNREAD = "not started: the claims could not be read before the start"
 
 
 def held_reason(by_pr: bool, holder: str) -> str:
@@ -48,21 +64,17 @@ class HandlerQueuePlaces:
     def running_holders(
         self, claims: Iterable[ModelOpenClaim], running: Collection[str]
     ) -> dict[str, str]:
-        """Each ticket and each pull request (``<repo>#<n>``) a running remote lane's CLAIM names, with that lane.
+        """Each ticket a running remote lane's CLAIM names, with that lane; two lanes on one ticket name the first by name.
 
-        The pull requests are read from the CLAIM rows' ``pr=`` cells. Two lanes on one key name the first by name.
+        The pull requests of a CLAIM are read by ``HandlerPrHolders``, which knows what each lane does with them.
         """
         held: dict[str, str] = {}
         for claim in sorted(claims, key=lambda each: each.lane):
             if claim.lane not in running:
                 continue
-            tickets = (part.strip() for part in claim.ticket.split(","))
-            prs = (part.strip() for part in claim.pr.split(","))
-            for key in (
-                *(t for t in tickets if t not in ("", NO_TICKET) and "#" not in t),
-                *(pr.rpartition("/")[2] for pr in prs if "#" in pr),
-            ):
-                held.setdefault(key, claim.lane)
+            for ticket in (part.strip() for part in claim.ticket.split(",")):
+                if ticket not in ("", NO_TICKET) and "#" not in ticket:
+                    held.setdefault(ticket, claim.lane)
         return held
 
     def owners(
@@ -70,11 +82,13 @@ class HandlerQueuePlaces:
         busy: Iterable[str],
         holders: Mapping[str, str] | None,
         holding: Iterable[ProtocolHoldingLine],
+        pr_holders: Mapping[str, ModelPrHolder] | None = None,
     ) -> dict[str, list[str]]:
         """The tickets and pull requests that are held, each with the lanes that hold it.
 
-        ``busy`` are those the running lanes hold, named by ``holders``; ``holding`` are the lines in flight, each
-        holding its ticket and the pull requests it names. A busy key with no holder given stays held and names none.
+        ``busy`` are the tickets the running lanes hold, named by ``holders``; a busy ticket with no holder given stays
+        held and names none. ``pr_holders`` are the live CLAIMs on pull requests, and ``holding`` the lines in flight.
+        A pull request's own key holds a line that writes to it; its ``SECOND`` key holds another second lane.
         """
         named = holders or {}
         owners = {
@@ -82,18 +96,52 @@ class HandlerQueuePlaces:
             for key in busy
             if key not in ("", NO_TICKET)
         }
+        for pr, holder in (pr_holders or {}).items():
+            for key, lanes in (
+                (pr, (*holder.writers, *holder.seconds)),
+                (SECOND + pr, (*holder.seconds, *holder.readers)),
+            ):
+                if lanes:
+                    owners.setdefault(key, []).extend(lanes)
         for line in holding:
-            keys = (line.ticket, *named_prs(line.pr, line.brief))
-            self.take(owners, line.lane, keys)
+            self.take(owners, line)
         return owners
 
-    def take(
-        self, owners: dict[str, list[str]], lane: str, keys: Iterable[str]
-    ) -> None:
-        """``lane`` holds ``keys`` from here on."""
-        for key in keys:
+    def take(self, owners: dict[str, list[str]], line: ProtocolHoldingLine) -> None:
+        """``line``'s lane holds its ticket, the pull requests it writes to and those it is the second lane of."""
+        second = tuple(pr.lower() for pr in second_lane_prs(line.brief))
+        written = tuple(pr.lower() for pr in self.written(line.pr, line.brief))
+        keys = (
+            line.ticket,
+            *written,
+            *(() if is_read_only(line.brief) else second),
+            *(SECOND + pr for pr in second),
+        )
+        for key in dict.fromkeys(keys):
             if key not in ("", NO_TICKET):
-                owners.setdefault(key, []).append(lane)
+                owners.setdefault(key, []).append(line.lane)
+
+    def held(
+        self,
+        owners: Mapping[str, list[str]],
+        lane: str,
+        ticket: str,
+        pr_cell: str,
+        brief: str,
+    ) -> tuple[bool, bool, str, str]:
+        """Whether the line must wait, whether a pull request is why, which other lane holds it, and that request.
+
+        A line that writes is held by any writer of its pull request and by its ticket. A second lane's line is held by
+        another second lane only, so it starts beside the author. A lane's own CLAIM never holds its pull request.
+        """
+        second = second_lane_prs(brief)
+        for pr in second or self.written(pr_cell, brief):
+            key = (SECOND if second else "") + pr.lower()
+            if other := self.holder(owners, lane, (key,)):
+                return True, True, other, pr
+        if second or ticket not in owners:
+            return False, bool(second), "", ""
+        return True, False, self.holder(owners, lane, (ticket,)), ""
 
     def holder(
         self, owners: Mapping[str, list[str]], lane: str, keys: Iterable[str]
@@ -102,6 +150,53 @@ class HandlerQueuePlaces:
         return next(
             (o for key in sorted(keys) for o in owners.get(key, ()) if o != lane), ""
         )
+
+    def start_guard(
+        self,
+        read_holders: Callable[[], Mapping[str, ModelPrHolder]],
+        then: Callable[[Any, datetime], ModelResendRuling | None] | None = None,
+    ) -> Callable[[ProtocolHoldingLine, datetime], ModelResendRuling | None]:
+        """What is asked of a line before its start: a CLAIM may have appeared since the plan.
+
+        A line nobody holds is then asked ``then``, when one is given."""
+
+        def claimed(line: ProtocolHoldingLine) -> str:
+            if not self.written(line.pr, line.brief) and not second_lane_prs(
+                line.brief
+            ):
+                return ""
+            try:
+                holders = read_holders()
+            except Exception as exc:  # whatever stopped the read, the line waits
+                return f"{CLAIMS_UNREAD}: {type(exc).__name__}: {exc}"[:300]
+            owners = self.owners((), None, (), holders)
+            busy, _, other, pr = self.held(
+                owners, line.lane, NO_TICKET, line.pr, line.brief
+            )
+            return f"{held_reason(True, other)} on {pr}" if busy else ""
+
+        def guard(
+            line: ProtocolHoldingLine, start_by: datetime
+        ) -> ModelResendRuling | None:
+            if why := claimed(line):
+                return ModelResendRuling(outcome=CLAIM_HELD, reason=why)
+            return then(line, start_by) if then else None
+
+        return guard
+
+    def written(self, pr_cell: str, brief: str) -> tuple[str, ...]:
+        """The pull requests a line's lane would write to; a read-only line writes to none."""
+        return () if is_read_only(brief) else named_prs(pr_cell, brief)
+
+    def p0_waiting(self, queue: ProtocolPendingRows) -> tuple[str, ...]:
+        """The P0 lines waiting, for a pass that refused; a store that cannot be read is named on stderr instead."""
+        try:
+            return tuple(lane for lane in queue.pending() if queue.is_p0(lane))
+        except (
+            Exception
+        ) as exc:  # the pass is already refusing; its own refusal must still be printed
+            sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
+            return ()
 
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces:
         take = tuple(lane for lane in request.waiting if lane in request.hosts)
@@ -191,12 +286,14 @@ class HandlerQueuePlaces:
         if until and datetime.fromisoformat(str(until)) > now:
             return said or f"not taken: another run holds its lease until {until}"
         document = queue.document(lane) or ""
-        # A lane line writes its line breaks as a literal ``\\n`` between tab cells; its second cell is the ticket.
-        second = second_lane_prs(document.replace("\\n", "\n").replace("\t", "\n"))
-        keys = second or document.split("\t")[1:2]
+        # A lane line writes its line breaks as a literal ``\\n`` between tab cells.
+        cells = [*document.split("\t"), "", "", "", "", "", ""]
+        brief = cells[5].replace("\\n", "\n")
+        second = second_lane_prs(brief)
         # A line another lane holds says so, and names it, whether or not the run also filled.
-        if holder := self.holder(owners or {}, lane, keys):
-            return held_reason(bool(second), holder)
+        _, by_pr, holder, _ = self.held(owners or {}, lane, cells[1], cells[4], brief)
+        if holder:
+            return held_reason(by_pr, holder)
         if full:
             return f"not taken: no room left (room {room})"
         return f"{HELD_PR if second else HELD_TICKET}, or took its lease"

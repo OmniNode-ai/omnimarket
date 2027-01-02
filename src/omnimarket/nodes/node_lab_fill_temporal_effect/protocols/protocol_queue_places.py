@@ -8,6 +8,9 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,
     ModelQueuePlacesRequest,
@@ -48,6 +51,26 @@ class ProtocolQueueRows(Protocol):
     ) -> bool: ...
 
 
+class ProtocolPendingRows(Protocol):
+    def pending(self) -> Collection[str]: ...
+
+    def is_p0(self, item: str) -> bool: ...
+
+
+class ProtocolQueueLine(Protocol):
+    @property
+    def lane(self) -> str: ...
+
+    @property
+    def ticket(self) -> str: ...
+
+    @property
+    def pr(self) -> str: ...
+
+    @property
+    def brief(self) -> str: ...
+
+
 class ProtocolQueuePlaces(Protocol):
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
 
@@ -56,15 +79,19 @@ class ProtocolQueuePlaces(Protocol):
         busy: Iterable[str],
         holders: Mapping[str, str] | None,
         holding: Iterable[ProtocolHoldingLine],
+        pr_holders: Mapping[str, ModelPrHolder] | None = None,
     ) -> dict[str, list[str]]: ...
 
-    def take(
-        self, owners: dict[str, list[str]], lane: str, keys: Iterable[str]
-    ) -> None: ...
+    def take(self, owners: dict[str, list[str]], line: ProtocolHoldingLine) -> None: ...
 
-    def holder(
-        self, owners: Mapping[str, list[str]], lane: str, keys: Iterable[str]
-    ) -> str: ...
+    def held(
+        self,
+        owners: Mapping[str, list[str]],
+        lane: str,
+        ticket: str,
+        pr_cell: str,
+        brief: str,
+    ) -> tuple[bool, bool, str, str]: ...
 
     def admit(
         self,

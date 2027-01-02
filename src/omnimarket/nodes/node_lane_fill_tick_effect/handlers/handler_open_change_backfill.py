@@ -4,7 +4,7 @@
 
 The floor backfill reads tickets only, so a red or conflicting pull request with no worker gave no line and the queue ran
 empty while such changes stayed open. This reads the pull request watcher's records and answers which changes need a
-line, delegation and customer work first. A change has a worker when a live CLAIM names its ticket or a waiting line
+line, delegation and customer work first. A change has a worker when a live CLAIM names it or its ticket or a waiting line
 names it or its ticket; a line already stored for the same head is not stored again. A cancelled check is no failure,
 and a draft or a change the watcher reads as held waits on something a worker cannot fix.
 """
@@ -72,7 +72,7 @@ class HandlerOpenChangeBackfill:
             repo, _, number = ref.partition("#")
             head = str(facts.get("head_sha") or "")
             lane = repair_lane_name(repo, number, head)
-            if ticket in claimed:
+            if ticket in claimed or ref.lower() in claimed:
                 skipped["claimed"] += 1
                 continue
             if lane in queued or ref in waiting_changes or ticket in waiting_tickets:
