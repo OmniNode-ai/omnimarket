@@ -52,6 +52,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import 
     ModelEffectsGroupReading,
     ModelEscalationBrief,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_firing_alerts import (
+    ModelAlertRulesReading,
+    ModelAlertRulesRequest,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift import (
     ModelHouseRoute,
     ModelLadderRung,
@@ -74,6 +78,16 @@ class RolloutPodsUnreadableError(Exception):
 class ProtocolRolloutPodReader(Protocol):
     def read_pods(self, kubectl_command: Sequence[str], timeout: float) -> str:
         """``kubectl get pods --all-namespaces -o json``, or raise RolloutPodsUnreadableError."""
+        ...
+
+
+class AlertRulesUnreadableError(Exception):
+    """The Prometheus alerting rules could not be read; the message names the cause."""
+
+
+class ProtocolAlertRuleReader(Protocol):
+    def handle(self, request: ModelAlertRulesRequest) -> ModelAlertRulesReading:
+        """Every alerting rule with its firing series, or raise AlertRulesUnreadableError."""
         ...
 
 
@@ -592,6 +606,7 @@ class ProtocolRunRecordReader(Protocol):
 
 
 __all__ = [
+    "AlertRulesUnreadableError",
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
@@ -617,6 +632,7 @@ __all__ = [
     "PodsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
+    "ProtocolAlertRuleReader",
     "ProtocolCanaryRunSource",
     "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",

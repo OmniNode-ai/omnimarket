@@ -724,6 +724,29 @@ def test_kubernetes_restarts_past_the_declared_bound_are_named_and_equal_is_not(
     assert "past its declared bound of 0" in result.alarms[1]
 
 
+def test_kubernetes_a_bound_of_zero_names_the_first_restart_after_a_clean_exit() -> (
+    None
+):
+    """A runtime stopped by its liveness probe can end Completed: a bound of 0 names it at restart one."""
+    settings = _kube_settings()
+    assert settings.kubernetes is not None
+    cluster = settings.kubernetes.model_copy(
+        update={
+            "namespaces": (ModelPodRestartNamespace(namespace="ns-a", restart_bound=0),)
+        }
+    )
+    pods = InMemoryPodRestartReader()
+    pods.pods = {"ns-a": (_pod(restarts=1, reason="Completed"),)}
+    rig = _Rig(settings=settings.model_copy(update={"kubernetes": cluster}), pods=pods)
+    rig.healthy()
+
+    result = rig.handler.handle(_command())
+
+    assert result.outcome is EnumContainerRestartsOutcome.ALARM
+    assert "has restarted 1 times, past its declared bound of 0" in result.alarms[0]
+    assert len(rig.channel.posts) == 1
+
+
 def test_kubernetes_an_unreadable_namespace_is_indeterminate_never_healthy() -> None:
     rig = _KubeRig()
     rig.pods.unreadable["ns-a"] = "kubectl get pods -n ns-a exited 1: forbidden"
