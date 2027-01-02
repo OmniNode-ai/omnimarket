@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26962
 title: The lab fill runs as a Temporal workflow on the lab Temporal server
-summary: 'node_lab_fill_temporal_effect: a Temporal workflow whose plan and launch steps are activities (the lab-fill tick in plan mode, then the tick entry), a schedule that declares an execution timeout, activities that declare schedule-to-start and start-to-close timeouts, and a lab-fill queue the lab Temporal worker serves. The AC1 change delivered AC1; the placement ack-loop change delivered AC4; the queue-retire change delivered AC5; the ordinary-place change delivers AC6 only.'
+summary: 'node_lab_fill_temporal_effect: a Temporal workflow whose plan and launch steps are activities (the lab-fill tick in plan mode, then the tick entry), a schedule that declares an execution timeout, activities that declare schedule-to-start and start-to-close timeouts, and a lab-fill queue the lab Temporal worker serves. The AC1 change delivered AC1; the placement ack-loop change delivered AC4; the queue-retire change delivered AC5; the ordinary-place change delivered AC6; the late-writer change delivers AC7 only.'
 is_seam_ticket: false
 context:
   ac_binding_provenance:
@@ -22,7 +22,7 @@ context:
       proposed_by: lane=q-queueage26962-0450
       accepted_by: lane=q-rd9472-0635
       accepted_at: '2026-12-28T11:36:44Z'
-delivers: ["AC6"]
+delivers: ["AC7"]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -41,6 +41,8 @@ requirements:
     statement: 'AC5: isolated: a queue-retire verb of the lane queue closes one named stored line with a required reason naming what replaced it, and refuses a name that is not stored or a line a lane holds claimed -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_retire_one_omn26962.py -q fails at the merge base and passes on the change.'
   - id: AC6
     statement: 'AC6: isolated: an ordinary line is not passed over for ever: with a stored count of ordinary places a run places the oldest free ordinary line although P0 lines wait, and each line a run does not take because its ticket or change is held carries that reason -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q fails at the merge base and passes on the change'
+  - id: AC7
+    statement: 'AC7: isolated: a hosted run of the start-look changes-nothing tests does not fail because something still writes into the pass folder when the next pass starts -- falsifier: uv run pytest tests/nodes -q -k ''start_look and late_writer'' fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The lab fill workflow tests pass at the pushed head.
@@ -246,3 +248,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/lane_queue.py?ref=$(git rev-parse HEAD)" -H "Accept:application/vnd.github.raw" | grep -F "bounds.ordinary_places" > /dev/null'
+- id: dod-omn26962-ac7-late-writer
+  description: 'AC7: a look of one test pass that is still running when the next pass is made on the same folder is ended before the folder is removed; the planted late writer gets FileExistsError without that. Test-only change: the handler still never waits for a look.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_parity.py -q --no-cov -p no:randomly -k late_writer
+    cwd: .
