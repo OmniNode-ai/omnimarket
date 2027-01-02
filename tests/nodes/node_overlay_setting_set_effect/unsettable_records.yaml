@@ -447,9 +447,6 @@ records:
   - record: node_join_refusal_effect
     read_by: nodes/node_join_refusal_effect/overlay.py
     decides: no-row-yet
-  - record: node_lab_alarm_deliver_effect
-    read_by: nodes/node_lab_alarm_deliver_effect/overlay.py
-    decides: no-row-yet
   - record: node_lab_check_run_effect
     read_by: nodes/node_lab_check_run_effect/overlay.py
     decides: no-row-yet

@@ -76,6 +76,15 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-18925: the graphics card watch reads the lab alarm delivery overlay from a node that consumes a topic, so the store
+  # must be able to hold it. The loader does not list it, and the first record is set as the whole ``document``.
+  - overlay_id: node_lab_alarm_deliver_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_alarm_deliver_effect.overlay:ModelDeliveryOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28581: the hosts the registry unit sweep may install on. With no record it installs nothing anywhere.
   - overlay_id: host_units_reach
     loader_asserted: false
