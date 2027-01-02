@@ -470,17 +470,19 @@ def tree_bytes(path: Path, spent: Callable[[], bool] | None = None) -> int:
 def _held_names(root: Path, refs: ProcessReferences) -> set[str]:
     """The first path component under ``root`` that any live process names."""
     names: set[str] = set()
-    for directory in refs.directories:
-        with contextlib.suppress(ValueError):
-            relative = directory.relative_to(root)
-            if relative.parts:
-                names.add(relative.parts[0])
-    pattern = re.compile(re.escape(str(root)) + NAME_AFTER_ROOT)
-    for blob in refs.blobs:
-        for token in pattern.findall(blob):
-            for candidate in (token, *LIST_MARKS.split(token)):
-                names.add(candidate)
-                names.add(candidate.split()[0] if candidate.split() else candidate)
+    # A working directory is named by its real path, so a symlinked root is compared both ways (OMN-28934).
+    for spelled in {root, root.resolve()}:
+        for directory in refs.directories:
+            with contextlib.suppress(ValueError):
+                relative = directory.relative_to(spelled)
+                if relative.parts:
+                    names.add(relative.parts[0])
+        pattern = re.compile(re.escape(str(spelled)) + NAME_AFTER_ROOT)
+        for blob in refs.blobs:
+            for token in pattern.findall(blob):
+                for candidate in (token, *LIST_MARKS.split(token)):
+                    names.add(candidate)
+                    names.add(candidate.split()[0] if candidate.split() else candidate)
     return names
 
 

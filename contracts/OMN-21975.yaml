@@ -5,6 +5,8 @@ summary: A pure compute node reads a pinned ledger prefix at a boundary instant 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+  - AC3
 requirements:
   - id: req-omn21975-ground-truth
     statement: The compaction measurement derives its must-survive set from the ledger with no hand labels, and the derived set is a strict, audited selection.
@@ -54,6 +56,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_compaction_ground_truth_compute -q --no-cov --tb=line -k "superseded_not_in_force or amendment_composes or correction_closure"
+        cwd: .
+  - id: dod-omn21975-ac3-state-corrections
+    description: AC3 for the kinds other than rulings and consents. A CORRECTION of an open claim, hold, open ask, sent promise or unacknowledged message is carried in that item, with its stamp in the required spans, from the shared work-ledger reducer's corrected_by links.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_compaction_ground_truth_compute/test_ground_truth.py -q --no-cov --tb=line -k correction_closure_state_kinds
         cwd: .
   - id: dod-omn21975-ac4
     description: AC4 derives the same boundary twice and expects equal sets and equal hashes, and a different hash for a different boundary or a changed row.

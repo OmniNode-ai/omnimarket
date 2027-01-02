@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2027 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28937
+title: "The disk decision keeps a large folder with no owner, fails the pass and alarms"
+summary: >-
+  A work or job folder (worktrees, lab_run) that no job name or run id owns is not a target of the disk decision.
+  At or over the policy's large_folder_bytes it raises an alarm with host, path, size and age, and its pass and run
+  read failed. The mark is a required setting of the fill policy. AC2, the lab-host reading, stays open.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28937-unowned-large-folder
+    statement: A large folder with no owner is reported, never removed in silence.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: isolated: a large folder with no owner class fails the pass and raises an alarm -- falsifier: pytest
+          with a planted unowned folder ends green
+evidence_requirements:
+  - kind: tests
+    description: Run the planted unowned folder tests.
+    command: uv run --frozen pytest tests/nodes/node_host_disk_orchestrator/test_unowned_large_folder_omn28937.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28937-unowned-large-folder
+    description: >-
+      A planted large folder with no owner raises an alarm with its path, size and age, fails the pass and is not a
+      target; owned, kept, claimed and smaller folders raise none.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_disk_orchestrator -q --no-cov -n 0 -p no:randomly -k unowned_large_folder
+        cwd: .
+  - id: dod-omn28937-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's disk
+      decision carries the unowned folder rule.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_disk_decision_compute/handlers/handler_host_disk_decision.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _unowned_folders(' > /dev/null"
+        cwd: .
+  - id: dod-omn28937-integration-proof
+    description: Run the disk test folders at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28937 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_disk_orchestrator tests/nodes/node_host_disk_decision_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

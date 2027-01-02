@@ -51,6 +51,15 @@ CASES = [
 SERVICE_MANAGERS = ("launchctl", "systemctl")
 
 
+@pytest.fixture(autouse=True)
+def mac_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of the launchd job, and the unit they use also declares a Linux timer (OMN-26662)."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 def contract() -> dict[str, Any]:
     document: dict[str, Any] = yaml.safe_load(
         (NODE_DIR / "contract.yaml").read_text(encoding="utf-8")
