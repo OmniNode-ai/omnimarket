@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-28810
+title: "Check and repair bare mirror connectivity during hourly host reconciliation"
+summary: >-
+  The host reconciler takes the runner's ensure lock for each bare mirror,
+  refetches objects when needed in repair mode and checks connectivity again
+  before reporting a repair. The live host readback is separate.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28810-mirror-connectivity
+    statement: "Check and repair each bare mirror under the same lock as the runner."
+    acceptance:
+      - id: AC2
+        statement: "AC2: isolated: the host reconcile node checks the connectivity of each bare lab mirror under the lab-run ensure lock and repairs a missing object without a depth fetch -- falsifier: `uv run pytest tests/unit/nodes/node_host_reconcile_effect/test_lab_mirror_connectivity.py -q` fails before the change and passes after"
+evidence_requirements:
+  - kind: tests
+    description: "Exercise the hourly handler against isolated bare repositories with real missing objects."
+    command: uv run pytest tests/unit/nodes/node_host_reconcile_effect/test_lab_mirror_connectivity.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28810-mirror-connectivity
+    description: "Verify lock ownership, object recovery, preserved refs and refusal when readback still fails."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_host_reconcile_effect/test_lab_mirror_connectivity.py -q
+        cwd: .
+  - id: dod-omn28810-integration-proof
+    description: "Run the mirror and host reconciliation cases at the pushed revision on a lab worker."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28810 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_reconcile_effect/test_lab_mirror_connectivity.py tests/test_host_reconcile_effect.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
