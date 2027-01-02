@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from omnimarket.models.lane_settlement import ModelOpenClaim
+from omnimarket.models.model_lane_queue_unplaced import ModelLaneQueueUnplaced
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
     second_lane_prs,
@@ -21,9 +22,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_unplaced import (
-    ModelLaneQueueUnplaced,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,

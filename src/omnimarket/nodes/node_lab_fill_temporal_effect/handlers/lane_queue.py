@@ -41,6 +41,7 @@ from omnimarket.handlers.rsd_version import (
     decide_rsd_version,
     load_rsd_settings,
 )
+from omnimarket.models.model_lane_queue_unplaced import ModelLaneQueueUnplaced
 from omnimarket.models.rsd_version.model_rsd_version import (
     ModelRsdSettings,
     ModelRsdVersionRequest,
@@ -83,9 +84,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     is_read_only,
     public_lab_refusals,
     read_at,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_unplaced import (
-    ModelLaneQueueUnplaced,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlacesRequest,

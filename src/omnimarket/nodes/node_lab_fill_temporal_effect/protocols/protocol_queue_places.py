@@ -8,9 +8,7 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
-from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_unplaced import (
-    ModelLaneQueueUnplaced,
-)
+from omnimarket.models.model_lane_queue_unplaced import ModelLaneQueueUnplaced
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,
     ModelQueuePlacesRequest,
