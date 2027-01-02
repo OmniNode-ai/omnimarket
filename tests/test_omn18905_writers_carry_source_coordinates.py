@@ -33,9 +33,20 @@ import json
 import pickle
 from pathlib import Path
 from typing import Any, ClassVar
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 import yaml
+from aiokafka.structs import TopicPartition
+from omnibase_core.models.contracts.subcontracts.model_db_table_declaration import (
+    ModelDbTableDeclaration,
+)
+from omnibase_infra.event_bus import event_bus_kafka as event_bus_kafka_module
+from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
+from omnibase_infra.runtime.auto_wiring import handler_wiring
+from omnibase_infra.topology import load_topology_profile
 from pydantic import ValidationError
 
 from omnimarket.handlers.handler_projection_runtime_writer import (
@@ -601,3 +612,167 @@ def test_partition_missing_delivery_context_no_source_reads_a_coordinate_uncondi
         "read it through ModelProjectionRequest.require_delivery_context instead: "
         f"{offenders}"
     )
+
+
+# OMN-26355: the delivery-less dispatch through the real runtime chain.
+# omnibase_infra's projection dispatch callback is wired to the savings writer and
+# fed from the Kafka bus consume loop, so what reaches the writer and what happens
+# to the offset are observed where production decides them. Only the broker, the
+# database adapter and the dead-letter publish are stood in for.
+
+_TOPIC = "onex.evt.omnibase-infra.savings-estimated.v1"
+_GROUP = "omn26355.savings.consume"
+_OFFSET = 300
+
+
+class _ObservedWriter(SavingsProjectionWriter):
+    """The real savings writer, recording what reached it and how it ended."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests: list[dict[str, Any]] = []
+        self.errors: list[BaseException] = []
+
+    def handle(self, request: dict[str, Any]) -> dict[str, Any]:
+        self.requests.append(dict(request))
+        try:
+            return super().handle(request)
+        except Exception as exc:
+            self.errors.append(exc)
+            raise
+
+
+class _OneRecordPerFetch:
+    """A consumer that hands out the same offset once per fetch, as after a seek."""
+
+    def __init__(self, deliveries: int) -> None:
+        record = MagicMock(
+            topic=_TOPIC,
+            partition=0,
+            offset=_OFFSET,
+            timestamp=0,
+            key=None,
+            headers=[],
+            value=b"{}",
+        )
+        self._records = [record] * deliveries
+        self.seek_calls: list[tuple[TopicPartition, int]] = []
+        self.on_drained: Any = None
+
+    async def getmany(self, *_: Any, **__: Any) -> dict[TopicPartition, list[Any]]:
+        if not self._records:
+            self.on_drained()
+            return {}
+        return {TopicPartition(_TOPIC, 0): [self._records.pop()]}
+
+    def assignment(self) -> set[TopicPartition]:
+        return set()
+
+    def seek(self, partition: TopicPartition, offset: int) -> None:
+        self.seek_calls.append((partition, offset))
+
+    async def stop(self) -> None:
+        return None
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, writer: _ObservedWriter) -> Any:
+    topology = load_topology_profile("local")
+    for database in topology.databases.values():
+        for binding in database.bindings.values():
+            monkeypatch.setenv(binding.dsn_env, "postgresql://fixture")
+    contract = yaml.safe_load(SAVINGS_CONTRACT.read_text())
+    target = handler_wiring._resolve_projection_database_target(
+        tuple(
+            ModelDbTableDeclaration(**table) for table in contract["db_io"]["db_tables"]
+        ),
+        topology,
+    )
+    monkeypatch.setattr(
+        handler_wiring, "_build_projection_db_adapter", lambda *_: MagicMock()
+    )
+    return handler_wiring._make_projection_dispatch_callback(writer, target, (_TOPIC,))
+
+
+async def _consume(
+    callback: Any, *, deliveries: int, config: ModelKafkaEventBusConfig
+) -> tuple[_OneRecordPerFetch, list[dict[str, Any]]]:
+    envelope = MagicMock()
+    envelope.topic = _TOPIC
+    envelope.payload = {"event_id": "omn26355"}
+    envelope.correlation_id = "omn26355-delivery-less"
+    envelope.headers.retry_count = 0
+    envelope.headers.max_retries = 5
+    dead_letters: list[dict[str, Any]] = []
+
+    async def delivery_less(_message: Any) -> None:
+        # No ``delivery=``: the shape a dispatch with no delivery context has.
+        await callback(envelope)
+
+    async def record_dead_letter(**kwargs: Any) -> bool:
+        dead_letters.append(kwargs)
+        return True
+
+    producer = AsyncMock()
+    with patch.object(
+        event_bus_kafka_module, "AIOKafkaProducer", return_value=producer
+    ):
+        bus = EventBusKafka(config=config)
+        await bus.start()
+        consumer = _OneRecordPerFetch(deliveries)
+        consumer.on_drained = lambda: setattr(bus, "_shutdown", True)
+        bus._group_consumers[(_TOPIC, _GROUP)] = consumer
+        bus._subscribers[_TOPIC] = [(_GROUP, "sub-1", delivery_less)]
+        with (
+            patch.object(bus, "_kafka_msg_to_model", return_value=envelope),
+            patch.object(bus, "_publish_to_dlq", side_effect=record_dead_letter),
+            patch.object(
+                event_bus_kafka_module, "DLQ_UNPERSISTED_REWIND_BACKOFF_SECONDS", 0.0
+            ),
+        ):
+            await bus._consume_loop(_TOPIC, _GROUP, uuid4())
+        await bus.close()
+    return consumer, dead_letters
+
+
+@pytest.mark.asyncio
+async def test_partition_missing_delivery_context_incident_runtime_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = _ObservedWriter()
+    callback = _wire(monkeypatch, writer)
+
+    await _consume(
+        callback,
+        deliveries=1,
+        config=ModelKafkaEventBusConfig(bootstrap_servers="localhost:9092"),
+    )
+
+    assert len(writer.requests) == 1
+    assert "_partition" not in writer.requests[0]
+    assert "_offset" not in writer.requests[0]
+    assert [type(error) for error in writer.errors] == [
+        ProjectionDeliveryContextMissingError
+    ]
+
+
+@pytest.mark.asyncio
+async def test_partition_missing_delivery_context_redelivery_is_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = _ObservedWriter()
+    callback = _wire(monkeypatch, writer)
+    config = ModelKafkaEventBusConfig(bootstrap_servers="localhost:9092")
+    bound = config.projection_withhold_max_redeliveries
+
+    consumer, dead_letters = await _consume(
+        callback, deliveries=bound + 1, config=config
+    )
+
+    assert len(writer.errors) == bound + 1
+    assert all(
+        isinstance(error, ProjectionDeliveryContextMissingError)
+        for error in writer.errors
+    )
+    assert consumer.seek_calls == [(TopicPartition(_TOPIC, 0), _OFFSET)] * bound
+    assert len(dead_letters) == 1
+    assert "_partition" in str(dead_letters[0]["validation_detail"])

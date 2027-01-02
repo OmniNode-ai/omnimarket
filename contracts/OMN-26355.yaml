@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26355
 title: "A projection writer dispatched with no delivery context ends in a typed outcome naming the missing delivery context instead of KeyError _partition"
 summary: RuntimeProjectionWriter.handle and SavingsProjectionWriter.handle read the delivery coordinates through ModelProjectionRequest and, when a dispatch carries no _partition or no _offset, raise ProjectionDeliveryContextMissingError naming the missing keys instead of a bare KeyError. The coordinates are never defaulted to 0. The consume boundary treats the typed error as a write-path failure, so the offset withhold stays bounded by the existing redelivery cap.
+delivers: ["AC1", "AC4", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -44,12 +45,12 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn26355-ac1
-    description: "The delivery-less dispatch was reproduced on a lab host at omnimarket dev 0935d157dd: SavingsProjectionWriter().handle with the dict omnibase_infra builds when its delivery is None raised KeyError '_partition' at handler_runtime_writer.py line 44. The command, host and UTC read time are in the PR body section Measured reproduction; the incident test below replays the same dict against the fix."
+    description: "A delivery-less dispatch reaches SavingsProjectionWriter through omnibase_infra's projection dispatch callback and ends in ProjectionDeliveryContextMissingError. The lab measurement, with the pre-fix KeyError, is in the PR body section Measured reproduction."
     source: manual
     binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/test_omn18905_writers_carry_source_coordinates.py -q --no-cov -k partition_missing_delivery_context_incident
+        check_value: uv run pytest tests/test_omn18905_writers_carry_source_coordinates.py -q --no-cov -k partition_missing_delivery_context_incident_runtime_callback
         cwd: .
   - id: dod-omn26355-ac2
     description: "Both writers refuse a request with no _partition or no _offset with ProjectionDeliveryContextMissingError naming the missing keys; the focused tests failed with KeyError at origin/dev and pass on the branch."
@@ -68,12 +69,12 @@ dod_evidence:
         check_value: uv run pytest tests/test_omn18905_writers_carry_source_coordinates.py -q --no-cov -k partition_missing_delivery_context_incident
         cwd: .
   - id: dod-omn26355-ac4
-    description: "The redelivery bound for a delivery ending in the typed error was read from omnibase_infra at origin/dev and measured on a lab host; the result is in the PR body section Measured redelivery bound. The typed error is not a validation, key or type error, so the consume boundary treats it as a write-path failure bounded by projection_withhold_max_redeliveries."
+    description: "A delivery ending in the typed error is rewound projection_withhold_max_redeliveries times and dead-lettered on the next refusal, through the Kafka bus consume loop. The real-broker measurement is in the PR body section Measured redelivery bound."
     source: manual
     binds_ac: [AC4]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/test_omn18905_writers_carry_source_coordinates.py -q --no-cov -k partition_missing_delivery_context_error_is_not_a_content_or_wiring_type
+        check_value: uv run pytest tests/test_omn18905_writers_carry_source_coordinates.py -q --no-cov -k partition_missing_delivery_context_redelivery_is_bounded
         cwd: .
   - id: dod-omn26355-ac5
     description: "The branch changes only src/omnimarket/handlers, src/omnimarket/models, src/omnimarket/nodes/node_projection_savings, tests and this contract."
