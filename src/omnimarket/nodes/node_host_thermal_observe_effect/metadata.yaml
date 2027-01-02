@@ -3,7 +3,7 @@
 name: node_host_thermal_observe_effect
 version: 0.1.0
 description: >
-  Reads the CPU package and DIMM temperature, load, CPU busy and iowait, memory, swap, GPU and fans of the host it runs on and appends one reading to that host's own series; reports temperature by load bucket and by hour.
+  Reads the CPU package and DIMM temperature, load, CPU busy and iowait, memory, swap, GPU and fans of the host it runs on and appends one reading to that host's own series; reports temperature by load bucket and by hour. A second reading names who wrote to the host's disks since the one before.
 omnibase_core_compat: '>=0.47.31,<0.48.0'
 entry_points:
   onex.nodes:

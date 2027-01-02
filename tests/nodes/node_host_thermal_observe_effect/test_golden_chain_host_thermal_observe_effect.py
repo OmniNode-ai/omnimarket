@@ -27,7 +27,10 @@ def test_golden_chain_host_thermal_observe_effect(tmp_path: Path) -> None:
     assert contract["terminal_event"] == "onex.evt.omnimarket.host-thermal-observed.v1"
     routing = contract["handler_routing"]
     assert routing["routing_strategy"] == "operation_match"
-    assert [entry["operation"] for entry in routing["handlers"]] == ["observe"]
+    assert [entry["operation"] for entry in routing["handlers"]] == [
+        "observe",
+        "observe_disk_writers",
+    ]
     entry = routing["handlers"][0]
     handler_type = getattr(
         importlib.import_module(entry["handler"]["module"]), entry["handler"]["name"]
