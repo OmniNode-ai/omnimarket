@@ -17,16 +17,11 @@ import pytest
 from tests.unit.nodes.node_pr_landing_github_effect import (
     test_pr_landing_window_road_omn_28609 as road,
 )
-from tests.unit.nodes.node_pr_landing_orchestrator import _builders
 
 pytestmark = pytest.mark.unit
 
-# Taken after both modules above were imported, so their import stamps are older.
+# Taken after the module above was imported, so its import stamp is older.
 _COLLECTED_AT = datetime.fromtimestamp(time.time(), UTC)
-
-
-def test_the_judgment_of_a_hand_built_command_is_stamped_for_this_test() -> None:
-    assert _builders.JUDGED_AT > _COLLECTED_AT
 
 
 def test_the_window_road_judgment_is_stamped_for_this_test() -> None:

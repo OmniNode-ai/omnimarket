@@ -27,7 +27,6 @@ from uuid import UUID
 from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.handlers.routing.claude_api_credits import (
     CreditsReader,
-    claude_backend_first,
     load_claude_api_credits,
 )
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
@@ -52,6 +51,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.protocol_delegation_event_bus import (
     ProtocolDelegationEventBus,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_claude_backend_first import (
+    claude_backend_first,
 )
 
 logger = logging.getLogger(__name__)
