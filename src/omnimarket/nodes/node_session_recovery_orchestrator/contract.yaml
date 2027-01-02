@@ -41,6 +41,12 @@ handler_routing:
         module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_commitment_promises
       input_model: omnimarket.nodes.node_session_recovery_orchestrator.models.ModelCommitmentPromisesRequest
       output_model: omnimarket.nodes.node_session_recovery_orchestrator.models.ModelCommitmentPromisesResult
+    - operation: read_operator_captures
+      handler:
+        name: HandlerLedgerCaptureReader
+        module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_capture_reader
+      input_model: omnimarket.models.operator_capture.ModelCapturesReadRequest
+      output_model: omnimarket.nodes.node_session_recovery_orchestrator.models.ModelRecoveryCapturesResult
     - operation: run_deferred_phase
       handler:
         name: HandlerSessionRecoveryDeferred
@@ -85,7 +91,7 @@ dependency_ownership:
   deferred_config: "Owned by the caller that invokes the deferred handler; it registers ModelDeferredConfig (config.load_deferred_config) in the container."
   deferred_unit_runner: "Owned by the caller that invokes the deferred handler; it registers ProtocolDeferredUnitRunner in the container (LabWorkDeferredUnit places each unit as lab work)."
   recovery_message_sink: "Owned by the caller that invokes the deferred handler; it registers ProtocolRecoveryMessageSink in the container (BusRecoveryMessageSink appends over the bus)."
-  capture_reader: "Owned by the caller that invokes the handler; it registers ProtocolCaptureReader in the container."
+  capture_reader: "Owned by the caller that invokes the handler; it registers ProtocolCaptureReader in the container (HandlerLedgerCaptureReader reads the raw capture rows; its caller passes the ledger lines)."
   promise_reader: "Owned by the caller that invokes the handler; it registers ProtocolPromiseReader in the container (HandlerCommitmentPromises reads a lane's open commitment rows; its caller passes the ledger lines, rules and ledger handler)."
 inputs:
   ledger_text: {type: str, required: true, description: The ledger rows of the window.}
@@ -101,11 +107,16 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "Direct Python invocation of the handler with the two ports injected; no topic is declared, so no broker permission row is owed. The command topic and the SessionStart route are a later task."
-  # Until the SessionStart route exists the renderer is exercised by its focused test, which a person or a lane runs on demand.
+  external_trigger: "Direct Python invocation of the handler with the two ports injected. The SessionStart route is a later task."
   on_demand:
     command: uv run pytest tests/nodes/node_session_recovery_orchestrator -q
     owner: OmniNode Platform Team
+  # The command carries ModelSessionRecoveryRequest. Declared for the caller to come: nothing subscribes, so
+  # event_bus below stays empty and no broker permission row is owed.
+  command_topic: "onex.cmd.omnimarket.session-recovery-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.session-recovery-completed.v1"
+    failure: "onex.evt.omnimarket.session-recovery-failed.v1"
 metadata:
   transport_type: local
   description: one bounded session recovery block with a reviewed trailer

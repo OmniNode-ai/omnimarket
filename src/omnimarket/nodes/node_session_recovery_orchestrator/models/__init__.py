@@ -21,6 +21,14 @@ class ModelCapture(BaseModel):
     text: str = Field(description="The captured words.")
 
 
+class ModelRecoveryCapturesResult(BaseModel):
+    """The captures read from the ledger, oldest first."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    captures: tuple[ModelCapture, ...] = ()
+
+
 class ModelPromise(BaseModel):
     """One self-addressed promise, as the due reader (RC.5) returns it."""
 
@@ -81,6 +89,7 @@ __all__ = [
     "ModelCommitmentPromisesRequest",
     "ModelCommitmentPromisesResult",
     "ModelPromise",
+    "ModelRecoveryCapturesResult",
     "ModelSessionRecoveryRequest",
     "ModelSessionRecoveryResult",
 ]

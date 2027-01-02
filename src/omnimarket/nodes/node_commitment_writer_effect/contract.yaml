@@ -53,6 +53,12 @@ runtime_dispatch:
   on_demand:
     command: uv run pytest tests/nodes/node_commitment_writer_effect -q
     owner: OmniNode Platform Team
+  # The command carries ModelCommitmentAppendRequest. Declared for the caller to come: nothing subscribes, so
+  # event_bus below stays empty. The ledger and appender ports are not yet registered anywhere.
+  command_topic: "onex.cmd.omnimarket.commitment-append-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.commitment-append-completed.v1"
+    failure: "onex.evt.omnimarket.commitment-append-failed.v1"
 
 event_bus:
   subscribe_topics: []
