@@ -5,9 +5,11 @@ ticket_id: "OMN-28290"
 title: "The lab cluster database alarm names an owner and raises again while the cleanup stays stopped"
 summary: >-
   This change delivers AC2: an alarm episode still in ALARM past the repeat interval the delivery settings declare is
-  posted and routed to its owner again, naming how long it has been open. AC1, the drill on the running lab cluster,
-  and the writing of the interval and the k3s_datastore owner route to the settings store are not delivered here.
-delivers: ["AC2"]
+  posted and routed to its owner again, naming how long it has been open. It also delivers AC3: the database alarm's
+  reading names a repeat interval or owner route the delivery settings leave unset, and both are declared settable in
+  the settings store. AC1, the drill on the running lab cluster, and the store write of the two values are not
+  delivered here.
+delivers: ["AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,12 +19,21 @@ context:
       - label: AC2
         criterion_hash: "8053ff8e7700c025751ab8e3997ab04f384bbaf5cdcb496f5221eb7c6f4bd5ad"
         proposed_by: lane=q-alarmrepeat-1915
+    dod-omn28290-ac3-unset-named:
+      - label: AC3
+        criterion_hash: "ef8014c2760768d0500fdc4d101c5e1383ddb05539db7fa183df91f1774ca268"
+        proposed_by: lane=q-o2105-dbalarmkeys
 requirements:
   - id: "req-omn28290-open-episode-raises-again"
     statement: "an alarm episode that stays open is raised again after the interval the settings store declares"
     acceptance:
       - id: "AC2"
         statement: "AC2: isolated: an episode still in ALARM past a repeat interval read from the settings store is posted and routed again, naming how long it has been open, and one inside the interval is not -- falsifier: a focused test with an injected clock fails when the second raise is absent after the interval or present before it"
+  - id: "req-omn28290-unset-delivery-setting-is-named"
+    statement: "the database alarm's reading names a repeat interval or owner route the settings leave unset"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the repeat interval of the database alarm and its owner route are read from the settings store and an unset one is named in the reading -- falsifier: a unit test with the key unset raises no named reason at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -45,6 +56,18 @@ dod_evidence:
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect tests/nodes/node_lab_alarm/test_lab_alarm_delivery_wiring.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28290-ac3-unset-named"
+    description: >-
+      The database alarm's verb is run with delivery settings that lack the repeat interval, the owner route, both or
+      neither, and its printed reading names exactly the unset ones. Red at the merge base, where the reading names
+      nothing. The same file checks that both keys are declared settable.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore_unset_delivery.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28290-integration-proof"
     description: >-

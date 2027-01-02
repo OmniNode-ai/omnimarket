@@ -48,6 +48,8 @@ LOADER_ASSERTED = {
     # OMN-21261: node_overlay_store_load_effect's overlay_ids list holds it, and it is
     # settable from that change, so the age bound applies to it.
     "declared_settings",
+    # OMN-28290: the loader's tick publishes the lab alarm delivery overlay, so its settable rows keep the bound.
+    "node_lab_alarm_deliver_effect",
 }
 
 
